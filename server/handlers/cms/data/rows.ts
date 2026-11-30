@@ -5,7 +5,8 @@
  *   GET    /admin/api/cms/data/rows/:id                 — read a single row
  *   PATCH  /admin/api/cms/data/rows/:id                 — save the draft cells
  *   DELETE /admin/api/cms/data/rows/:id                 — soft delete
- *   POST   /admin/api/cms/data/rows/:id/publish         — publish
+ *   POST   /admin/api/cms/data/rows/:id/publish         — publish (optional { publishedAt })
+ *   PATCH  /admin/api/cms/data/rows/:id/published-at    — set the publish date, backdating allowed
  *   PATCH  /admin/api/cms/data/rows/:id/status          — flip between draft/unpublished
  *   PATCH  /admin/api/cms/data/rows/:id/author          — reassign the author
  *   PATCH  /admin/api/cms/data/rows/:id/table           — move row to a new table
@@ -37,7 +38,7 @@ import {
   getDataRowVersion,
   listDataRowVersions,
 } from '../../../repositories/data'
-import { publishDataRow, retractDataRowArtefacts } from '../../../publish/publishRow'
+import { publishDataRow, retractDataRowArtefacts, setDataRowPublishDate } from '../../../publish/publishRow'
 import { runPublishFlush } from '../../../publish/publishFlush'
 import { findUserById } from '../../../repositories/users'
 import { slugForTable } from '@core/data/cells'
@@ -50,6 +51,8 @@ import { CMS_API_PREFIX, requestAuditContext } from '../shared'
 import { runRouteTable, type Route, type RouteParams } from '../routeTable'
 import {
   RowAuthorBodySchema,
+  RowPublishBodySchema,
+  RowPublishedAtBodySchema,
   RowScheduleBodySchema,
   RowStatusBodySchema,
   RowTableBodySchema,
@@ -95,12 +98,35 @@ function branchOnlyResponse(scope: BranchScope): Response | null {
   )
 }
 
+/**
+ * A publish date picked by an editor may lie anywhere in the past — that is
+ * the point (migrated posts keep their original date) — but not in the
+ * future: a future date on a live entry is what scheduling is for. A minute
+ * of slack absorbs client clock skew.
+ */
+const PUBLISH_DATE_FUTURE_SLACK_MS = 60_000
+
+function parsePublishDate(raw: string): { ok: true; iso: string } | { ok: false; error: string } {
+  const when = new Date(raw)
+  if (Number.isNaN(when.getTime())) {
+    return { ok: false, error: 'Invalid publish date — must be a parseable ISO 8601 string' }
+  }
+  if (when.getTime() > Date.now() + PUBLISH_DATE_FUTURE_SLACK_MS) {
+    return { ok: false, error: 'Publish date cannot be in the future — schedule the entry instead' }
+  }
+  return { ok: true, iso: when.toISOString() }
+}
+
+/** Pages publish through the site pipeline, which does not take a date. */
+const PAGE_PUBLISH_DATE_ERROR = 'Pages do not support a custom publish date'
+
 type DataRowAuditAction =
   | 'data.row.update'
   | 'data.row.delete'
   | 'data.row.status'
   | 'data.row.move'
   | 'data.row.publish'
+  | 'data.row.publishedAt'
   | 'data.row.schedule'
   | 'data.row.schedule.cancel'
   | 'data.author.assign'
@@ -276,12 +302,59 @@ async function handleRowPublish(
   const currentRow = await loadRowForAccess(db, scope, rowId, user, canPublishDataRow)
   if (currentRow instanceof Response) return currentRow
 
-  const result = await publishDataRow(db, rowId, user.id, options.uploadsDir)
+  // The body is optional: a bare POST publishes with the entry's own date.
+  let publishedAt: string | undefined
+  if (req.body) {
+    const body = await readValidatedBody(req, RowPublishBodySchema)
+    if (!body) return badRequest('Body must be { publishedAt?: ISO datetime }')
+    if (body.publishedAt !== undefined) {
+      if (currentRow.tableId === 'pages') return badRequest(PAGE_PUBLISH_DATE_ERROR)
+      const parsed = parsePublishDate(body.publishedAt)
+      if (!parsed.ok) return badRequest(parsed.error)
+      publishedAt = parsed.iso
+    }
+  }
+
+  const result = await publishDataRow(db, rowId, user.id, options.uploadsDir, publishedAt)
   await emitContentEntryUpdated(db, scope, rowId, ['status'], { kind: 'user', userId: user.id })
   await recordRowAuditEvent(db, user, req, 'data.row.publish', result.row, {
     versionNumber: result.version.versionNumber,
+    ...(publishedAt ? { publishedAt } : {}),
   })
   return jsonResponse(result)
+}
+
+// Same RBAC as publishing: the publish date is part of what goes live.
+async function handleRowPublishedAt(
+  req: Request,
+  db: DbClient,
+  params: RouteParams,
+  scope: BranchScope,
+  options: CmsHandlerOptions,
+): Promise<Response> {
+  const rowId = params.id
+  const user = await requireDataPublisher(req, db)
+  if (user instanceof Response) return user
+  const offMain = branchOnlyResponse(scope)
+  if (offMain) return offMain
+
+  const currentRow = await loadRowForAccess(db, scope, rowId, user, canPublishDataRow)
+  if (currentRow instanceof Response) return currentRow
+  if (currentRow.tableId === 'pages') return badRequest(PAGE_PUBLISH_DATE_ERROR)
+
+  const body = await readValidatedBody(req, RowPublishedAtBodySchema)
+  if (!body) return badRequest('Body must be { at: ISO datetime }')
+  const parsed = parsePublishDate(body.at)
+  if (!parsed.ok) return badRequest(parsed.error)
+
+  const row = await setDataRowPublishDate(db, rowId, parsed.iso, user.id, options.uploadsDir)
+  if (!row) return rowNotFound()
+  await emitContentEntryUpdated(db, scope, rowId, ['publishedAt'], { kind: 'user', userId: user.id })
+  await recordRowAuditEvent(db, user, req, 'data.row.publishedAt', row, {
+    publishedAt: parsed.iso,
+    previousPublishedAt: currentRow.publishedAt,
+  })
+  return jsonResponse({ row })
 }
 
 // Same RBAC as the publish endpoint — scheduling a publish is conceptually
@@ -580,6 +653,7 @@ const ROW_ITEM = `${CMS_API_PREFIX}/data/rows/(?<id>[^/]+)`
 export const DATA_ROW_ROUTES: readonly Route<[BranchScope, CmsHandlerOptions]>[] = [
   { method: 'GET', pattern: `${CMS_API_PREFIX}/data/authors`, handler: handleListAuthors },
   { method: 'POST', pattern: new RegExp(`^${ROW_ITEM}/publish$`), handler: handleRowPublish },
+  { method: 'PATCH', pattern: new RegExp(`^${ROW_ITEM}/published-at$`), handler: handleRowPublishedAt },
   { method: 'POST', pattern: new RegExp(`^${ROW_ITEM}/schedule$`), handler: handleRowSchedulePost },
   { method: 'DELETE', pattern: new RegExp(`^${ROW_ITEM}/schedule$`), handler: handleRowScheduleDelete },
   { method: 'PATCH', pattern: new RegExp(`^${ROW_ITEM}/status$`), handler: handleRowStatus },

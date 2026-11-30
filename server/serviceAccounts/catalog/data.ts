@@ -4,7 +4,7 @@ import { Type } from '@core/utils/typeboxHelpers'
 import { DATA_ACCESS_CAPABILITIES } from '../../auth/dataAccess'
 import { DATA_EDIT_CAPABILITIES, DATA_PUBLISH_CAPABILITIES, DATA_REASSIGN_CAPABILITIES, TABLE_READ_CAPABILITIES } from '../../handlers/cms/data/access'
 import {
-  RowAuthorBodySchema, RowCreateBodySchema, RowScheduleBodySchema, RowStatusBodySchema, RowTableBodySchema, RowUpsertBodySchema,
+  RowAuthorBodySchema, RowCreateBodySchema, RowPublishBodySchema, RowPublishedAtBodySchema, RowScheduleBodySchema, RowStatusBodySchema, RowTableBodySchema, RowUpsertBodySchema,
   TableAccessBodySchema, TableCreateBodySchema, TablePatchBodySchema,
 } from '../../handlers/cms/data/schemas'
 import { PreviewBodySchema } from '../../handlers/cms/data/preview'
@@ -41,7 +41,8 @@ export const dataOperations = [
   op('GET', 'data/rows/:id', readRow, 'Read a visible row within your ownership scope'),
   op('PATCH', 'data/rows/:id', editRow, 'Update draft cells using field IDs from the table', { bodySchema: RowUpsertBodySchema }),
   op('DELETE', 'data/rows/:id', editRow, 'Delete an editable row'),
-  op('POST', 'data/rows/:id/publish', publishRow, 'Publish a row on main, subject to row ownership'),
+  op('POST', 'data/rows/:id/publish', publishRow, 'Publish a row on main, subject to row ownership. Without publishedAt a re-publish keeps the existing publish date; send a past ISO timestamp to backdate it.', { bodySchema: RowPublishBodySchema }),
+  op('PATCH', 'data/rows/:id/published-at', publishRow, 'Set the publish date of a content row on main without publishing its draft. Past or present ISO timestamp; pages are not supported.', { bodySchema: RowPublishedAtBodySchema }),
   op('POST', 'data/rows/:id/schedule', publishRow, 'Schedule publication on main. Send a future ISO timestamp.', { bodySchema: RowScheduleBodySchema }),
   op('DELETE', 'data/rows/:id/schedule', publishRow, 'Cancel scheduled publication on main'),
   op('PATCH', 'data/rows/:id/status', editRow, 'Change a row to draft or unpublished', { bodySchema: RowStatusBodySchema }),

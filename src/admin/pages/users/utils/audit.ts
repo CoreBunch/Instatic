@@ -122,6 +122,8 @@ export function auditTitle(
       return `Data row ${dataRow} was scheduled`
     case 'data.row.schedule.cancel':
       return `Data row ${dataRow} schedule was canceled`
+    case 'data.row.publishedAt':
+      return `Data row ${dataRow} publish date changed`
     case 'data.row.status':
       return `Data row ${dataRow} status changed`
     case 'data.row.move':

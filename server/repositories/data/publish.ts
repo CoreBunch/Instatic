@@ -7,6 +7,8 @@
  *                                   `active_version_id`, and (when the slug
  *                                   changed) record a redirect from the
  *                                   previous public path
+ *   setDataRowPublishedAt         — rewrite a row's publish date (and its
+ *                                   active version's) without publishing
  *   getPublishedDataRowByRoute    — resolve a public URL to the active
  *                                   published version of a row; resolves
  *                                   `featuredMediaPath` via a second query
@@ -142,6 +144,13 @@ export async function persistDataRowPublish(
    * null publisher round-trips cleanly through the schema.
    */
   publisherUserId: string | null,
+  /**
+   * Explicit publish date (ISO 8601). Without it the row keeps the date it
+   * already carries — its first publish date on a re-publish, or a date set
+   * beforehand through `setDataRowPublishedAt` — and only a row without one
+   * gets "now". A correction therefore never moves a post to today.
+   */
+  publishedAtOverride?: string,
 ): Promise<PersistDataRowPublishResult> {
   // Publishing only exists on `main`: versions and redirects reference main
   // rows, whose physical and logical ids coincide.
@@ -152,27 +161,30 @@ export async function persistDataRowPublish(
     const previousRoute = await readPreviousPublishedRoute(tx, rowId)
     const versionNumber = await nextDataRowVersionNumber(tx, rowId)
     const versionId = nanoid()
+    const now = nowIso()
+    const publishedAt = publishedAtOverride ?? row.publishedAt ?? now
 
     await tx`
       insert into data_row_versions
-        (id, row_id, version_number, cells_json, slug, published_by_user_id)
+        (id, row_id, version_number, cells_json, slug, published_by_user_id, published_at, created_at)
       values (
         ${versionId},
         ${row.id},
         ${versionNumber},
         ${row.cells},
         ${row.slug},
-        ${publisherUserId}
+        ${publisherUserId},
+        ${publishedAt},
+        ${now}
       )
     `
 
-    const now = nowIso()
     const { rows: updateRows } = await tx<{ id: string }>`
       update data_rows
       set status = 'published',
           active_version_id = ${versionId},
           published_by_user_id = ${publisherUserId},
-          published_at = ${now},
+          published_at = ${publishedAt},
           updated_by_user_id = ${publisherUserId},
           updated_at = ${now}
       where id = ${row.id}
@@ -200,7 +212,6 @@ export async function persistDataRowPublish(
     const publishedRow = await getDataRow(tx, MAIN_SCOPE, row.id)
     if (!publishedRow) throw new Error('data row could not be re-read after publish')
 
-    const publishedAt = publishedRow.publishedAt ?? new Date().toISOString()
     return {
       row: publishedRow,
       version: {
@@ -210,11 +221,66 @@ export async function persistDataRowPublish(
         cells: publishedRow.cells,
         slug: publishedRow.slug,
         publishedByUserId: publisherUserId,
-        publishedAt,
-        createdAt: publishedAt,
+        publishedAt: publishedRow.publishedAt ?? publishedAt,
+        createdAt: now,
       },
       previousRoute,
     }
+  })
+}
+
+export interface SetDataRowPublishedAtResult {
+  row: DataRow
+  /**
+   * Slug of the live (active) version when the row is published, else `null`.
+   * The baked output to refresh lives under this slug, which can differ from
+   * the draft's `row.slug` while a slug edit is unpublished.
+   */
+  liveSlug: string | null
+}
+
+/**
+ * Set a row's publish date without publishing it — backdating included.
+ *
+ *   • A published row gets the date on `data_rows` AND on its active version
+ *     (`data_row_versions.published_at` is what loops and templates read), so
+ *     the live site shows the new date without a re-publish.
+ *   • A row that is not published keeps the date on `data_rows` only; the next
+ *     publish adopts it (`persistDataRowPublish` prefers the row's date over
+ *     "now"). Reverting to draft / unpublishing / scheduling clears it again.
+ *
+ * Main only, like every publish write. Returns `null` when the row is missing.
+ */
+export async function setDataRowPublishedAt(
+  db: DbClient,
+  rowId: string,
+  publishedAtIso: string,
+  actorUserId: string | null,
+): Promise<SetDataRowPublishedAtResult | null> {
+  return db.transaction(async (tx) => {
+    const row = await getDataRow(tx, MAIN_SCOPE, rowId)
+    if (!row) return null
+
+    await tx`
+      update data_rows
+      set published_at = ${publishedAtIso},
+          updated_by_user_id = ${actorUserId},
+          updated_at = ${nowIso()}
+      where id = ${row.id}
+        and deleted_at is null
+    `
+    const liveRoute = row.status === 'published' ? await readPreviousPublishedRoute(tx, row.id) : null
+    if (liveRoute) {
+      await tx`
+        update data_row_versions
+        set published_at = ${publishedAtIso}
+        where id = (select active_version_id from data_rows where id = ${row.id})
+      `
+    }
+
+    const updated = await getDataRow(tx, MAIN_SCOPE, row.id)
+    if (!updated) throw new Error('data row could not be re-read after publish date change')
+    return { row: updated, liveSlug: liveRoute?.slug ?? null }
   })
 }
 
