@@ -126,7 +126,7 @@ On phones, selecting or saving a post respects a closed Settings panel so the do
 `AdminWorkspaceCanvasLayout` treats an absent `contentRightPanel` as "no right panel available",
 so a persisted open state never reserves an empty right rail on a fresh install or after the last entry is cleared.
 
-The panel exposes: status selector, slug, author (if the user has `canEditAnyContent`), collection (move entry), SEO title, SEO description, featured media — followed by the collection's **custom (non-built-in) fields**, rendered generically through the Data workspace's `CellEditorRenderer` (`context="detail"`). Relation fields open the shared `RelationPickerDialog` (target-table rows resolved for display by `useRelationTargetRows`); media fields carry their own picker. `pageTree` / `fieldSchema` fields are excluded — their cells hold whole documents, not values. Custom values live in `useContentEntryDraft`'s `customCells` and save through the same Save / Publish lifecycle as the built-ins.
+The panel exposes: status selector, a **Published on** date (see "Publish dates" below), slug, author (if the user has `canEditAnyContent`), collection (move entry), SEO title, SEO description, featured media — followed by the collection's **custom (non-built-in) fields**, rendered generically through the Data workspace's `CellEditorRenderer` (`context="detail"`). Relation fields open the shared `RelationPickerDialog` (target-table rows resolved for display by `useRelationTargetRows`); media fields carry their own picker. `pageTree` / `fieldSchema` fields are excluded — their cells hold whole documents, not values. Custom values live in `useContentEntryDraft`'s `customCells` and save through the same Save / Publish lifecycle as the built-ins.
 
 When the panel is collapsed and an entry is selected, `AdminWorkspaceCanvasLayout` renders a compact notch in the top-right corner of the canvas (`data-testid="content-settings-notch"`) with a button labelled "Open settings panel". Clicking it reopens the panel without changing the selected entry. See [docs/editor.md](../editor.md) — "Admin shell layout" for the notch's implementation context.
 
@@ -166,6 +166,16 @@ The server registers 15 content-scope tools:
 | Browser writes/navigation | `content_create_document`, `content_delete_document`, `content_set_document_status`, `content_set_document_field`, `content_set_document_fields`, `content_set_document_author`, `content_set_active_document`, `content_set_active_collection` |
 
 Body content is exchanged with the model as markdown. The browser bridge converts it to/from the Tiptap document when applying field writes, so the persisted `body` cell remains the same markdown source of truth used by the manual editor.
+
+### Publish dates
+
+An entry's publish date (`data_rows.published_at`, copied onto each `data_row_versions` row that loops and templates read) is set once and then kept:
+
+- The **first publish** stamps the current time — unless the entry already carries a date.
+- A **re-publish** (e.g. after a correction) keeps the existing date. Only unpublishing, reverting to draft, or scheduling clears it; the next publish then stamps a fresh one.
+- **Published on** in the settings panel calls `PATCH /admin/api/cms/data/rows/:id/published-at` (`{ at }`). On a live entry it rewrites the date on the row and its active version and refreshes the baked artefacts (no new version, the draft is not published). On a draft it stores the date, and the next publish adopts it — the path for backdating migrated posts.
+- `POST /rows/:id/publish` accepts an optional `{ publishedAt }`; MCP / agent clients reach it through `content_set_document_status` with `status: 'published'` and `publishedAt`.
+- Dates may lie anywhere in the past but not in the future (that is what scheduling is for). Same capability as publishing (`content.publish.own` / `content.publish.any`), main only. Pages publish through the site pipeline and do not take a custom date.
 
 `content_create_document` always creates a draft. Publishing or scheduling is deliberately a follow-up `content_set_document_status` call so the dedicated `content.publish.own` / `content.publish.any` capability gate cannot be bypassed through creation.
 

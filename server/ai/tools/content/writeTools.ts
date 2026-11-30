@@ -97,6 +97,7 @@ const SetDocumentStatusInput = Type.Object({
   documentId: Type.String({ minLength: 1 }),
   status: DocumentStatus,
   scheduledAt: Type.Optional(Type.String({ minLength: 1 })),
+  publishedAt: Type.Optional(Type.String({ minLength: 1 })),
 })
 
 const setDocumentStatusTool: AiTool = {
@@ -105,7 +106,7 @@ const setDocumentStatusTool: AiTool = {
   execution: 'browser',
   requiredCapabilities: DOCUMENT_PUBLISH_CAPS,
   description:
-    "Set the document's lifecycle status. `status='scheduled'` requires `scheduledAt` (ISO datetime). Publishing requires the user to hold content.publish.own (own docs) or content.publish.any (any doc).",
+    "Set the document's lifecycle status. `status='scheduled'` requires `scheduledAt` (ISO datetime, in the future). `status='published'` accepts an optional `publishedAt` (ISO datetime, now or in the past) to publish under that date — use it to backdate migrated posts or to correct the date of an already-published one (re-publishing it with `publishedAt`). Without `publishedAt`, a re-publish keeps the document's existing publish date; only a never-dated document gets the current time. Publishing requires the user to hold content.publish.own (own docs) or content.publish.any (any doc).",
   inputSchema: SetDocumentStatusInput,
 }
 
