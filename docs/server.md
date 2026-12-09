@@ -366,7 +366,7 @@ if (user instanceof Response) return user   // 401 or 403 already encoded
 
 ### Step-up auth
 
-Sensitive actions (delete user, revoke another device, sign out all devices) gate on `requireStepUp(req, db, user, options?)`. It takes the **already-resolved `AuthUser`** — it does NOT re-authenticate — and returns `Response | null`: a 401 `{ error: 'step_up_required' }` when the window is stale, or `null` to proceed. The canonical pattern is therefore:
+Sensitive actions (delete user, revoke another device, sign out all devices) gate on `requireStepUp(req, db, user, options?)`. It takes the **already-resolved `AuthUser`** — it does NOT re-authenticate — and returns `Response | null`: a 401 `{ error: 'step_up_required' }` when the window is stale, or `null` to proceed. Before refusing it reads through any unread request body (up to 64 MiB, via `discardRequestBody`), so an upload such as a plugin ZIP gets its 401 after it has arrived — a reply racing a still-uploading body was seen never to reach the browser behind a reverse proxy. The canonical pattern is therefore:
 
 ```ts
 const user = await requireCapability(req, db, 'users.manage')

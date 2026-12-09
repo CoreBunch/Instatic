@@ -3,7 +3,7 @@ import type { DbClient } from '../db/client'
 import { SESSION_COOKIE_NAME, hashSessionToken } from './tokens'
 import { roleHasCapability, type CoreCapability } from './capabilities'
 import { findUserBySessionHash, getSessionStepUpExpiresAt, sessionRequiresMfa } from './sessions'
-import { jsonResponse } from '../http'
+import { discardRequestBody, jsonResponse } from '../http'
 import type { AuthUser } from '../repositories/users'
 
 /**
@@ -140,10 +140,16 @@ export async function requireStepUp(
   if (servicePrincipal(req)) return null
   const confirmedUntil = await browserStepUpExpiresAt(req, db)
   if (!confirmedUntil || !(confirmedUntil.getTime() > Date.now())) {
+    // The client retries the same request after the dialog, so an upload
+    // (a plugin ZIP, a site archive) is refused only once it has arrived.
+    await discardRequestBody(req, STEP_UP_REFUSAL_BODY_LIMIT)
     return jsonResponse({ error: 'step_up_required' }, { status: 401 })
   }
   return null
 }
+
+/** Most a step-up refusal reads of an upload before cutting it off. */
+const STEP_UP_REFUSAL_BODY_LIMIT = 64 * 1024 * 1024
 
 async function browserStepUpExpiresAt(req: Request, db: DbClient): Promise<Date | null> {
   const hash = await getSessionHash(req)
