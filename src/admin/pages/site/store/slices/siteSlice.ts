@@ -68,6 +68,18 @@ export const createSiteSlice: EditorStoreSliceCreator<SiteSlice> = (set, get) =>
     // wizard — one Cmd+Z reverts the entire import.
     mutateAllPagesAndSite: helpers.mutateAllPagesAndSite,
 
+    transaction: (mutate) => {
+      if (!get().site) {
+        set((draft) => {
+          mutate(draft)
+        })
+        return true
+      }
+      return helpers.mutateSiteState((draft) => {
+        mutate(draft)
+      })
+    },
+
     // ─── Action surface ──────────────────────────────────────────────────────
     ...createUndoRedoActions(),
     ...createLifecycleActions(helpers),

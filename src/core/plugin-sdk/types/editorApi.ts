@@ -61,7 +61,13 @@ export interface EditorPluginApi {
     }
     store: {
       read: () => EditorStore
-      transaction: (mutate: (store: EditorStore) => void) => void
+      /**
+       * Mutate a draft of the editor store in one step. Site changes are
+       * synced and persisted like any editor edit and undo as ONE step;
+       * editor-state changes apply live. False when nothing changed or the
+       * collab connection refused the edit. Requires `editor.store.write`.
+       */
+      transaction: (mutate: (store: EditorStore) => void) => boolean
     }
     /**
      * Insert site fragments into the open document, apply a theme to the
