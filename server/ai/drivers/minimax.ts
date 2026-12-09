@@ -48,6 +48,26 @@ const MINIMAX_MODELS: AiProviderModel[] = [
     catalogueSource: 'live',
   },
   {
+    id: 'MiniMax-M4',
+    label: 'MiniMax M4',
+    capabilities: {
+      toolCalling: true,
+      visionInput: true,
+      videoInput: true,
+      toolResultImages: false,
+      promptCache: false,
+      streaming: true,
+    },
+    pricing: {
+      inputPerMTok: 0.8,
+      outputPerMTok: 3.1,
+      cacheReadPerMTok: 0.05,
+      cacheWritePerMTok: null,
+    },
+    contextWindow: 1_000_000,
+    catalogueSource: 'live',
+  },
+  {
     id: 'MiniMax-M3',
     label: 'MiniMax M3',
     capabilities: {
@@ -79,7 +99,7 @@ const DEFAULT_CAPABILITIES: AiProviderCapabilities = {
 }
 
 function staticCapabilities(modelId: string): AiProviderCapabilities {
-  if (modelId === 'MiniMax-M3.1-Flash' || modelId === 'MiniMax-M3') {
+  if (MINIMAX_MODELS.some((model) => model.id === modelId)) {
     return { ...DEFAULT_CAPABILITIES, visionInput: true, videoInput: true }
   }
   return { ...DEFAULT_CAPABILITIES }

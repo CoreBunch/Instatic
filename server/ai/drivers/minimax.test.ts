@@ -56,20 +56,20 @@ describe('minimax driver', () => {
 
   for (const baseUrl of endpoints) {
     const anthropic = baseUrl.endsWith('/anthropic')
-    it(`offers only live Flash then M3 at ${baseUrl}`, async () => {
+    it(`offers only current live MiniMax models at ${baseUrl}`, async () => {
       let calledUrl = ''
       let headers = new Headers()
       globalThis.fetch = (async (input, init) => {
         calledUrl = String(input)
         headers = new Headers(init?.headers)
         return Response.json({ data: [
-          { id: 'MiniMax-M2.7' }, { id: 'MiniMax-M3' }, { id: 'other' }, { id: 'MiniMax-M3.1-Flash' },
+          { id: 'MiniMax-M2.7' }, { id: 'MiniMax-M3' }, { id: 'other' }, { id: 'MiniMax-M4' }, { id: 'MiniMax-M3.1-Flash' },
         ] })
       }) as typeof fetch
       const models = await minimaxDriver.listModels(creds(baseUrl))
       expect(calledUrl).toBe(`${baseUrl}${anthropic ? '/v1' : ''}/models`)
       expect(headers.get(anthropic ? 'X-Api-Key' : 'Authorization')).toBe(anthropic ? 'test-key' : 'Bearer test-key')
-      expect(models.map((model) => model.id)).toEqual(['MiniMax-M3.1-Flash', 'MiniMax-M3'])
+      expect(models.map((model) => model.id)).toEqual(['MiniMax-M3.1-Flash', 'MiniMax-M4', 'MiniMax-M3'])
       expect(models[0]).toMatchObject({
         contextWindow: 1_000_000, catalogueSource: 'live',
         pricing: { inputPerMTok: 0.15, outputPerMTok: 0.6, cacheReadPerMTok: 0.015, cacheWritePerMTok: null },
@@ -77,11 +77,15 @@ describe('minimax driver', () => {
       })
       expect(models[1]).toMatchObject({
         contextWindow: 1_000_000,
+        pricing: { inputPerMTok: 0.8, outputPerMTok: 3.1, cacheReadPerMTok: 0.05, cacheWritePerMTok: null },
+      })
+      expect(models[2]).toMatchObject({
+        contextWindow: 1_000_000,
         pricing: { inputPerMTok: 0.3, outputPerMTok: 1.2, cacheReadPerMTok: 0.06, cacheWritePerMTok: null },
       })
     })
 
-    for (const modelId of ['MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M2.7', 'custom-saved-model']) {
+    for (const modelId of ['MiniMax-M3.1-Flash', 'MiniMax-M4', 'MiniMax-M3', 'MiniMax-M2.7', 'custom-saved-model']) {
       it(`serializes ${modelId} unchanged at ${baseUrl} with protocol thinking/effort defaults`, async () => {
         let calledUrl = ''
         let body: Record<string, unknown> = {}
