@@ -5,7 +5,9 @@
  * stores the published `SiteDocument` ONCE in `site_snapshots` (with a
  * content hash and the pre-serialised runtime importmap); each published
  * page version is a row in `data_row_versions` that references it via
- * `site_snapshot_id` and carries only its page-scoped `runtime_assets_json`.
+ * `site_snapshot_id` and carries its page-scoped `runtime_assets_json`, the
+ * page's small cells, and `page_tree_hash` — the page's tree, stored once per
+ * distinct content in `page_trees` so version history can restore it.
  * Readers reassemble the `PublishedPageSnapshot` shape from the join, so
  * publishing N pages stores the site document once instead of N times.
  *
@@ -21,18 +23,17 @@
  *   getLatestPublishedSiteSnapshot — first published page snapshot (for 404s etc.)
  *   getDraftPublishStatus     — compare draft vs published state for the UI
  */
-import type { AccessRule } from '@core/members'
 import { contentHash } from '../branches/contentHash'
 import type { DataRow } from '@core/data/schemas'
-import type { SiteDocument } from '@core/page-tree'
+import type { Page, SiteDocument } from '@core/page-tree'
 import type { PublishedPageRuntimeAssets } from '@core/site-runtime'
 import type { PublishedRuntimePackageImportmap } from '@core/publisher'
 import type { DbClient } from '../db/client'
 import { MAIN_SCOPE, type BranchScope } from '../branches/scope'
 import type { BuiltRuntimeAssetFile } from '../publish/runtime/bundleScripts'
 import { getDraftSite } from './site'
-import { listDataRows } from './data'
-import { pageFromRow } from '../../src/core/data/pageFromRow'
+import { listDataRows, storePageTree } from './data'
+import { pageFromRow, pageToCells } from '../../src/core/data/pageFromRow'
 import { visualComponentFromRow } from '../../src/core/data/componentFromRow'
 import { validateVisualComponents } from '../../src/core/persistence/validate'
 import { savePublishedRuntimeAssets } from './runtimeAsset'
@@ -82,15 +83,12 @@ interface SnapshotQueryRow {
 
 /** One page's version write within `persistSitePublish`. */
 export interface PublishedPageVersionWrite {
-  pageId: string
-  title: string
-  slug: string
+  /** The page as published. Its tree goes to `page_trees`, the rest into the version's cells. */
+  page: Page
   versionId: string
   versionNumber: number
   runtimeAssets: PublishedPageRuntimeAssets | null
   runtimeFiles: BuiltRuntimeAssetFile[]
-  /** The page's access rule at publish, when it has one (not public). */
-  access?: AccessRule
 }
 
 export interface PersistSitePublishInput {
@@ -295,58 +293,65 @@ export async function persistSitePublish(
       )
     `
 
-    for (const page of input.pages) {
-      const refreshOnly = input.editedPageId !== undefined && input.editedPageId !== page.pageId
+    for (const write of input.pages) {
+      const pageId = write.page.id
+      const refreshOnly = input.editedPageId !== undefined && input.editedPageId !== pageId
       const { rows: previousRows } = await tx<{
         active_version_id: string | null
         published_by_user_id: string | null
         published_at: string | Date | null
       }>`
         select active_version_id, published_by_user_id, published_at
-        from data_rows where id = ${page.pageId}
+        from data_rows where id = ${pageId}
       `
       const previous = previousRows[0]
       const previousVersionId = previous?.active_version_id ?? null
       const publisherUserId = refreshOnly ? previous?.published_by_user_id ?? null : input.publishedByUserId
       const publishedAt = refreshOnly ? previous?.published_at ?? nowIso() : nowIso()
+      // The tree is stored once per distinct content; the version keeps the
+      // page's small cells (title, slug, template, access, head settings).
+      const cells: Record<string, unknown> = pageToCells(write.page)
+      delete cells.body
+      const pageTreeHash = await storePageTree(tx, { nodes: write.page.nodes, rootNodeId: write.page.rootNodeId })
       await tx`
         insert into data_row_versions
-          (id, row_id, version_number, cells_json, slug, site_snapshot_id, runtime_assets_json, published_by_user_id, published_at)
+          (id, row_id, version_number, cells_json, slug, site_snapshot_id, page_tree_hash, runtime_assets_json, published_by_user_id, published_at)
         values (
-          ${page.versionId},
-          ${page.pageId},
-          ${page.versionNumber},
-          ${{ title: page.title, slug: page.slug, ...(page.access ? { access: page.access } : {}) }},
-          ${page.slug},
+          ${write.versionId},
+          ${pageId},
+          ${write.versionNumber},
+          ${cells},
+          ${write.page.slug},
           ${input.siteSnapshotId},
-          ${page.runtimeAssets},
+          ${pageTreeHash},
+          ${write.runtimeAssets},
           ${publisherUserId},
           ${publishedAt}
         )
       `
-      await savePublishedRuntimeAssets(tx, page.versionId, page.runtimeFiles)
+      await savePublishedRuntimeAssets(tx, write.versionId, write.runtimeFiles)
       const now = nowIso()
       const { rowCount } = refreshOnly
-        ? await tx`update data_rows set active_version_id = ${page.versionId}
-            where id = ${page.pageId} and deleted_at is null`
+        ? await tx`update data_rows set active_version_id = ${write.versionId}
+            where id = ${pageId} and deleted_at is null`
         : await tx`
         update data_rows
-        set active_version_id = ${page.versionId},
+        set active_version_id = ${write.versionId},
             status = 'published',
             published_by_user_id = ${input.publishedByUserId},
             published_at = ${now},
             updated_by_user_id = ${input.publishedByUserId},
             updated_at = ${now}
-        where id = ${page.pageId}
+        where id = ${pageId}
           and deleted_at is null
       `
       // The page was read before the transaction opened; if a concurrent save
       // reaped it in between, don't leave an orphan version pointing at it.
       if (rowCount === 0) {
-        await tx`delete from data_row_versions where id = ${page.versionId}`
+        await tx`delete from data_row_versions where id = ${write.versionId}`
         continue
       }
-      await pruneSupersededRuntimeAssets(tx, page.pageId, page.versionId, previousVersionId)
+      await pruneSupersededRuntimeAssets(tx, pageId, write.versionId, previousVersionId)
     }
   })
 }

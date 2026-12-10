@@ -66,6 +66,13 @@ export const PageSchema = Type.Object({
 
 export type Page = Static<typeof PageSchema>
 
+/** A page's tree alone: what a published page version stores, keyed by content hash. */
+export const PageTreeSchema = Type.Object({
+  nodes: PageSchema.properties.nodes,
+  rootNodeId: Type.String(),
+})
+export type PageTree = Static<typeof PageTreeSchema>
+
 // ---------------------------------------------------------------------------
 // Tolerant parsing
 // ---------------------------------------------------------------------------

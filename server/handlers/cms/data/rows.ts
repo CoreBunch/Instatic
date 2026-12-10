@@ -41,6 +41,7 @@ import { publishDataRow, retractDataRowArtefacts } from '../../../publish/publis
 import { runPublishFlush } from '../../../publish/publishFlush'
 import { findUserById } from '../../../repositories/users'
 import { slugForTable } from '@core/data/cells'
+import { replacePageCells } from '@core/data/pageFromRow'
 import { userHasCapability } from '../../../auth/authz'
 import { keepPageStructuralCells } from '../../../writePolicy/pageStructuralCells'
 import { badRequest, jsonResponse, readValidatedBody } from '../../../http'
@@ -508,7 +509,7 @@ async function handleRowVersionsList(
   if (user instanceof Response) return user
   const row = await loadRowForAccess(db, scope, params.id, user, canReadDataRow)
   if (row instanceof Response) return row
-  return jsonResponse({ versions: await listDataRowVersions(db, row.id) })
+  return jsonResponse({ versions: await listDataRowVersions(db, row.id, row.tableId) })
 }
 
 /**
@@ -527,15 +528,23 @@ async function handleRowVersionRestore(
   if (user instanceof Response) return user
   const current = await loadRowForAccess(db, scope, params.id, user, canEditDataRow)
   if (current instanceof Response) return current
-  const version = await getDataRowVersion(db, current.id, params.versionId)
+  const version = await getDataRowVersion(db, current.id, current.tableId, params.versionId)
   if (!version) return jsonResponse({ error: 'Version not found' }, { status: 404 })
+  if (!version.cells) {
+    return jsonResponse(
+      { error: `Version ${version.versionNumber} can no longer be restored: its content is no longer stored` },
+      { status: 409 },
+    )
+  }
   const table = await getDataTable(db, scope, current.tableId)
   if (!table) return rowNotFound()
 
   // The restored cells go through the same pipeline as a draft save: the
   // `content.entry.cells` filter, then the slug derived from the cells —
   // the version's stored slug may since have been taken by another row.
-  const restored = await applyContentEntryCellsFilter(version.cells, {
+  // A page version holds what the Page owns; custom fields stay as they are now.
+  const versionCells = current.tableId === 'pages' ? replacePageCells(current.cells, version.cells) : version.cells
+  const restored = await applyContentEntryCellsFilter(versionCells, {
     scope,
     table,
     entryId: current.id,

@@ -22,7 +22,7 @@ import { handleExportRoute } from '../../../server/handlers/cms/export'
 import { handleImportArchiveRoute } from '../../../server/handlers/cms/importArchive'
 import { handleImportRoute } from '../../../server/handlers/cms/import'
 import { getPublishedRuntimeAsset } from '../../../server/repositories/runtimeAsset'
-import { listDataRowVersions } from '../../../server/repositories/data/versions'
+import { getDataRowVersion, listDataRowVersions } from '../../../server/repositories/data/versions'
 import { parseSiteBundleArchive } from '@core/persistence/cmsTransfer'
 import { pageToCells } from '@core/data/pageFromRow'
 import { MAIN_SCOPE } from '../../../server/branches/scope'
@@ -103,7 +103,13 @@ test('a ZIP restore keeps published content and newer drafts separate', async ()
     expect(publishedPage?.site.pages[0]?.nodes.text.props.text).toBe('Published home')
     expect(await getPublishedDataRowByRoute(target.db, '/posts', 'unconfirmed')).toBeNull()
     expect((await getDataRow(target.db, MAIN_SCOPE, 'scheduled'))?.scheduledPublishAt).toBe('2099-01-01T00:00:00.000Z')
-    expect((await listDataRowVersions(target.db, 'post')).map((v) => v.versionNumber)).toEqual([2, 1])
+    expect((await listDataRowVersions(target.db, 'post', 'posts')).map((v) => v.versionNumber)).toEqual([2, 1])
+    // The page version's tree travels with the bundle, so it can still be restored after the import.
+    expect(manifest.publication?.pageTrees?.length).toBe(1)
+    const [pageVersion] = await listDataRowVersions(target.db, page.id, 'pages')
+    expect(pageVersion?.restorable).toBe(true)
+    const restorable = await getDataRowVersion(target.db, page.id, 'pages', pageVersion!.id)
+    expect(restorable?.cells?.body).toMatchObject({ nodes: { text: { props: { text: 'Published home' } } } })
     const runtimePath = publishedPage?.runtimeAssets?.scripts[0]?.src
     expect(runtimePath).toBeTruthy()
     const sourceFile = await getPublishedRuntimeAsset(source.db, runtimePath!)

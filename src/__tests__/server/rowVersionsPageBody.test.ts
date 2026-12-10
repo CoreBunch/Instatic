@@ -1,7 +1,8 @@
 /**
- * Regression test for #677: restoring a page version restores the page tree (body)
- * from the published snapshot, instead of dropping it to { title, slug }, and preserves
- * unversioned/custom fields.
+ * Regression tests for #677: restoring a page version restores its page tree
+ * instead of dropping the draft to { title, slug }, and keeps custom fields.
+ * Page trees are stored once per distinct content in `page_trees`; versions
+ * written before that reach their tree through the site snapshot.
  */
 import { afterEach, describe, expect, it } from 'bun:test'
 import { publishDraftSite } from '../../../server/publish/publishSite'
@@ -168,5 +169,67 @@ describe('page version restore', () => {
     expect(draft!.cells.templateEnabled).toBe(true)
     expect(draft!.cells.templateTarget).toEqual(templateConfig)
     expect(draft!.cells.templatePriority).toBe(5)
+  })
+
+  it('lists a republish of unchanged content once and stores its tree once', async () => {
+    harness = await createCapabilityTestHarness()
+    const owner = await harness.setupOwner()
+    const [home] = await listDataRows(harness.db, MAIN_SCOPE, 'pages')
+    const publisher = home!.createdByUserId!
+    await publishDraftSite(harness.db, publisher)
+    await publishDraftSite(harness.db, publisher)
+    await publishDraftSite(harness.db, publisher)
+
+    const { rows: versions } = await harness.db<{ page_tree_hash: string | null }>`
+      select page_tree_hash from data_row_versions where row_id = ${home!.id}
+    `
+    expect(versions).toHaveLength(3)
+    expect(new Set(versions.map((v) => v.page_tree_hash)).size).toBe(1)
+    const { rows: trees } = await harness.db<{ hash: string }>`
+      select hash from page_trees where hash = ${versions[0]!.page_tree_hash}
+    `
+    expect(trees).toHaveLength(1)
+
+    const listed = await readJson<{ versions: Array<{ versionNumber: number; restorable: boolean }> }>(
+      await harness.cms(`${ROWS}/${home!.id}/versions`, { cookie: owner }),
+    )
+    expect(listed.versions).toEqual([expect.objectContaining({ versionNumber: 1, restorable: true })])
+  })
+
+  it('restores a version written before page trees were stored from its site snapshot', async () => {
+    harness = await createCapabilityTestHarness()
+    const owner = await harness.setupOwner()
+    const [home] = await listDataRows(harness.db, MAIN_SCOPE, 'pages')
+    const publishedBody = home!.cells.body
+    await publishDraftSite(harness.db, home!.createdByUserId!)
+    await harness.db`update data_row_versions set page_tree_hash = null, cells_json = ${{ title: home!.cells.title, slug: home!.slug }} where row_id = ${home!.id}`
+    await saveDataRowDraft(harness.db, MAIN_SCOPE, home!.id, {
+      cells: { ...home!.cells, body: { nodes: {}, rootNodeId: 'gone' } },
+      slug: home!.slug,
+    })
+
+    const listed = await readJson<{ versions: Array<{ id: string; restorable: boolean }> }>(
+      await harness.cms(`${ROWS}/${home!.id}/versions`, { cookie: owner }),
+    )
+    expect(listed.versions[0]!.restorable).toBe(true)
+    const restored = await harness.cms(`${ROWS}/${home!.id}/versions/${listed.versions[0]!.id}/restore`, { method: 'POST', cookie: owner })
+    expect(restored.status).toBe(200)
+    expect((await getDataRow(harness.db, MAIN_SCOPE, home!.id))!.cells.body).toEqual(publishedBody)
+  })
+
+  it('refuses to restore a version whose content is no longer stored, and leaves the draft alone', async () => {
+    harness = await createCapabilityTestHarness()
+    const owner = await harness.setupOwner()
+    const [home] = await listDataRows(harness.db, MAIN_SCOPE, 'pages')
+    await publishDraftSite(harness.db, home!.createdByUserId!)
+    await harness.db`update data_row_versions set page_tree_hash = null, site_snapshot_id = null where row_id = ${home!.id}`
+
+    const listed = await readJson<{ versions: Array<{ id: string; restorable: boolean }> }>(
+      await harness.cms(`${ROWS}/${home!.id}/versions`, { cookie: owner }),
+    )
+    expect(listed.versions[0]!.restorable).toBe(false)
+    const restored = await harness.cms(`${ROWS}/${home!.id}/versions/${listed.versions[0]!.id}/restore`, { method: 'POST', cookie: owner })
+    expect(restored.status).toBe(409)
+    expect((await getDataRow(harness.db, MAIN_SCOPE, home!.id))!.cells.body).toEqual(home!.cells.body)
   })
 })
