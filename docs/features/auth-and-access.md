@@ -359,7 +359,7 @@ The expected origin is derived **only** from the configured public origin set at
 
 `SameSite=Lax` on the session cookie covers the typical CSRF surface; this check closes the same-site-different-subdomain edge case.
 
-`DEV_ORIGIN_ALLOWLIST` allows `http://localhost:5173`, `http://localhost:3001`, and `http://127.0.0.1:5173` so dev-time cross-origin from Vite to the API works.
+`DEV_ORIGIN_ALLOWLIST` allows `http://localhost:5173`, `http://127.0.0.1:5173`, the E2E ports `5174`, and `VITE_ALLOWED_ORIGIN` so dev-time cross-origin from Vite to the API works. `bun run dev` sets `VITE_ALLOWED_ORIGIN` to its editor URL when the default ports are taken and it moves to the next free ones.
 
 ---
 

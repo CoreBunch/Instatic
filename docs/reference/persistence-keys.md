@@ -47,6 +47,8 @@ Catalog of every `localStorage` / `sessionStorage` key the admin app writes, and
 
 The session cookie is `HttpOnly`, `Secure` (in production behind TLS), `SameSite=Lax`, `Path=/admin`. The client never reads it directly. The preview cookie uses the same attributes with `Path=/` and a 30-day `Max-Age`; revoking the link is what actually ends access.
 
+Every cookie name goes through `instaticCookieName` (`server/cookieNames.ts`). When `INSTATIC_COOKIE_SUFFIX` is set, each name gains `_<suffix>` (`instatic_admin_session_3002`). `bun run dev` sets it to the CMS port when it runs off the default ports, because browsers share cookies across ports on one host and two dev stacks would otherwise sign each other out. Deployments leave it unset.
+
 ---
 
 ## Server-side per-user preferences

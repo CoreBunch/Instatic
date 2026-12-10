@@ -404,6 +404,7 @@ bun install
 
 # develop
 bun run dev              # SQLite at .tmp/dev.db, no Docker; runs bun install --frozen-lockfile first
+                         # takes 3001/5173 or the next free ports; one stack per database
 DATABASE_URL=postgres://… bun run dev   # Postgres mode
 
 # verify

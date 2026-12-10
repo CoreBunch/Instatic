@@ -16,6 +16,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { DbClient } from '../db/client'
 import { publicOriginIsHttps } from '../auth/security'
+import { instaticCookieName } from '../cookieNames'
 import {
   createBranchPreview,
   resolveBranchPreviewToken,
@@ -23,7 +24,7 @@ import {
 } from '../repositories/branchPreviews'
 import { branchExists } from '../repositories/branches'
 
-export const BRANCH_PREVIEW_COOKIE = 'instatic_branch_preview'
+export const BRANCH_PREVIEW_COOKIE = instaticCookieName('instatic_branch_preview')
 export const BRANCH_PREVIEW_PATH_PREFIX = '/_instatic/preview/'
 export const BRANCH_PREVIEW_EXIT_PATH = `${BRANCH_PREVIEW_PATH_PREFIX}exit`
 /** A preview cookie outlives a typical review round; revocation is the real bound. */
