@@ -15,8 +15,10 @@ import { registry } from '@core/module-engine'
 import type { ModuleDefinition } from '@core/module-engine'
 import { ImageSolidIcon } from 'pixel-art-icons/icons/image-solid'
 import { Value } from '@core/utils/typeboxHelpers'
+import { htmlAttributesControl } from '@modules/base/shared/htmlAttributes'
 import { SvgEditor } from './SvgEditor'
 import { SvgPropsSchema, type SvgStoredProps } from './props'
+import { withSvgRootAttributes } from './rootAttributes'
 
 export const SvgModule: ModuleDefinition<SvgStoredProps> = {
   id: 'base.svg',
@@ -40,6 +42,7 @@ export const SvgModule: ModuleDefinition<SvgStoredProps> = {
       category: 'content',
       placeholder: 'e.g. Company logo',
     },
+    htmlAttributes: htmlAttributesControl(),
   },
 
   propsSchema: SvgPropsSchema,
@@ -51,22 +54,11 @@ export const SvgModule: ModuleDefinition<SvgStoredProps> = {
   htmlTag: 'svg',
 
   render: (props) => {
-    // `props.svg` was already sanitised at the escapeProps boundary; this is
-    // the final, safe markup. An a11y label, when present, is added to the
-    // root element so the inline graphic announces itself.
+    // `props.svg` was already sanitised and `props.title` escaped at the
+    // escapeProps boundary. The label and authored attributes go on the root.
     const markup = String(props.svg ?? '')
     if (!markup.trim()) return { html: '' }
-
-    const label = String(props.title ?? '').trim()
-    if (label) {
-      // Inject role/aria-label onto the opening <svg> tag.
-      const withLabel = markup.replace(
-        /^(\s*<svg\b)/i,
-        `$1 role="img" aria-label="${label}"`,
-      )
-      return { html: withLabel }
-    }
-    return { html: markup }
+    return { html: withSvgRootAttributes(markup, String(props.title ?? ''), props.htmlAttributes) }
   },
 }
 

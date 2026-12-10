@@ -19,7 +19,7 @@ import { render as renderReact } from '@testing-library/react'
 import './matchers'  // Register toBeCleanHTML
 
 import { runModuleConformanceSuite, renderModule, withBannedGlobals } from './helpers'
-import { escapeProps } from '@core/publisher'
+import { escapeHtml, escapeProps } from '@core/publisher'
 import { CanvasDocumentContext } from '@site/canvas/CanvasContexts'
 
 // ---------------------------------------------------------------------------
@@ -509,6 +509,32 @@ describe('base.body — render() specifics', () => {
     expect(editorDocument.body.hasAttribute('tabindex')).toBe(false)
   })
 
+  it('builds the editor root from the published root, so precedence matches', () => {
+    const props = {
+      svg: '<svg id="markup" viewBox="0 0 10 10"><path d="M0 0"/></svg>',
+      title: 'Logo "A" & co',
+      htmlAttributes: { 'aria-label': 'Custom', id: 'custom', 'data-x': 'y' },
+    }
+    const { container } = renderReact(
+      React.createElement(SvgModule.component, {
+        props,
+        nodeId: 'svg-node',
+        isSelected: false,
+        mcClassName: 'ist-svg',
+        nodeWrapperProps: { 'data-node-id': 'svg-node', 'data-module-id': 'base.svg', tabIndex: 0 },
+      } as never),
+    )
+    const canvas = container.querySelector('svg')
+    const published = new DOMParser()
+      .parseFromString(String(SvgModule.render({ ...props, title: escapeHtml(props.title) }, []).html), 'text/html')
+      .querySelector('svg')
+    for (const name of ['role', 'aria-label', 'id', 'data-x', 'viewBox']) {
+      expect(canvas?.getAttribute(name)).toBe(published?.getAttribute(name) ?? null)
+    }
+    expect(canvas?.getAttribute('aria-label')).toBe('Logo "A" & co')
+    expect(canvas?.getAttribute('id')).toBe('custom')
+  })
+
   it('does not access DOM globals during publish render', () => {
     expect(() =>
       withBannedGlobals(() =>
@@ -859,8 +885,8 @@ describe('base.image — render() specifics', () => {
 // ---------------------------------------------------------------------------
 
 describe('base.svg — render() specifics', () => {
-  it('has only inline markup and accessible-label settings', () => {
-    expect(Object.keys(SvgModule.schema).sort()).toEqual(['svg', 'title'])
+  it('has only inline markup, accessible-label and HTML attribute settings', () => {
+    expect(Object.keys(SvgModule.schema).sort()).toEqual(['htmlAttributes', 'svg', 'title'])
     expect(SvgModule.canHaveChildren).toBe(false)
     expect(SvgModule.htmlTag).toBe('svg')
   })
@@ -928,6 +954,27 @@ describe('base.svg — render() specifics', () => {
     expect(svg?.classList.contains('ist-svg')).toBe(true)
     expect(svg?.innerHTML.toLowerCase()).not.toContain('<script')
     expect(svg?.innerHTML.toLowerCase()).not.toContain('onload')
+  })
+
+  it('applies authored HTML attributes to the editor preview root', () => {
+    const { container } = renderReact(
+      React.createElement(SvgModule.component, {
+        props: {
+          svg: '<svg viewBox="0 0 10 10" data-track="markup"><path d="M0 0"/></svg>',
+          title: '',
+          htmlAttributes: { 'aria-label': 'Custom label', 'data-track': 'cta', onclick: 'alert(1)' },
+        },
+        nodeId: 'svg-node',
+        isSelected: false,
+        mcClassName: 'ist-svg',
+        nodeWrapperProps: { 'data-node-id': 'svg-node', 'data-module-id': 'base.svg', tabIndex: 0 },
+      } as never),
+    )
+
+    const svg = container.querySelector('svg')
+    expect(svg?.getAttribute('aria-label')).toBe('Custom label')
+    expect(svg?.getAttribute('data-track')).toBe('cta')
+    expect(svg?.getAttribute('onclick')).toBeNull()
   })
 
   it('does not access DOM globals during publish render', () => {
