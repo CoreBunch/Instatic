@@ -15,10 +15,10 @@ import { registry } from '@core/module-engine'
 import type { ModuleDefinition } from '@core/module-engine'
 import { ImageSolidIcon } from 'pixel-art-icons/icons/image-solid'
 import { Value } from '@core/utils/typeboxHelpers'
-import { htmlAttributesAttr } from '@core/publisher'
 import { htmlAttributesControl } from '@modules/base/shared/htmlAttributes'
 import { SvgEditor } from './SvgEditor'
 import { SvgPropsSchema, type SvgStoredProps } from './props'
+import { withSvgRootAttributes } from './rootAttributes'
 
 export const SvgModule: ModuleDefinition<SvgStoredProps> = {
   id: 'base.svg',
@@ -54,18 +54,11 @@ export const SvgModule: ModuleDefinition<SvgStoredProps> = {
   htmlTag: 'svg',
 
   render: (props) => {
-    // `props.svg` was already sanitised at the escapeProps boundary; this is
-    // the final, safe markup. An a11y label, when present, and the authored
-    // HTML attributes are added to the root element. They go first so they
-    // win over same-named attributes already on the markup's root.
+    // `props.svg` was already sanitised and `props.title` escaped at the
+    // escapeProps boundary. The label and authored attributes go on the root.
     const markup = String(props.svg ?? '')
     if (!markup.trim()) return { html: '' }
-
-    const label = String(props.title ?? '').trim()
-    const labelAttrs = label ? ` role="img" aria-label="${label}"` : ''
-    const rootAttrs = `${labelAttrs}${htmlAttributesAttr(props.htmlAttributes)}`
-    if (!rootAttrs) return { html: markup }
-    return { html: markup.replace(/^(\s*<svg\b)/i, `$1${rootAttrs}`) }
+    return { html: withSvgRootAttributes(markup, String(props.title ?? ''), props.htmlAttributes) }
   },
 }
 
