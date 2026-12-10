@@ -341,6 +341,35 @@ describe('Step-up auth', () => {
     expect(body.error).toBe('step_up_required')
   })
 
+  it('reads an upload through before refusing it for step-up', async () => {
+    const { db } = testDb
+    const cookie = await login(db)
+    const chunk = new Uint8Array(64 * 1024)
+    const chunks = 8
+    let sent = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent === chunks) return controller.close()
+        sent += 1
+        controller.enqueue(chunk)
+      },
+    })
+    const req = new Request('http://localhost/admin/api/cms/plugins/package', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data; boundary=x' },
+      body,
+      duplex: 'half',
+    } as RequestInit)
+    req.headers.set('cookie', cookie)
+
+    const res = await handleCmsRequest(req, db)
+
+    expect(res.status).toBe(401)
+    expect((await res.json() as { error: string }).error).toBe('step_up_required')
+    // The refusal went out only after the whole upload had been pulled.
+    expect(sent).toBe(chunks)
+  })
+
   it('logout-all succeeds after a successful step-up', async () => {
     const { db } = testDb
     const cookie = await login(db)

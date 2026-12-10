@@ -132,6 +132,34 @@ export async function readBytesWithLimit(req: Request, maxBytes: number): Promis
   return bytes
 }
 
+/**
+ * Read and throw away a request body the handler is refusing without reading
+ * — so the refusal goes out after the upload, like any other reply. A reply
+ * that races a still-uploading body was seen never to reach the browser behind
+ * a reverse proxy (a plugin ZIP upload refused for step-up hung on
+ * "Uploading" while small bodies got their 401 at once). Reads at most
+ * `maxBytes`, then cancels the rest. Never throws.
+ */
+export async function discardRequestBody(req: Request, maxBytes: number): Promise<void> {
+  // A locked body is already being read by the handler, which owns it.
+  if (req.bodyUsed || !req.body || req.body.locked) return
+  let received = 0
+  try {
+    const reader = req.body.getReader()
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) return
+      received += value.byteLength
+      if (received > maxBytes) {
+        await reader.cancel()
+        return
+      }
+    }
+  } catch (_err) {
+    // The client went away mid-upload: nothing left to discard.
+  }
+}
+
 export async function readTextBodyWithLimit(req: Request, maxBytes: number): Promise<string> {
   return new TextDecoder().decode(await readBytesWithLimit(req, maxBytes))
 }
