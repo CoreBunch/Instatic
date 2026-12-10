@@ -21,11 +21,9 @@ async function publishOnce(db: DbClient, pageIds: string[], n: number): Promise<
     siteSnapshotId: `snap-${n}`,
     site,
     serializedImportmap: null,
-    pages: pageIds.map((pageId) => ({
-      pageId,
-      title: pageId,
-      slug: pageId,
-      versionId: `${pageId}-v${n}`,
+    pages: site.pages.map((page) => ({
+      page,
+      versionId: `${page.id}-v${n}`,
       versionNumber: n,
       runtimeAssets: null,
       runtimeFiles: [],
