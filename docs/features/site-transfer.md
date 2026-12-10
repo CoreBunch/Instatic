@@ -241,7 +241,7 @@ Folder membership (`media_asset_folders`) is restored **after** the media bytes 
 
 ### Draft and published state
 
-`BundlePublicationSchema` (`src/core/data/bundlePublication.ts`) stores each included row's version history and active version pointer separately from its editable `cells`. Page versions retain their frozen `site_snapshots` (shared styles, components, layouts, runtime settings and importmap), and compiled runtime files are raw ZIP entries with manifest metadata. `scheduledPublishAt` is preserved on editable rows. Branch exports contain draft content only, because branches have no independent publication.
+`BundlePublicationSchema` (`src/core/data/bundlePublication.ts`) stores each included row's version history and active version pointer separately from its editable `cells`. Page versions retain their frozen `site_snapshots` (shared styles, components, layouts, runtime settings and importmap) and their trees in `pageTrees` (by hash; the import recomputes each hash rather than trusting the bundle's, and `pageTrees` is optional so older bundles still import), and compiled runtime files are raw ZIP entries with manifest metadata. `scheduledPublishAt` is preserved on editable rows. Branch exports contain draft content only, because branches have no independent publication.
 
 Export flushes pending collaboration writes, then reads rows and publication state in a transaction under the publish and collaboration write locks. Selecting rows also selects their versions and referenced snapshots/files; ZIP runtime entry indices always refer to the original archive manifest.
 

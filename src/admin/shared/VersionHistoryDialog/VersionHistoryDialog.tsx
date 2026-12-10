@@ -1,5 +1,6 @@
 /**
- * VersionHistoryDialog — every published version of a row, newest first,
+ * VersionHistoryDialog — the published versions of a row, newest first
+ * (for pages, a republish of unchanged content is not listed again),
  * with "Restore" copying a version's content back into the draft on the
  * active branch. Restoring never publishes: the draft still goes live
  * through Publish (main) or a merge (branch).
@@ -118,7 +119,9 @@ export function VersionHistoryDialog({ rowId, entityLabel, title, onClose, onRes
                   <span className={styles.meta}>
                     {isConfirming
                       ? `Replace the current draft with version ${version.versionNumber}? Unpublished edits on the draft are lost.`
-                      : publishedLabel(version)}
+                      : version.restorable
+                        ? publishedLabel(version)
+                        : `${publishedLabel(version)} · Its content is no longer stored, so it can't be restored.`}
                   </span>
                 </span>
                 {isConfirming ? (
@@ -143,6 +146,7 @@ export function VersionHistoryDialog({ rowId, entityLabel, title, onClose, onRes
                     size="xs"
                     type="button"
                     data-testid={`version-restore-${version.versionNumber}`}
+                    disabled={!version.restorable}
                     onClick={() => setConfirming(version.id)}
                   >
                     Restore

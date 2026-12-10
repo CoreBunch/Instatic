@@ -2008,4 +2008,16 @@ export const sqliteMigrations: Migration[] = [
         on data_row_versions (site_snapshot_id);
     `,
   },
+  {
+    id: '048_page_trees',
+    sql: `
+      create table if not exists page_trees (
+        hash text primary key,
+        tree_json text not null,
+        created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+
+      alter table data_row_versions add column page_tree_hash text references page_trees(hash);
+    `,
+  },
 ]

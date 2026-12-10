@@ -20,7 +20,7 @@ export {
   assertValidNodeTree,
   parsePageNodeTree,
 } from './operationSchema'
-export { PageSchema } from './page'
+export { PageSchema, PageTreeSchema, type PageTree } from './page'
 export {
   PageSeoSchema,
   PAGE_HEAD_LINK_RELS,

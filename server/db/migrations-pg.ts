@@ -1939,4 +1939,17 @@ export const pgMigrations: Migration[] = [
         on data_row_versions (site_snapshot_id);
     `,
   },
+  {
+    id: '048_page_trees',
+    sql: `
+      create table if not exists page_trees (
+        hash text primary key,
+        tree_json jsonb not null,
+        created_at timestamptz not null default now()
+      );
+
+      alter table data_row_versions
+        add column if not exists page_tree_hash text references page_trees(hash);
+    `,
+  },
 ]

@@ -173,10 +173,7 @@ async function publishSiteDocumentLocked(
     )
     snapshots.push(snapshot)
     pageWrites.push({
-      pageId: page.id,
-      title: page.title,
-      slug: page.slug,
-      ...(page.access && page.access.level !== 'public' ? { access: page.access } : {}),
+      page,
       versionId,
       versionNumber,
       runtimeAssets: snapshot.runtimeAssets ?? null,
@@ -353,7 +350,7 @@ export async function publishPageRowLocked(
 ): Promise<{ row: DataRow; version: DataRowVersion }> {
   const site = await getPagePublishDocument(db, row)
   const { pageWrites } = await publishSiteDocumentLocked(db, site, publisherUserId, uploadsDir, row.id)
-  const write = pageWrites.find((page) => page.pageId === row.id)
+  const write = pageWrites.find((write) => write.page.id === row.id)
   const publishedRow = await getDataRow(db, MAIN_SCOPE, row.id)
   if (!write || !publishedRow?.publishedAt) throw new Error('page could not be re-read after publish')
   return {

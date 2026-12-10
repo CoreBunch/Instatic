@@ -541,7 +541,8 @@ publishDraftSite (server/publish/publishSite.ts)
     ├─→ short transaction: write the SiteDocument ONCE into site_snapshots
     │     (content hash stamped for the publish-status check); each page's
     │     data_row_versions row references it via site_snapshot_id + carries
-    │     its runtime_assets_json
+    │     its runtime_assets_json; the page's tree goes to page_trees once per
+    │     distinct content (page_tree_hash)
     ├─→ flip data_rows.status = 'published', set active_version_id
     │
     ├─→ Layer A bake — the 404 page (when a notFound template exists):
