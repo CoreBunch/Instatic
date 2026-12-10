@@ -163,11 +163,11 @@ export function useContentToolBridge({
         if (!row) throw new Error(`Document ${documentId} not found.`)
         await ws.deleteEntry(row)
       },
-      async setDocumentStatus({ documentId, status, scheduledAt }) {
+      async setDocumentStatus({ documentId, status, scheduledAt, publishedAt }) {
         const ws = workspaceRef.current
         const row = ws.entries.find((entry) => entry.id === documentId)
         if (!row) throw new Error(`Document ${documentId} not found.`)
-        await applyStatus(ws, row, status, scheduledAt)
+        await applyStatus(ws, row, status, { scheduledAt, publishedAt })
       },
       async setDocumentField({ documentId, fieldId, value }) {
         await saveDocumentFields(
@@ -313,15 +313,15 @@ async function applyStatus(
   ws: ContentToolWorkspaceSurface,
   row: DataRow,
   status: 'draft' | 'unpublished' | 'published' | 'scheduled',
-  scheduledAt?: string,
+  dates: { scheduledAt?: string; publishedAt?: string },
 ): Promise<void> {
   if (status === 'scheduled') {
-    if (!scheduledAt) throw new Error('scheduledAt is required for scheduled publishing.')
-    ws.applyEntryUpdate(await scheduleCmsDataRowPublish(row.id, scheduledAt))
+    if (!dates.scheduledAt) throw new Error('scheduledAt is required for scheduled publishing.')
+    ws.applyEntryUpdate(await scheduleCmsDataRowPublish(row.id, dates.scheduledAt))
     return
   }
   if (status === 'published') {
-    ws.applyEntryUpdate(await publishCmsDataRow(row.id))
+    ws.applyEntryUpdate(await publishCmsDataRow(row.id, { publishedAt: dates.publishedAt }))
     return
   }
   await ws.updateEntryStatus(row, status)

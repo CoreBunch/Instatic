@@ -63,6 +63,8 @@ interface ContentSettingsPanelProps {
   onSeoDescriptionChange: (value: string) => void
   onCustomCellChange: (fieldId: string, value: unknown) => void
   onStatusChange: (status: DataRowStatus) => void
+  /** Set the entry's publish date (ISO 8601), backdating allowed. */
+  onPublishedAtChange: (publishedAtIso: string) => void
   onChooseFeaturedMedia: () => void
   onClearFeaturedMedia: () => void
   /**
@@ -86,6 +88,18 @@ function contentAuthorLabel(entry: DataRow): string {
 function contentAuthorRoleLabel(entry: DataRow): string | null {
   const author = contentAuthor(entry)
   return author?.roleName ?? author?.roleSlug ?? null
+}
+
+/**
+ * ISO instant → the local `YYYY-MM-DDTHH:mm` a `datetime-local` input shows.
+ * The input has no time zone, so the editor works in the browser's local time.
+ */
+function toDateTimeLocalValue(iso: string | null): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 function authorOptionLabel(author: DataUserReference): string {
@@ -132,6 +146,7 @@ export function ContentSettingsPanel({
   onSeoDescriptionChange,
   onCustomCellChange,
   onStatusChange,
+  onPublishedAtChange,
   onChooseFeaturedMedia,
   onClearFeaturedMedia,
   onEditFeaturedMedia,
@@ -159,6 +174,10 @@ export function ContentSettingsPanel({
     { value: 'unpublished', label: 'Unpublished', enabled: canEditEntry },
   ].filter((option) => option.enabled || option.value === selectedEntry?.status)
     .map(({ value, label, enabled }) => ({ value, label, disabled: !enabled }))
+  // A scheduled entry's date is its schedule; every other state can carry a
+  // chosen publish date — a live one shows it, a draft keeps it for publish.
+  const showPublishedAt = Boolean(selectedEntry && selectedEntry.status !== 'scheduled')
+  const publishedAtValue = toDateTimeLocalValue(selectedEntry?.publishedAt ?? null)
 
   return (
     <aside
@@ -249,6 +268,36 @@ export function ContentSettingsPanel({
                 <p className={styles.fieldHint} role="note">{branchGate.reason}</p>
               )}
             </div>
+            {showPublishedAt && selectedEntry && (
+              <div className={styles.field}>
+                <span>Published on</span>
+                <Input
+                  // Uncontrolled: a datetime-local fires change per segment, so
+                  // the date commits on blur. The key resets it when the entry
+                  // or its saved date changes.
+                  key={`${selectedEntry.id}:${selectedEntry.publishedAt ?? ''}`}
+                  aria-label="Published on"
+                  aria-describedby={selectedEntry.status !== 'published' ? `${slugId}-published-at-hint` : undefined}
+                  type="datetime-local"
+                  defaultValue={publishedAtValue}
+                  disabled={!canPublishHere}
+                  onBlur={(event) => {
+                    const next = event.target.value
+                    if (!next || next === publishedAtValue) return
+                    const date = new Date(next)
+                    if (Number.isNaN(date.getTime())) return
+                    onPublishedAtChange(date.toISOString())
+                  }}
+                />
+                {selectedEntry.status !== 'published' && (
+                  <p id={`${slugId}-published-at-hint`} className={styles.fieldHint} role="note">
+                    {selectedEntry.publishedAt
+                      ? 'Publishing keeps this date.'
+                      : 'Set a date to publish under it, for example to backdate an older post. Empty means the moment you publish.'}
+                  </p>
+                )}
+              </div>
+            )}
             <div className={styles.metaBlock}>
               <span>Public URL</span>
               <strong>{publicPath || 'Not available'}</strong>
