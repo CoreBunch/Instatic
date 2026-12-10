@@ -60,16 +60,6 @@
   text-align: center;
 }
 
-.error {
-  margin: 0;
-  padding: var(--space-m) var(--space-l);
-  font-size: var(--text-s);
-  color: var(--danger-light);
-  background: var(--danger-10);
-  border: 1px solid var(--danger-20);
-  border-radius: var(--radius);
-}
-
 .hiddenInput {
   position: absolute;
   width: 1px;

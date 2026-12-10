@@ -15,6 +15,8 @@ import {
   canManagePluginLifecycle,
 } from '@admin/access'
 import styles from './PluginsPage.module.css'
+import { EmptyState } from '@ui/components/EmptyState'
+import { PackageSolidIcon } from 'pixel-art-icons/icons/package-solid'
 
 // Number of skeleton plugin cards rendered while the installed-plugin
 // list is loading. Three matches a typical fresh-install showing
@@ -48,7 +50,6 @@ export function PluginsPage() {
       workspace="plugins"
       title="Plugins"
       titleId="plugins-title"
-      description="Install admin extensions and control what they add to the CMS."
       actions={canInstall ? (
         <>
           <Button
@@ -144,7 +145,12 @@ export function PluginsPage() {
               <PluginCard key={i} loading />
             ))
           ) : payload.plugins.length === 0 ? (
-            <p className={styles.emptyState}>No plugins installed yet.</p>
+            <EmptyState
+              variant="centered"
+              icon={<PackageSolidIcon size={28} />}
+              title="No plugins installed yet"
+              description="Upload a plugin package to add features to the CMS."
+            />
           ) : (
             payload.plugins.map((plugin) => (
               <PluginCard
@@ -159,6 +165,7 @@ export function PluginsPage() {
                 onOpenSchedules={(p) => vm.setSchedulesPluginId(p.id)}
                 onInstallPack={(p) => void vm.installPluginPack(p)}
                 onRestart={(p) => void vm.restartPlugin(p)}
+                onReviewUpdate={vm.reviewFile}
                 onReinstall={() => fileInputRef.current?.click()}
                 onToggle={(p) => void vm.togglePlugin(p)}
                 onRemove={(p) => vm.setPendingRemove({ plugin: p, force: false })}

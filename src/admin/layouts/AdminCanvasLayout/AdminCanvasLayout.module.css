@@ -81,6 +81,14 @@
   border-top-right-radius: 12px;
 }
 
+/* The flush context notch paints this corner. Clipping its composited layers
+   a second time leaves a pale antialiased arc over a light canvas frame. */
+@media (min-width: 901px) {
+  .canvasStageRightSidebarOpen:has([data-canvas-context-notch]) {
+    border-top-right-radius: 0;
+  }
+}
+
 .importHtmlLoadingDialog.importHtmlLoadingDialog {
   width: min(1040px, calc(100vw - 48px));
   max-height: min(760px, calc(100vh - 48px));
@@ -109,7 +117,7 @@
 }
 
 .importHtmlLoadingPreviewColumn {
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--divider);
 }
 
 .importHtmlLoadingColumnHeader {
@@ -119,7 +127,7 @@
   align-items: center;
   gap: var(--space-m);
   padding: 0 var(--space-xl);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--divider);
   background: var(--bg-surface-2);
 }
 
@@ -183,7 +191,22 @@
   .importHtmlLoadingPreviewColumn {
     min-height: 190px;
     border-right: 0;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
+  }
+}
+
+@media (max-width: 760px) and (orientation: portrait) {
+  .shell {
+    height: 100dvh;
+  }
+
+  .editorBody {
+    --portrait-dock-height: min(40%, 360px);
+  }
+
+  .editorBody > aside[data-expanded="true"] + .canvasStage {
+    align-self: flex-start;
+    height: calc(100% - var(--portrait-dock-height));
   }
 }
 

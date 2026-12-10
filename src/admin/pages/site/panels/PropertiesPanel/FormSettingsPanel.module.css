@@ -68,12 +68,8 @@
 .targetTableControl {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    align-items: stretch;
+    align-items: center;
     gap: var(--space-xs);
-}
-
-.targetTableControl .createTableButton.createTableButton {
-    height: 100%;
 }
 
 .sectionLabel {
@@ -129,20 +125,6 @@
 .warnings {
     display: grid;
     gap: var(--space-xs);
-}
-
-.warning {
-    border-radius: var(--radius);
-    background: var(--warning-10);
-    color: var(--warning);
-    font-size: var(--text-xs);
-    line-height: 1.4;
-    padding: var(--space-s);
-}
-
-.danger {
-    background: var(--danger-10);
-    color: var(--danger);
 }
 
 .inlineStatus {

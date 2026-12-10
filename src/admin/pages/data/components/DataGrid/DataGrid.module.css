@@ -35,7 +35,7 @@
 .toolbar {
     display: flex;
     flex-direction: column;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
     flex-shrink: 0;
 }
 
@@ -177,6 +177,7 @@
  * highlight stretched all the way to the right edge of the table.
  */
 .grid {
+    --data-primary-limit: 100vw;
     display: grid;
     grid-template-columns: var(--data-grid-columns);
     min-width: 100%;
@@ -203,7 +204,7 @@
     height: 36px;
     background: var(--bg-surface);
     border: 0;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
     border-radius: 0;
     outline: none;
     appearance: none;
@@ -343,7 +344,7 @@
     padding: 0;
     background: var(--bg-surface-2);
     border: 0;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
     border-radius: 0;
     outline: none;
     appearance: none;
@@ -489,7 +490,7 @@
 .cell {
     padding: 0 var(--space-xl);
     height: 48px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
     display: flex;
     align-items: center;
     min-width: 0;
@@ -590,7 +591,7 @@
 .actionsCell {
     padding: 0 var(--space-s);
     height: 48px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
     background-image: none;
     display: flex;
     align-items: center;
@@ -709,4 +710,51 @@
 
 .bulkBarBtn:hover {
     background: var(--bg-surface-2);
+}
+
+@media (max-width: 760px) {
+    .grid {
+        --data-primary-limit: 48vw;
+    }
+
+    .toolbarTop {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: var(--space-m);
+        padding: var(--space-xl);
+    }
+
+    .titleBlock {
+        grid-column: 1 / -1;
+        flex-wrap: wrap;
+        /* Reserve the top-right corner for the inspector notch. */
+        padding-right: var(--space-8xl);
+        overflow-wrap: anywhere;
+    }
+
+    .spacer, .toolbarSpacer {
+        display: none;
+    }
+
+    .searchWrap {
+        width: auto;
+        min-width: 0;
+    }
+
+    .searchWrap:last-child {
+        grid-column: 1 / -1;
+    }
+
+    .toolbarBottom {
+        padding: 0 var(--space-xl) var(--space-m);
+        overflow-x: auto;
+    }
+
+    .viewChips {
+        flex-wrap: nowrap;
+    }
+
+    .actions {
+        opacity: 1;
+    }
 }

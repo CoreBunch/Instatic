@@ -12,7 +12,7 @@
  */
 import {
   CORE_CAPABILITIES,
-  OWNER_ONLY_CAPABILITIES,
+  isDelegableCapability,
   type CoreCapability,
 } from '@core/capabilities'
 
@@ -73,6 +73,9 @@ const adminCapabilities: CoreCapability[] = [
   'users.manage',
   // `roles.manage` is owner-only by design — admin cannot grant capabilities.
   'audit.read',
+  'mail.manage',
+  'members.read',
+  'members.manage',
   'data.custom.tables.read',
   'data.custom.tables.manage',
   'data.system.tables.read',
@@ -124,8 +127,8 @@ export const SYSTEM_ROLES: SystemRoleDefinition[] = [
   {
     id: 'member',
     slug: 'member',
-    name: 'Member',
-    description: 'Public-facing member account — no admin access by default.',
+    name: 'No access',
+    description: 'An admin account that can sign in but do nothing. Not a site member: those sign in on the published site.',
     capabilities: [],
   },
 ]
@@ -134,8 +137,6 @@ export const SYSTEM_ROLES: SystemRoleDefinition[] = [
  * The Owner role id is the well-known constant the boot-time sync targets.
  */
 export const OWNER_ROLE_ID = 'owner'
-
-const OWNER_ONLY_CAPABILITY_SET = new Set<CoreCapability>(OWNER_ONLY_CAPABILITIES)
 
 /**
  * Normalize persisted role grants and enforce the Owner-only capability
@@ -150,7 +151,7 @@ export function normalizeCapabilitiesForRole(
   const normalized = normalizeCapabilities(capabilities)
   return roleId === OWNER_ROLE_ID
     ? normalized
-    : normalized.filter((capability) => !OWNER_ONLY_CAPABILITY_SET.has(capability))
+    : normalized.filter(isDelegableCapability)
 }
 
 /**

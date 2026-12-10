@@ -1,3 +1,4 @@
+import { Alert } from '@ui/components/Alert'
 import { useState, type ReactElement } from 'react'
 import { Button } from '@ui/components/Button'
 import { Input } from '@ui/components/Input'
@@ -10,6 +11,7 @@ import { useConfirmDelete } from '@admin/shared/dialogs/ConfirmDeleteDialog'
 import { StepUpCancelledMessage } from '@admin/shared/StepUp'
 import type { DataTable, DataRow, UpdateDataTableInput } from '@core/data/schemas'
 import { FieldsSection } from './FieldsSection'
+import { TableAccessSection } from './TableAccessSection'
 import styles from './DataInspector.module.css'
 import { getErrorMessage } from '@core/utils/errorMessage'
 
@@ -187,7 +189,7 @@ export function TableSettings({
       {/* ── Save status banner (above all sections) ── */}
       {saveError && (
         <div className={styles.statusBanner}>
-          <p role="alert" className={styles.errorBanner}>{saveError}</p>
+          <Alert tone="danger">{saveError}</Alert>
         </div>
       )}
       {saving && (
@@ -258,6 +260,7 @@ export function TableSettings({
       )}
 
       {/* ── Fields ── */}
+      {table.kind === 'postType' && <TableAccessSection table={table} canEdit={canEdit} />}
       <FieldsSection
         table={table}
         tables={tables}

@@ -1,7 +1,7 @@
 /**
  * SegmentedControl — connected button group for picking one value from a fixed set.
  *
- * Renders a row of pressable Buttons (fused via a 2px-padded track) where
+ * Renders a row of pressable Buttons in a shared track where
  * exactly one segment is active when it matches `value`. When `value` is
  * `undefined` no segment appears active — useful for layout pickers where
  * "nothing chosen" is a meaningful state that hides downstream fields.
@@ -29,9 +29,10 @@ import type { ReactNode } from 'react'
 import { Button, type ButtonProps } from '@ui/components/Button'
 import { CloseIcon } from 'pixel-art-icons/icons/close'
 import { cn } from '@ui/cn'
+import controlSize from '@ui/ControlSize.module.css'
 import styles from './SegmentedControl.module.css'
 
-interface SegmentedControlOption<T extends string> {
+export interface SegmentedControlOption<T extends string> {
   value: T
   label?: ReactNode
   icon?: ReactNode
@@ -39,7 +40,7 @@ interface SegmentedControlOption<T extends string> {
   tooltip?: ReactNode
 }
 
-interface SegmentedControlProps<T extends string> {
+export interface SegmentedControlProps<T extends string> {
   /**
    * The currently active value, or `undefined` for an unset state where no
    * segment appears pressed.
@@ -71,7 +72,7 @@ export function SegmentedControl<T extends string>({
   options,
   onChange,
   onClear,
-  size = 'sm',
+  size = 'md',
   activeSurface,
   trailing,
   className,
@@ -87,9 +88,10 @@ export function SegmentedControl<T extends string>({
       role="group"
       aria-label={ariaLabel}
       data-testid={dataTestId}
+      data-size={size}
       data-active-surface={activeSurface}
       data-clearable={clearable ? 'true' : undefined}
-      className={cn(styles.group, fullWidth && styles.fullWidth, className)}
+      className={cn(styles.group, controlSize[size], fullWidth && styles.fullWidth, className)}
     >
       {options.map((option) => {
         const isActive = value === option.value

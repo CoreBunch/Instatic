@@ -7,9 +7,8 @@
  */
 import type { ReactNode } from 'react'
 import type { CmsCurrentUser } from '@core/persistence'
-import type { CoreCapability } from '@core/capabilities'
 
-export type Tab = 'users' | 'roles' | 'audit'
+export type Tab = 'users' | 'members' | 'roles' | 'audit'
 export type UserDialogMode = 'create' | 'edit' | 'reset'
 export type RoleDialogMode = 'create' | 'edit' | 'view'
 
@@ -28,22 +27,11 @@ export interface RoleFormState {
   capabilities: string[]
 }
 
-export interface CapabilityGroup {
-  title: string
-  capabilities: CoreCapability[]
-}
-
 export interface RowActionMenuItem {
   label: string
   icon: ReactNode
   danger?: boolean
   onSelect: () => void
-}
-
-export interface UsersPageLoadAccess {
-  canManageUsers: boolean
-  canReadRoleOptions: boolean
-  canReadAudit: boolean
 }
 
 export const emptyUserForm: UserFormState = {

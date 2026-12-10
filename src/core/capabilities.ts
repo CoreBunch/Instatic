@@ -2,7 +2,7 @@
  * Capability surface — THE single source of truth enumerating every
  * permission a CMS user can hold. Both the client and the server consume
  * this list: `server/auth/capabilities.ts` imports it (no parallel list),
- * and `src/admin/pages/users/utils/capabilities.ts` attaches the picker
+ * and `src/admin/shared/CapabilityPicker/` attaches the picker
  * metadata (label / description / group). The `CoreCapability` type below
  * is derived from this array via `typeof … [number]`, so adding a string
  * here flows everywhere automatically. The `capability-picker-coverage.test.ts`
@@ -60,6 +60,13 @@ export const CORE_CAPABILITIES = [
   'users.manage',
   'roles.manage',
   'audit.read',
+  // Outgoing mail: the SMTP account every account email is sent through.
+  'mail.manage',
+  // Site members (people who sign in on the published site, not admin
+  // users): `read` lists and views them, `manage` changes them and the
+  // member settings.
+  'members.read',
+  'members.manage',
   // Data workspace — split from `content.manage`, and further split
   // system-vs-custom so a persona (e.g. "client") can see/manage custom tables
   // without ever seeing the internal system tables (posts/pages/components/
@@ -89,3 +96,9 @@ export type CoreCapability = typeof CORE_CAPABILITIES[number]
  * gives the server and role editor one shared source of truth.
  */
 export const OWNER_ONLY_CAPABILITIES = ['roles.manage'] as const satisfies readonly CoreCapability[]
+
+export const OWNER_ONLY_CAPABILITY_SET: ReadonlySet<CoreCapability> = new Set<CoreCapability>(OWNER_ONLY_CAPABILITIES)
+export function isDelegableCapability(capability: CoreCapability): boolean {
+  return !OWNER_ONLY_CAPABILITY_SET.has(capability)
+}
+export const DELEGABLE_CAPABILITIES = CORE_CAPABILITIES.filter(isDelegableCapability)

@@ -84,6 +84,8 @@ Admin UI spacing uses the Core Framework-style `--space-*` scale directly. Use t
 
 These are admin tokens. The published-site Framework engine also emits short names such as `--space-s`; those belong to the generated site CSS, not admin chrome. Editor chrome injected into the canvas iframe maps admin spacing to `--chrome-space-*` before using it so it cannot override the site's Framework spacing.
 
+The large Button uses `--button-size-lg` (44px) for its height and its icon-only width. Layouts that reserve space for a large button use the same token.
+
 ---
 
 ## Surface hierarchy (achromatic base)
@@ -222,9 +224,9 @@ creating a second tag-specific tint scale. A `tone` (`success`, `warning`, `dang
 | `--success-bright`      | `#4ade80`                          | Agent tool success                    |
 | `--success-text`        | `#d1fae5`                          | Success badge text                    |
 | `--success-text-muted`   | `#a7f3d0`                          | Success hint text                     |
-| `--success-10`          | `rgba(52, 211, 153, 0.1)`          | Success pill surface                  |
+| `--success-10`          | `rgba(52, 211, 153, 0.1)`          | Success pill / notice surface                  |
 | `--success-20`          | `rgba(52, 211, 153, 0.2)`          | Success wash / match highlight        |
-| `--success-30`      | `rgba(52, 211, 153, 0.3)`          | Success pill / alert border           |
+| `--success-30`      | `rgba(52, 211, 153, 0.3)`          | Success pill border           |
 | `--success-40`          | `rgba(52, 211, 153, 0.4)`          | Highest success alpha fill            |
 
 ### Info
@@ -293,11 +295,13 @@ Used inside CodeMirror only. Don't reach for these in editor chrome.
 
 | Token                | Value | Use                                                          |
 |----------------------|-------|--------------------------------------------------------------|
-| `--radius-sm` | 3px   | Tight chips, micro-badges, segmented-control inner indicator |
+| `--radius-sm` | 3px   | Tight chips and micro-badges |
 | `--radius`    | 6px   | Default editor controls, toolbar buttons, ghost menu items   |
 | `--panel-radius`     | 12px  | Floating overlay panels                                      |
 | `--card-radius`      | 16px  | Borderless tile cards (Widget, dashboard cells, module inserter tiles) |
 | `--input-radius`     | 1em   | Pill-shaped inputs, class / property chips                   |
+| `--segment-track-radius` | `--panel-radius` | Segmented control track |
+| `--segment-radius` | Track radius minus `--space-4xs` | Inner segment on a borderless track. A bordered track also subtracts its border width. |
 | `--tooltip-radius`   | 6px   | Tooltips                                                     |
 
 ---

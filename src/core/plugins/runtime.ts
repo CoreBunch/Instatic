@@ -57,6 +57,7 @@ function requireEditorStore(): EditorStoreApi {
   return editorStoreApi
 }
 import type {
+  EditorFragmentsApi,
   EditorPluginApi,
   EditorPluginModule,
   PluginCanvasOverlay,
@@ -71,8 +72,31 @@ import type {
   RegisteredPluginEditorPanel,
   RegisteredPluginToolbarButton,
 } from '@core/plugin-sdk'
+import { assertFragmentPlanInput, assertFragmentInsertInput, assertThemePlanInput, assertThemeApplyInput } from './fragmentInputs'
+import { clearPluginLivePreviews, requestPluginLivePreview } from './livePreview'
 import { assertPluginPermission } from '@core/plugin-sdk'
 import { dashboardWidgetRegistry } from '@core/dashboard'
+
+/**
+ * Fragment insert and theme host, injected by the site editor body while it
+ * is mounted (`useBindPluginFragmentsApi`). The implementation plans against
+ * the open site, uploads media and writes tables through the step-up
+ * prompt, and commits through the editor store: everything the runtime
+ * must not import. Unbound (no site editor open), `api.editor.fragments`
+ * resolves a not-available outcome instead of throwing.
+ */
+let fragmentsHost: EditorFragmentsApi | null = null
+
+/** Bind the fragment insert and theme host; returns the unbind for the effect cleanup. */
+export function bindPluginRuntimeFragmentsHost(host: EditorFragmentsApi): () => void {
+  fragmentsHost = host
+  return () => {
+    if (fragmentsHost === host) fragmentsHost = null
+  }
+}
+
+const FRAGMENTS_UNAVAILABLE = 'Open a page or component in the site editor to insert a fragment.'
+const THEME_UNAVAILABLE = 'Open the site editor to apply a theme.'
 
 /**
  * Icon-name → component resolver injected by the admin shell at boot.
@@ -154,6 +178,7 @@ class PluginRuntime {
    * the next time a getter is called.
    */
   private toolbarButtonsSnapshot: RegisteredPluginToolbarButton[] | null = null
+  private dockCommandsSnapshot: PluginCommand[] | null = null
   private panelsSnapshot: RegisteredPluginEditorPanel[] | null = null
   private canvasOverlaysSnapshot: RegisteredPluginCanvasOverlay[] | null = null
 
@@ -165,6 +190,8 @@ class PluginRuntime {
   }
 
   reset(): void {
+    clearPluginLivePreviews()
+    this.dockCommandsSnapshot = null
     this.commands.clear()
     this.toolbarButtons.clear()
     this.panels.clear()
@@ -199,6 +226,8 @@ class PluginRuntime {
    * case (e.g. admin disabling a plugin from the Plugins page).
    */
   deactivatePlugin(pluginId: string): void {
+    clearPluginLivePreviews(pluginId)
+    this.dockCommandsSnapshot = null
     for (const [key, cmd] of this.commands) {
       if (cmd.pluginId === pluginId) this.commands.delete(key)
     }
@@ -252,6 +281,7 @@ class PluginRuntime {
   }
 
   registerCommand(pluginId: string, command: PluginCommand): void {
+    this.dockCommandsSnapshot = null
     this.commands.set(command.id, { ...command, pluginId })
     this.emit()
   }
@@ -282,6 +312,13 @@ class PluginRuntime {
     return [...this.commands.values()]
   }
 
+  getSiteDockCommands(): readonly PluginCommand[] {
+    return this.dockCommandsSnapshot ??= [...this.commands.values()].filter(command =>
+      command.showInSiteDock && !command.destructive && !command.args?.length &&
+      (!command.workspaces || command.workspaces.includes('site') || command.workspaces.includes('any')),
+    )
+  }
+
   /**
    * Returns all registered palette providers with their owning plugin id.
    * The spotlight wraps each in a `SpotlightProvider` at search time.
@@ -306,11 +343,15 @@ class PluginRuntime {
    * `IconResolver` (`bindDashboardWidgetIconResolver`) — if no resolver
    * has been bound by the host, the registration throws loudly.
    */
-  registerDashboardWidget(pluginId: string, widget: PluginDashboardWidget): void {
+  registerDashboardWidget(manifest: PluginManifest, widget: PluginDashboardWidget): void {
     const iconResolve = requireDashboardIconResolver()
     dashboardWidgetRegistry.register({
       id: widget.id,
-      ownerId: pluginId,
+      ownerId: manifest.id,
+      pluginContext: {
+        version: manifest.version,
+        grantedPermissions: manifest.grantedPermissions ?? [],
+      },
       name: widget.name,
       description: widget.description,
       icon: iconResolve(widget.iconName),
@@ -482,6 +523,10 @@ export function createEditorPluginApi(
         },
       },
       canvas: {
+        requestLivePreview() {
+          assertPluginPermission(manifest, 'editor.canvas')
+          return requestPluginLivePreview(manifest.id)
+        },
         registerOverlay(overlay) {
           assertPluginPermission(manifest, 'editor.canvas')
           pluginRuntime.registerCanvasOverlay(manifest, overlay)
@@ -505,6 +550,64 @@ export function createEditorPluginApi(
           requireEditorStore().setState((state) => {
             mutate(state)
           })
+        },
+      },
+      fragments: {
+        canvasDropAt(x, y) {
+          assertPluginPermission(manifest, 'editor.fragments')
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+          const host = fragmentsHost
+          const drop = host?.canvasDropAt(x, y)
+          if (!drop) return null
+          return {
+            preview: drop.preview,
+            async insert(input) {
+              assertPluginPermission(manifest, 'editor.fragments')
+              assertFragmentInsertInput(input)
+              if (host !== fragmentsHost) return { ok: false, stage: 'unavailable', message: FRAGMENTS_UNAVAILABLE }
+              return drop.insert(input)
+            },
+          }
+        },
+        watchPreviewStyles(onChange) {
+          assertPluginPermission(manifest, 'editor.fragments')
+          if (typeof onChange !== 'function') {
+            throw new TypeError('editor.fragments.watchPreviewStyles: expected a listener')
+          }
+          const notify: Parameters<EditorFragmentsApi['watchPreviewStyles']>[0] = (styles) => {
+            try {
+              onChange(styles)
+            } catch (err) {
+              console.error(`[plugin:${manifest.id}] Fragment preview listener failed:`, err)
+            }
+          }
+          if (fragmentsHost) return fragmentsHost.watchPreviewStyles(notify)
+          notify(null)
+          return () => {}
+        },
+        async insert(input) {
+          assertPluginPermission(manifest, 'editor.fragments')
+          assertFragmentInsertInput(input)
+          if (!fragmentsHost) return { ok: false, stage: 'unavailable', message: FRAGMENTS_UNAVAILABLE }
+          return await fragmentsHost.insert(input)
+        },
+        async plan(input) {
+          assertPluginPermission(manifest, 'editor.fragments')
+          assertFragmentPlanInput(input, 'plan')
+          if (!fragmentsHost) return { ok: false, message: FRAGMENTS_UNAVAILABLE }
+          return await fragmentsHost.plan(input)
+        },
+        async applyTheme(input) {
+          assertPluginPermission(manifest, 'editor.fragments')
+          assertThemeApplyInput(input)
+          if (!fragmentsHost) return { ok: false, stage: 'unavailable', message: THEME_UNAVAILABLE }
+          return await fragmentsHost.applyTheme(input)
+        },
+        async planTheme(input) {
+          assertPluginPermission(manifest, 'editor.fragments')
+          assertThemePlanInput(input, 'planTheme')
+          if (!fragmentsHost) return { ok: false, message: THEME_UNAVAILABLE }
+          return await fragmentsHost.planTheme(input)
         },
       },
       palette: {
@@ -534,7 +637,7 @@ export function createEditorPluginApi(
       widgets: {
         register(widget) {
           assertPluginPermission(manifest, 'dashboard.widgets.register')
-          pluginRuntime.registerDashboardWidget(manifest.id, widget)
+          pluginRuntime.registerDashboardWidget(manifest, widget)
         },
       },
     },

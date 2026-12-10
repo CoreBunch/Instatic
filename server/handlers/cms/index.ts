@@ -31,6 +31,11 @@ import { jsonResponse } from '../../http'
 import { isStateChangingMethod, originAllowed } from '../../auth/security'
 import { resolveBranchScope } from '../../branches/scope'
 import type { CmsHandlerOptions } from './shared'
+import { tryAuthorizeServiceRequest } from '../../serviceAccounts/access'
+import { recordServiceResponse } from '../../serviceAccounts/activity'
+import { handleServiceAccounts } from '../../serviceAccounts/management'
+import { handleCanvas } from './canvas'
+import { handleDraftPage } from '../../serviceAccounts/draftPage'
 import { handleBranchesRoutes } from './branches'
 import { handleSetupRoutes } from './setup'
 import { handleAuthRoutes } from './auth'
@@ -39,6 +44,8 @@ import { handleUserPreferencesRoutes } from './userPreferences'
 import { handleUsersRoutes } from './users'
 import { handleRolesRoutes } from './roles'
 import { handleAuditRoutes } from './audit'
+import { handleMailRoutes } from './mail'
+import { handleMembersRoutes } from './members'
 import { handleSiteRoutes } from './site'
 import { handleSiteDocumentRoutes } from './siteDocument'
 import { handlePagesRoutes } from './pages'
@@ -46,6 +53,7 @@ import { handleComponentsRoutes } from './components'
 import { handleLayoutsRoutes } from './layouts'
 import { handleRuntimeRoutes } from './runtime'
 import { handleRegistryRoutes } from './registry'
+import { handleLoopSourceRoutes } from './loopSources'
 import { handleMediaRoutes } from './media'
 import { handleMediaFolderRoutes } from './mediaFolders'
 import { handleMediaStorageAdminRoutes } from './mediaStorageAdmin'
@@ -88,6 +96,16 @@ export async function handleCmsRequest(
   // anonymous caller never learns whether a branch exists either way:
   // `resolveBranchScope` answers an unknown id with a 401 when there is no
   // session.)
+  const authorized = await tryAuthorizeServiceRequest(req, db)
+  if (authorized instanceof Response) return authorized
+  if (authorized) return recordServiceResponse(authorized, db, await dispatchCms(authorized, db, options))
+  return dispatchCms(req, db, options)
+}
+
+async function dispatchCms(req: Request, db: DbClient, options: CmsHandlerOptions): Promise<Response> {
+  const serviceResponse = await handleServiceAccounts(req, db)
+  if (serviceResponse) return serviceResponse
+
   const accountResponse =
     (await handleSetupRoutes(req, db))
     ?? (await handleMeRoutes(req, db, options))
@@ -99,6 +117,10 @@ export async function handleCmsRequest(
     ?? (await handleUsersRoutes(req, db))
     ?? (await handleRolesRoutes(req, db))
     ?? (await handleAuditRoutes(req, db))
+    // Outgoing mail is installation-wide, not branched.
+    ?? (await handleMailRoutes(req, db))
+    // Site members belong to the live site, not to a branch.
+    ?? (await handleMembersRoutes(req, db))
   if (accountResponse) return accountResponse
 
   // Branch scope — resolved ONCE per request from the `X-Instatic-Branch`
@@ -110,6 +132,8 @@ export async function handleCmsRequest(
 
   const response =
     (await handleBranchesRoutes(req, db, options))
+    ?? (await handleCanvas(req, db, scope))
+    ?? (await handleDraftPage(req, db, scope))
     ?? (await handleSiteRoutes(req, db, scope))
     // The transactional whole-document save — must run before the pages/
     // components/layouts GET handlers only for tidiness; paths are distinct.
@@ -117,10 +141,13 @@ export async function handleCmsRequest(
     ?? (await handlePagesRoutes(req, db, scope))
     ?? (await handleComponentsRoutes(req, db, scope))
     ?? (await handleLayoutsRoutes(req, db, scope))
-    ?? (await handleRuntimeRoutes(req, db, scope))
+    ?? (await handleRuntimeRoutes(req, db, scope, options))
     // Read-only npm registry proxy for the Dependencies panel: no branch
     // scope, it never touches site data.
     ?? (await handleRegistryRoutes(req, db))
+    // Plugin loop sources for the editor's Loop module: registered by running
+    // plugins, the same on every branch.
+    ?? (await handleLoopSourceRoutes(req, db))
     // The folder routes match `/admin/api/cms/media/folders/...` so they must
     // run BEFORE the asset routes whose `/admin/api/cms/media/:id` pattern
     // would otherwise eat them (treating "folders" as an asset id). The

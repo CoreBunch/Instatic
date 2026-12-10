@@ -132,7 +132,7 @@
   width: 30px;
   height: 30px;
   min-width: 30px;
-  border-radius: calc(var(--panel-radius) - 4px);
+  border-radius: calc(var(--panel-radius) - var(--space-3xs));
   color: var(--settingsAccent);
   background: color-mix(in srgb, var(--settingsAccent) 13%, transparent);
 }
@@ -160,7 +160,7 @@
   display: grid;
   gap: var(--space-s);
   padding-top: var(--space-2xl);
-  border-top: 1px solid var(--overlay-10);
+  border-top: 1px solid var(--divider);
 }
 
 /* Sits on the footer's close Button. Keeps the row reading as a quiet hint
@@ -446,7 +446,7 @@
 
   .rail {
     padding: var(--space-l);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
   }
 
   .brand {

@@ -1,0 +1,39 @@
+.facts {
+  display: grid;
+  gap: var(--space-m);
+  margin: 0;
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-l);
+}
+
+.facts dt {
+  color: var(--text-subtle);
+  font-size: var(--text-s);
+}
+
+.facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  margin: 0;
+  color: var(--text-bright);
+  font-size: var(--text-s);
+}
+
+.selectable {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.facts code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
