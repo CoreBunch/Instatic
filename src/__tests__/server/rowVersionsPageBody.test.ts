@@ -232,4 +232,33 @@ describe('page version restore', () => {
     expect(restored.status).toBe(409)
     expect((await getDataRow(harness.db, MAIN_SCOPE, home!.id))!.cells.body).toEqual(home!.cells.body)
   })
+
+  it('keeps an older version restorable when a later publish prunes its site snapshot', async () => {
+    harness = await createCapabilityTestHarness()
+    const owner = await harness.setupOwner()
+    const [home] = await listDataRows(harness.db, MAIN_SCOPE, 'pages')
+    const firstBody = home!.cells.body
+    const publisher = home!.createdByUserId!
+    await publishDraftSite(harness.db, publisher)
+    // As written before page trees were stored: title and slug only, tree in the snapshot.
+    await harness.db`update data_row_versions set page_tree_hash = null, cells_json = ${{ title: home!.cells.title, slug: home!.slug }} where row_id = ${home!.id}`
+    const { rows: [first] } = await harness.db<{ id: string; site_snapshot_id: string }>`
+      select id, site_snapshot_id from data_row_versions where row_id = ${home!.id}
+    `
+
+    await saveDataRowDraft(harness.db, MAIN_SCOPE, home!.id, {
+      cells: { ...home!.cells, title: 'Second', body: { nodes: {}, rootNodeId: 'gone' } },
+      slug: home!.slug,
+    })
+    await publishDraftSite(harness.db, publisher)
+
+    const { rows: snapshots } = await harness.db<{ id: string }>`select id from site_snapshots where id = ${first!.site_snapshot_id}`
+    expect(snapshots).toHaveLength(0)
+    const restored = await harness.cms(`${ROWS}/${home!.id}/versions/${first!.id}/restore`, { method: 'POST', cookie: owner })
+    expect(restored.status).toBe(200)
+    const draft = await getDataRow(harness.db, MAIN_SCOPE, home!.id)
+    expect(draft!.cells.body).toEqual(firstBody)
+    expect(draft!.cells.title).toBe(home!.cells.title)
+  })
 })
+

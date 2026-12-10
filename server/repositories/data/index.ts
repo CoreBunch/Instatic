@@ -70,9 +70,11 @@ export {
 } from './publish'
 
 export {
+  backfillVersionPageTrees,
   nextDataRowVersionNumber,
   listDataRowVersions,
   getDataRowVersion,
   parseStoredPageTree,
   storePageTree,
+  versionCellsOf,
 } from './versions'

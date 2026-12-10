@@ -32,8 +32,8 @@ import type { DbClient } from '../db/client'
 import { MAIN_SCOPE, type BranchScope } from '../branches/scope'
 import type { BuiltRuntimeAssetFile } from '../publish/runtime/bundleScripts'
 import { getDraftSite } from './site'
-import { listDataRows, storePageTree } from './data'
-import { pageFromRow, pageToCells } from '../../src/core/data/pageFromRow'
+import { backfillVersionPageTrees, listDataRows, storePageTree, versionCellsOf } from './data'
+import { pageFromRow } from '../../src/core/data/pageFromRow'
 import { visualComponentFromRow } from '../../src/core/data/componentFromRow'
 import { validateVisualComponents } from '../../src/core/persistence/validate'
 import { savePublishedRuntimeAssets } from './runtimeAsset'
@@ -300,6 +300,9 @@ export async function persistSitePublish(
   db: DbClient,
   input: PersistSitePublishInput,
 ): Promise<void> {
+  // Outside the publish transaction: on the first publish after upgrading it
+  // copies every older version's tree, which must not hold the write chain.
+  await backfillVersionPageTrees(db)
   await db.transaction(async (tx) => {
     // The site document is stored ONCE per publish; every page version row
     // references it. The content hash powers the publish-status check without
@@ -332,8 +335,7 @@ export async function persistSitePublish(
       const publishedAt = refreshOnly ? previous?.published_at ?? nowIso() : nowIso()
       // The tree is stored once per distinct content; the version keeps the
       // page's small cells (title, slug, template, access, head settings).
-      const cells: Record<string, unknown> = pageToCells(write.page)
-      delete cells.body
+      const cells = versionCellsOf(write.page)
       const pageTreeHash = await storePageTree(tx, { nodes: write.page.nodes, rootNodeId: write.page.rootNodeId })
       await tx`
         insert into data_row_versions

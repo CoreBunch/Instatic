@@ -130,6 +130,10 @@ function createPublishFakeDb() {
       })
       return { rows: [], rowCount: 1 }
     }
+    // backfillVersionPageTrees — every version here was written with its tree
+    if (sql.startsWith('select distinct site_snapshot_id')) {
+      return { rows: [], rowCount: 0 }
+    }
     // storePageTree — one row per distinct page tree
     if (sql.startsWith('insert into page_trees')) {
       if (!state.pageTrees.some((tree) => tree.hash === params[0])) {

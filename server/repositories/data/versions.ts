@@ -12,8 +12,9 @@
  * version and its page tree in `page_trees`, keyed by content hash: a site
  * publish writes a version for every page, so an unchanged page shares one
  * stored tree across all its versions. Page versions written before
- * `page_trees` existed only reach their tree through the site snapshot they
- * reference; once that snapshot is gone, the version cannot be restored.
+ * `page_trees` existed reach their tree through the site snapshot they
+ * reference until `backfillVersionPageTrees` copies it out; a version whose
+ * snapshot went before that cannot be restored.
  */
 
 import type { DbClient } from '../../db/client'
@@ -22,7 +23,7 @@ import { isoDate } from '@core/utils/isoDate'
 import { canonicalJson } from '@core/utils/canonicalJson'
 import { pageToCells } from '@core/data/pageFromRow'
 import type { DataRowVersionSummary } from '@core/data/schemas'
-import { parsePage, PageTreeSchema, type PageTree } from '@core/page-tree'
+import { parsePage, PageTreeSchema, type Page, type PageTree } from '@core/page-tree'
 import { safeParseValue } from '@core/utils/typeboxHelpers'
 
 const PAGES_TABLE_ID = 'pages'
@@ -149,21 +150,73 @@ export interface DataRowVersionContent {
   slug: string
 }
 
-/** The page a site snapshot holds for `rowId`, as draft cells, or null when it has none. */
-async function pageCellsFromSnapshot(
-  db: DbClient,
-  snapshotId: string,
-  rowId: string,
-): Promise<Record<string, unknown> | null> {
+/** The raw `pages` array of a site snapshot; empty when the snapshot is gone or has none. */
+async function snapshotPages(db: DbClient, snapshotId: string): Promise<unknown[]> {
   const { rows } = await db<{ site_json: { pages?: unknown } }>`
     select site_json from site_snapshots where id = ${snapshotId}
   `
   const pages = rows[0]?.site_json.pages
-  if (!Array.isArray(pages)) return null
+  return Array.isArray(pages) ? pages : []
+}
+
+/** The page with id `rowId` among a snapshot's raw pages, parsed, or null when it is not there. */
+function pageInSnapshot(pages: unknown[], rowId: string): Page | null {
   const index = pages.findIndex((page: unknown) =>
     typeof page === 'object' && page !== null && 'id' in page && page.id === rowId)
-  if (index < 0) return null
-  return pageToCells(parsePage(pages[index], index))
+  return index < 0 ? null : parsePage(pages[index], index)
+}
+
+/** A published page's cells without its tree: what a page version keeps in `cells_json`. */
+export function versionCellsOf(page: Page): Record<string, unknown> {
+  const cells: Record<string, unknown> = pageToCells(page)
+  delete cells.body
+  return cells
+}
+
+/**
+ * Copy the tree out of the site snapshot for every page version written
+ * before `page_trees` existed, and give it the page's full small cells.
+ * Runs before a site publish, because the publish prunes the snapshots no
+ * active version references and those versions would otherwise lose their
+ * content for good. After the first run it finds nothing to do.
+ */
+export async function backfillVersionPageTrees(db: DbClient): Promise<void> {
+  const { rows: snapshots } = await db<{ site_snapshot_id: string }>`
+    select distinct site_snapshot_id
+    from data_row_versions
+    where page_tree_hash is null
+      and site_snapshot_id is not null
+  `
+  for (const { site_snapshot_id: snapshotId } of snapshots) {
+    await db.transaction(async (tx) => {
+      const { rows: versions } = await tx<{ id: string; row_id: string; cells_json: Record<string, unknown> }>`
+        select id, row_id, cells_json
+        from data_row_versions
+        where site_snapshot_id = ${snapshotId}
+          and page_tree_hash is null
+      `
+      const pages = await snapshotPages(tx, snapshotId)
+      for (const version of versions) {
+        let page: Page | null
+        try {
+          page = pageInSnapshot(pages, version.row_id)
+        } catch (err) {
+          // A page the parser rejects stays as it is: its snapshot fallback
+          // still applies until the snapshot is pruned.
+          console.warn('[versions] could not read a page from its site snapshot:', version.id, err)
+          continue
+        }
+        if (!page) continue
+        const hash = await storePageTree(tx, { nodes: page.nodes, rootNodeId: page.rootNodeId })
+        await tx`
+          update data_row_versions
+          set page_tree_hash = ${hash},
+              cells_json = ${{ ...version.cells_json, ...versionCellsOf(page) }}
+          where id = ${version.id}
+        `
+      }
+    })
+  }
 }
 
 /** One version's stored content, or null when the id is unknown or belongs to another row. */
@@ -216,8 +269,8 @@ async function versionCells(
     return { ...row.cells_json, body: parseStoredPageTree(row.tree_json) }
   }
   if (row.site_snapshot_id) {
-    const cells = await pageCellsFromSnapshot(db, row.site_snapshot_id, row.row_id)
-    return cells ? { ...row.cells_json, ...cells } : null
+    const page = pageInSnapshot(await snapshotPages(db, row.site_snapshot_id), row.row_id)
+    return page ? { ...row.cells_json, ...pageToCells(page) } : null
   }
   return null
 }
