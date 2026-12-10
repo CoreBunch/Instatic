@@ -22,6 +22,8 @@ The default local database is SQLite at `.tmp/dev.db`. Postgres mode is selected
 
 `bun run dev` runs `bun install --frozen-lockfile` before starting the servers, so after a `git pull` it is the only command you need.
 
+It uses ports 3001 (server) and 5173 (editor). When those are taken, for example by a stack from another worktree, it takes the next free ones and prints the editor URL to open. Each stack gets its own sign-in, so stacks on different ports do not sign each other out. A second `bun run dev` on a database another stack is already using is refused, because the two would overwrite each other's edits. Set `PORT` or `VITE_PORT` to pin a port; a pinned port that is busy stops the script.
+
 Useful checks:
 
 ```sh

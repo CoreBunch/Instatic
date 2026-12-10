@@ -12,6 +12,7 @@ import type { DbClient } from '../db/client'
 import { isoDate, nowIso } from '@core/utils/isoDate'
 import { createSessionToken, hashSessionToken } from '../auth/tokens'
 import { publicOriginIsHttps } from '../auth/security'
+import { instaticCookieName } from '../cookieNames'
 import { findMemberById, type MemberRecord, type MemberEventContext } from './repository'
 
 const ABSOLUTE_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000
@@ -25,8 +26,8 @@ const TOUCH_INTERVAL_MS = 60 * 1000
  * plain-http page cannot plant or overwrite it. Loopback http development
  * cannot set a `__Host-` cookie in every browser, so it gets a plain name.
  */
-const SECURE_COOKIE_NAME = '__Host-instatic_member'
-const PLAIN_COOKIE_NAME = 'instatic_member'
+const SECURE_COOKIE_NAME = instaticCookieName('__Host-instatic_member')
+const PLAIN_COOKIE_NAME = instaticCookieName('instatic_member')
 
 /**
  * Short-lived cookie naming the browser that submitted a sign-up, so a
@@ -35,8 +36,8 @@ const PLAIN_COOKIE_NAME = 'instatic_member'
  * cannot plant its own marker in a visitor's browser and have its sign-up's
  * password accepted there.
  */
-const SECURE_SIGNUP_NONCE_COOKIE = '__Host-instatic_member_signup'
-const PLAIN_SIGNUP_NONCE_COOKIE = 'instatic_member_signup'
+const SECURE_SIGNUP_NONCE_COOKIE = instaticCookieName('__Host-instatic_member_signup')
+const PLAIN_SIGNUP_NONCE_COOKIE = instaticCookieName('instatic_member_signup')
 
 function signupNonceCookieName(req: Request): string {
   return requestIsSecure(req) ? SECURE_SIGNUP_NONCE_COOKIE : PLAIN_SIGNUP_NONCE_COOKIE
@@ -63,8 +64,8 @@ export function readSignupNonce(req: Request): string | null {
  * member in. The member's answer counts only from that browser, so an
  * approval address passed to someone else does nothing in theirs.
  */
-const SECURE_APP_REQUEST_COOKIE = '__Host-instatic_member_app'
-const PLAIN_APP_REQUEST_COOKIE = 'instatic_member_app'
+const SECURE_APP_REQUEST_COOKIE = instaticCookieName('__Host-instatic_member_app')
+const PLAIN_APP_REQUEST_COOKIE = instaticCookieName('instatic_member_app')
 
 function appRequestCookieName(req: Request): string {
   return requestIsSecure(req) ? SECURE_APP_REQUEST_COOKIE : PLAIN_APP_REQUEST_COOKIE

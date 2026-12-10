@@ -174,7 +174,7 @@ bun install
 bun run dev
 ```
 
-Open `http://localhost:5173`. The first visit walks you through creating your site and your owner account.
+Open the editor URL it prints, `http://localhost:5173` unless that port is taken. The first visit walks you through creating your site and your owner account.
 
 Want to see it the way it actually ships? `bun run start` builds the admin and serves it from the Bun server at `http://localhost:3001/admin`.
 

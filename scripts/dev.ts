@@ -20,8 +20,13 @@
  *
  *   - Runs `bun install --frozen-lockfile` so a checkout pulled after a
  *     dependency change does not start a CMS that dies on its first import.
- *   - Pre-checks ports 3001 (cms) and 5173 (vite) and prints an
- *     actionable message if either is held by something we don't own.
+ *   - Refuses to start a second stack on a database another `bun run dev`
+ *     is already using (see scripts/lib/devInstanceLock.ts).
+ *   - Takes ports 3001 (cms) and 5173 (vite), or the next free ones, so
+ *     stacks from several worktrees run side by side. A stack off the
+ *     default ports gets its own editor origin allow-listed and its own
+ *     cookie names, so it cannot sign another stack out. `PORT` or
+ *     `VITE_PORT` set explicitly is used as given, and a busy one stops.
  *   - Spawns the cms (`bun --watch server/index.ts`) and vite
  *     (`bun node_modules/vite/bin/vite.js --host 127.0.0.1`) as children, forwarding their output
  *     and signals so Ctrl+C cleanly kills both.
@@ -33,10 +38,13 @@ import { isSqliteUrl } from '../server/db'
 import { devStackBunError } from '../server/bunVersion'
 import { bunCommand, viteCommand } from './lib/bunCommand'
 import { ensureDependencies } from './lib/ensureDependencies'
-import { ensurePortFree } from './lib/freePort'
+import { acquireDevLock, databaseIdentity } from './lib/devInstanceLock'
+import { findFreePort, isPortFree } from './lib/ports'
 
-const CMS_PORT = Number(process.env.PORT ?? '3001')
-const VITE_PORT = Number(process.env.VITE_PORT ?? '5173')
+const DEFAULT_CMS_PORT = 3001
+const DEFAULT_VITE_PORT = 5173
+/** `bun run e2e:serve` defaults to this port (scripts/e2e-server.ts); a dev stack never takes it. */
+const E2E_DEFAULT_PORT = 3002
 const POSTGRES_HOST = '127.0.0.1'
 const POSTGRES_PORT = 5433
 const DATABASE_URL = process.env.DATABASE_URL ?? 'sqlite:./.tmp/dev.db'
@@ -234,13 +242,51 @@ if (isSqliteUrl(DATABASE_URL)) {
 
 await ensureDependencies(log)
 
-await ensurePortFree(CMS_PORT, 'cms', log)
-await ensurePortFree(VITE_PORT, 'vite', log)
+/**
+ * The port from `envName` when it is set (busy means stop: the developer
+ * asked for that port), otherwise the first free one from `fallback` up.
+ */
+function choosePort(envName: 'PORT' | 'VITE_PORT', fallback: number, reserved: Set<number>): number {
+  const requested = process.env[envName]
+  if (requested !== undefined) {
+    const port = Number(requested)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`${envName}=${requested} is not a port number.`)
+    if (!isPortFree(port)) fail(`Port ${port} (${envName}) is already in use. Unset ${envName} to take the next free port.`)
+    return port
+  }
+  return findFreePort(fallback, reserved)
+}
+
+const CMS_PORT = choosePort('PORT', DEFAULT_CMS_PORT, new Set([E2E_DEFAULT_PORT]))
+const VITE_PORT = choosePort('VITE_PORT', DEFAULT_VITE_PORT, new Set([E2E_DEFAULT_PORT, CMS_PORT]))
+const EDITOR_URL = `http://localhost:${VITE_PORT}`
+const ON_DEFAULT_PORTS = CMS_PORT === DEFAULT_CMS_PORT && VITE_PORT === DEFAULT_VITE_PORT
+
+const lock = acquireDevLock(databaseIdentity(DATABASE_URL), { pid: process.pid, editorUrl: EDITOR_URL })
+if (!lock.ok) {
+  fail(
+    `Another \`bun run dev\` (pid ${lock.holder.pid}, ${lock.holder.editorUrl}) is already using this database. ` +
+      'Two stacks on one database overwrite each other\'s edits. Use that stack, stop it, ' +
+      'or start this one from another worktree or with its own DATABASE_URL.',
+  )
+}
+process.on('exit', lock.release)
 
 log('')
-log(`Open the editor at:  http://localhost:${VITE_PORT}`)
+if (!ON_DEFAULT_PORTS) log('The default ports are taken, so this stack runs on the next free ones.')
+log(`Open the editor at:  ${EDITOR_URL}`)
 log(`CMS API runs on:     http://localhost:${CMS_PORT} (you usually don't open this directly)`)
 log('')
+
+// Off the default ports this stack needs its editor origin accepted by the
+// CMS (the built-in allowlist only knows 5173/5174) and its own cookie names
+// (browsers share cookies across ports, so stacks would sign each other out).
+const portScopedEnv: Record<string, string> = ON_DEFAULT_PORTS
+  ? {}
+  : {
+      VITE_ALLOWED_ORIGIN: process.env.VITE_ALLOWED_ORIGIN ?? EDITOR_URL,
+      INSTATIC_COOKIE_SUFFIX: process.env.INSTATIC_COOKIE_SUFFIX ?? String(CMS_PORT),
+    }
 
 // --- spawn cms + vite -----------------------------------------------------
 
@@ -259,6 +305,7 @@ const processes: DevProcess[] = [
       DATABASE_URL,
       STATIC_DIR: process.env.STATIC_DIR ?? './dist',
       UPLOADS_DIR: process.env.UPLOADS_DIR ?? './uploads',
+      ...portScopedEnv,
     },
   },
   {
