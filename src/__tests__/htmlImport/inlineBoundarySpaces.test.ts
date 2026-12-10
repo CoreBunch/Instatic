@@ -65,6 +65,20 @@ describe('spaces at inline element boundaries survive the import', () => {
     expect(childTexts('<p><strong> Only </strong></p>')).toEqual(['Only'])
   })
 
+  it('adds no space where an image or icon, not text, ends the inline element', () => {
+    expect(childTexts('<p><span>Logo <img src="/l.png" alt=""></span>Text</p>')[1]).toBe('Text')
+    expect(childTexts('<p><a href="/x">Brand <svg viewBox="0 0 1 1"><path d="M0 0"/></svg></a>Next</p>')[1]).toBe('Next')
+    expect(childTexts('<p>Hi<a href="/x"><img src="/i.png" alt=""> there</a></p>')[0]).toBe('Hi')
+  })
+
+  it('keeps the space after an image that ends the inline element', () => {
+    expect(childTexts('<p><span>Logo <img src="/l.png" alt=""> </span>Text</p>')[1]).toBe(' Text')
+  })
+
+  it('turns a blank inline element into one space', () => {
+    expect(readText('<p>A<span> </span>B</p>')).toBe('A B')
+  })
+
   it('leaves block elements alone', () => {
     expect(childTexts('<div><p>One </p><p>Two</p></div>')).toEqual(['One', 'Two'])
   })

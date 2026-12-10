@@ -343,10 +343,11 @@ function mapChildNodes(parent: Element, ctx: WalkContext): string[] {
         continue
       }
       // Without this, `<strong>Focus: </strong>Text` would read "Focus:Text".
-      const text = el.textContent ?? ''
-      if (/^\s/.test(text)) pushText(items, ' ')
+      if (hasEdgeSpace(el, 'start')) pushText(items, ' ')
       items.push({ kind: 'el', el })
-      if (/\S\s+$/.test(text)) pushText(items, ' ')
+      // A blank element (`<span> </span>`) is one space, already pushed above.
+      const blank = el.children.length === 0 && !/\S/.test(el.textContent ?? '')
+      if (!blank && hasEdgeSpace(el, 'end')) pushText(items, ' ')
     } else if (child.nodeType === TEXT_NODE) {
       const raw = child.textContent ?? ''
       if (/^\s*$/.test(raw)) {
@@ -378,6 +379,32 @@ function mapChildNodes(parent: Element, ctx: WalkContext): string[] {
     }
   }
   return childIds
+}
+
+/**
+ * Whether the content at one edge of an inline element starts (or ends) with
+ * whitespace — i.e. the nearest text on that side, not the element's whole
+ * `textContent`. Content with no text of its own (`<img>`, `<svg>`, `<br>`)
+ * sits between that whitespace and the edge, so `<a>Brand <svg/></a>Next`
+ * has no space at the `</a>` boundary.
+ */
+function hasEdgeSpace(el: Element, edge: 'start' | 'end'): boolean {
+  const children = Array.from(el.childNodes)
+  if (edge === 'end') children.reverse()
+  for (const child of children) {
+    if (child.nodeType === TEXT_NODE) {
+      const raw = child.textContent ?? ''
+      if (raw.length === 0) continue
+      return /\s/.test(edge === 'start' ? raw[0]! : raw[raw.length - 1]!)
+    }
+    if (child.nodeType !== ELEMENT_NODE) continue
+    const childEl = child as Element
+    if (!INLINE_TEXT_TAGS.has(childEl.tagName.toLowerCase()) && !/\S/.test(childEl.textContent ?? '')) {
+      return false // textless content (image, icon, line break) owns this edge
+    }
+    return hasEdgeSpace(childEl, edge)
+  }
+  return false
 }
 
 /**
