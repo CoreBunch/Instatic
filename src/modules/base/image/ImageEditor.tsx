@@ -13,7 +13,7 @@
  * Component-only file so React Fast Refresh can hot-patch edits without
  * re-running module registration.
  */
-import React from 'react'
+import React, { useState } from 'react'
 import type { ModuleComponentProps } from '@core/module-engine'
 import {
   blurHashToDataUrl,
@@ -33,12 +33,50 @@ import { shouldUseBlurPlaceholder } from './placeholder'
 // initial `src`.
 const CANVAS_CSS_WIDTH = 320
 
+/**
+ * The image's laid-out CSS width in the canvas, tracked with a
+ * ResizeObserver, so `sizes` can name what the browser actually renders.
+ * The canvas viewport is as wide as the breakpoint being edited; `100vw`
+ * there made a 2× display pick the largest rung (`w4513`) for every image,
+ * card thumbnails included. Uses the image's own realm's observer: the
+ * canvas renders into an iframe document.
+ *
+ * A width only counts once it has held for `SETTLED_WIDTH_MS`. The first
+ * layouts of a page can run before the site's stylesheets apply, when a grid
+ * card is briefly as wide as its container; naming that width made the
+ * browser fetch the largest rung anyway before settling on the right one.
+ */
+const SETTLED_WIDTH_MS = 150
+
+function useRenderedWidth(): [number | null, (el: HTMLImageElement | null) => (() => void) | undefined] {
+  const [width, setWidth] = useState<number | null>(null)
+  const ref = (el: HTMLImageElement | null) => {
+    if (!el) return undefined
+    const view = el.ownerDocument.defaultView
+    const Observer = view?.ResizeObserver ?? globalThis.ResizeObserver
+    if (!Observer) return undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const observer = new Observer((entries) => {
+      const next = Math.ceil(entries[0]?.contentRect.width ?? 0)
+      clearTimeout(timer)
+      if (next > 0) timer = setTimeout(() => setWidth(next), SETTLED_WIDTH_MS)
+    })
+    observer.observe(el)
+    return () => {
+      clearTimeout(timer)
+      observer.disconnect()
+    }
+  }
+  return [width, ref]
+}
+
 export const ImageEditor: React.FC<ModuleComponentProps<ImageStoredProps>> = ({ props, mcClassName, nodeWrapperProps }) => {
   // Resolve the asset row server-side metadata is cached in a module-
   // level map, so dozens of image modules on one page share a single
   // round trip. `null` until the cache is populated — render shows the
   // raw src in the meantime so there's no flash of "No image selected".
   const asset = useCmsMediaAssetByPath(props.src || null)
+  const [renderedWidth, measureRef] = useRenderedWidth()
 
   const responsive = !asset
     ? null
@@ -104,9 +142,12 @@ export const ImageEditor: React.FC<ModuleComponentProps<ImageStoredProps>> = ({ 
     <img
       {...nodeWrapperProps}
       {...htmlAttrs}
+      ref={measureRef}
       src={responsive.src}
       srcSet={responsive.srcset ?? undefined}
-      sizes={responsive.srcset ? '100vw' : undefined}
+      // Until the first layout is measured, assume the preview-tile width
+      // (the same guess as `src`); the browser re-picks when `sizes` changes.
+      sizes={responsive.srcset ? `${renderedWidth ?? CANVAS_CSS_WIDTH}px` : undefined}
       alt={alt}
       width={responsive.width ?? undefined}
       height={responsive.height ?? undefined}
