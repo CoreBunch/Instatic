@@ -192,7 +192,7 @@ const mod: ServerPluginModule = {
           .gql('mutation($input: UpdateHiddenFieldsInput!){ updateFormHiddenFields(input:$input) }', {
             input: {
               formId,
-              hiddenFields: ['entry', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ph_did'].map((n) => ({
+              hiddenFields: ['entry', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ph_did', 'interest'].map((n) => ({
                 id: n,
                 name: n,
               })),

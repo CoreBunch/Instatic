@@ -15,7 +15,7 @@ import { definePlugin, permissions } from '@core/plugin-sdk'
 export default definePlugin({
   id: 'exo.forms.heyform',
   name: 'Exo Forms (HeyForm)',
-  version: '0.1.1',
+  version: '0.1.2',
   description:
     'HeyForm forms in Launch CMS: stats, new forms from templates, and tracked links (entry + UTM) for pages, posts and emails.',
 
