@@ -25,6 +25,7 @@ import { ContainerModule } from '@modules/base/container'
 import { ListModule } from '@modules/base/list'
 import '@modules/base/forms'
 import '@modules/base/svg'
+import '@modules/base/video'
 import { registry } from '@core/module-engine'
 
 // Confirm real modules are registered
@@ -578,8 +579,15 @@ describe('Publisher + real modules — custom HTML attributes', () => {
     ['base.input', {}, 'input'],
     ['base.checkbox', {}, 'input'],
     ['base.svg', { svg: '<svg viewBox="0 0 10 10"><path d="M0 0"/></svg>' }, 'svg'],
+    ['base.list', { items: 'One\nTwo' }, 'ul'],
+    ['base.list', { items: 'One', listType: 'ordered' }, 'ol'],
+    ['base.video', { videoUrl: '/uploads/clip.mp4' }, 'video'],
+    ['base.video', {}, 'video'],
+    ['base.video', { videoUrl: 'https://youtu.be/dQw4w9WgXcQ' }, 'iframe'],
+    ['base.video', { videoUrl: 'https://youtu.be/dQw4w9WgXcQ', poster: '/uploads/poster.jpg' }, 'div'],
+    ['base.form-message', { kind: 'error', text: 'Check the form' }, 'div'],
   ] as const) {
-    it(`${moduleId} emits authored attributes on its <${tag}>`, () => {
+    it(`${moduleId} emits authored attributes on its <${tag}> (${JSON.stringify(props)})`, () => {
       const page = makePage({ root: { moduleId, props: { ...props, htmlAttributes } } })
       const html = render('root', realCtx(page))
       expect(html).toMatch(new RegExp(`^<${tag}\\b[^>]* aria-label="Custom label"`))
