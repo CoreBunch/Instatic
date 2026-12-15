@@ -13,12 +13,19 @@
  * fills with the current entry's body (`{currentEntry.body}`). It is declared as
  * a `hidden` richtext control: typed so `escapeProps` sanitises it, but rendered
  * with no panel control.
+ *
+ * Authored attributes (`htmlAttributes`) go on the element wherever it
+ * survives: entry routes and the 404 page. On page routes the composer replaces
+ * the element, so the Attributes view is disabled on an outlet in an
+ * `everywhere` template (`outletReplacedByPages` in `@core/templates`).
  */
 import type { ModuleDefinition } from '@core/module-engine'
 import { registry } from '@core/module-engine'
 import { Value } from '@core/utils/typeboxHelpers'
 import { TargetSolidIcon } from 'pixel-art-icons/icons/target-solid'
 import { resolveHtmlTag } from '@core/htmlAttributes'
+import { htmlAttributesAttr } from '@core/publisher'
+import { htmlAttributesControl } from '@modules/base/shared/htmlAttributes'
 import { customHtmlTagControl, htmlTagControl } from '@modules/base/utils/htmlTag'
 import { OutletEditor } from './OutletEditor'
 import { OutletPropsSchema, type OutletStoredProps } from './props'
@@ -45,6 +52,7 @@ export const OutletModule: ModuleDefinition<OutletStoredProps> = {
      * is never hand-edited.
      */
     html: { type: 'richtext', label: 'Content', hidden: true },
+    htmlAttributes: htmlAttributesControl(),
   },
 
   propsSchema: OutletPropsSchema,
@@ -57,7 +65,10 @@ export const OutletModule: ModuleDefinition<OutletStoredProps> = {
   render: (props) => {
     const tag = resolveHtmlTag(props.tag, props.customTag)
     const html = typeof props.html === 'string' ? props.html : ''
-    return { html: `<${tag} data-instatic-content-region>${html}</${tag}>` }
+    // Authored attributes follow the module's own, so a clash keeps the
+    // content-region marker: the browser reads the first of two same-named
+    // attributes.
+    return { html: `<${tag} data-instatic-content-region${htmlAttributesAttr(props.htmlAttributes)}>${html}</${tag}>` }
   },
 }
 

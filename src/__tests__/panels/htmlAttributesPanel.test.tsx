@@ -80,6 +80,50 @@ function loadSiteWithPlainText(): string {
   return nodeId
 }
 
+function loadTemplateWithOutlet(target: { kind: 'everywhere' } | { kind: 'postTypes'; tableSlugs: string[] }) {
+  const rootId = 'root-1'
+  const nodeId = 'outlet-1'
+  const rootNode = makeNode({ id: rootId, moduleId: 'base.body', children: [nodeId] })
+  const outletNode = makeNode({
+    id: nodeId,
+    moduleId: 'base.outlet',
+    props: { tag: 'main', customTag: '', html: '', htmlAttributes: { id: 'content' } },
+    children: [],
+  })
+  const page = makePage({
+    id: 'page-1',
+    rootNodeId: rootId,
+    nodes: { [rootId]: rootNode, [nodeId]: outletNode },
+    template: { enabled: true, target, priority: 0 },
+  })
+  useEditorStore.setState({
+    site: makeSite({ pages: [page] }),
+    activePageId: 'page-1',
+    selectedNodeId: nodeId,
+  } as Parameters<typeof useEditorStore.setState>[0])
+}
+
+describe('HtmlAttributesPanel on a content outlet', () => {
+  it('is disabled with the reason on an everywhere template, whose outlet pages replace', () => {
+    loadTemplateWithOutlet({ kind: 'everywhere' })
+    render(<PropertiesPanel />)
+    fireEvent.click(screen.getByRole('button', { name: /^attributes$/i }))
+
+    expect(screen.getByTestId('html-attributes-disabled-reason').textContent).toContain('Each page takes the place of this outlet')
+    expect((screen.getByRole('button', { name: 'Add attribute' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByDisplayValue('content') as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('stays editable on an entry template, whose outlet is published', () => {
+    loadTemplateWithOutlet({ kind: 'postTypes', tableSlugs: ['posts'] })
+    render(<PropertiesPanel />)
+    fireEvent.click(screen.getByRole('button', { name: /^attributes$/i }))
+
+    expect(screen.queryByTestId('html-attributes-disabled-reason')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Add attribute' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+})
+
 describe('HtmlAttributesPanel', () => {
   it('keeps the show-to rule in its own Visibility view, marked while a rule is set', () => {
     const nodeId = loadSiteWithPlainText()

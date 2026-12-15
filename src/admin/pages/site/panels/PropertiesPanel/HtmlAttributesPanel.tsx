@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { useEditorStore } from '@site/store/store'
+import { useEditorStore, selectActiveCanvasPage } from '@site/store/store'
+import { outletReplacedByPages } from '@core/templates'
 import { Button } from '@ui/components/Button'
 import { Input } from '@ui/components/Input'
 import { EmptyState } from '@ui/components/EmptyState'
@@ -25,20 +26,35 @@ export function HtmlAttributesPanel({
   htmlAttributes,
   readOnly,
 }: HtmlAttributesPanelProps) {
+  // Pages take the place of an `everywhere` template's outlet, so its element
+  // never reaches a published page and attributes on it would be dropped.
+  const replacedByPages = useEditorStore((s) => {
+    const page = selectActiveCanvasPage(s)
+    return page?.nodes[nodeId]?.moduleId === 'base.outlet' && outletReplacedByPages(page)
+  })
   return (
     <HtmlAttributesPanelEditor
       nodeId={nodeId}
       htmlAttributes={htmlAttributes}
-      readOnly={readOnly}
+      readOnly={readOnly || replacedByPages}
+      disabledReason={replacedByPages ? OUTLET_REPLACED_REASON : undefined}
     />
   )
+}
+
+const OUTLET_REPLACED_REASON =
+  'Each page takes the place of this outlet, so it has no element of its own on the published page. Put attributes on an element in the page, or on a container around the outlet.'
+
+interface HtmlAttributesPanelEditorProps extends HtmlAttributesPanelProps {
+  disabledReason?: string
 }
 
 function HtmlAttributesPanelEditor({
   nodeId,
   htmlAttributes,
   readOnly,
-}: HtmlAttributesPanelProps) {
+  disabledReason,
+}: HtmlAttributesPanelEditorProps) {
   const updateNodeProps = useEditorStore((s) => s.updateNodeProps)
   const externalAttributesKey = htmlAttributesValueKey(htmlAttributes)
   const syncedNodeId = useRef(nodeId)
@@ -108,6 +124,11 @@ function HtmlAttributesPanelEditor({
             Add
           </Button>
         </div>
+        {disabledReason && (
+          <p className={styles.hint} data-testid="html-attributes-disabled-reason">
+            {disabledReason}
+          </p>
+        )}
 
         {hasRows ? (
           <div className={styles.rows} role="list" aria-label="HTML attributes">
