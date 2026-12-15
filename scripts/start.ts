@@ -5,8 +5,9 @@
  * tree against your dev data:
  *
  *   1. Builds the admin SPA (`bun run build` → `./dist/`).
- *   2. Frees port 3001 — if anything is already listening it prompts
- *      whether to kill the holder and take over (same UX as `bun run dev`).
+ *   2. Checks port 3001 is free and stops if it is not. Production mode
+ *      keeps a fixed port, unlike `bun run dev`, which moves to the next
+ *      free one.
  *   3. Spawns the server (`bun run server/index.ts`) — no `--watch`, no
  *      Vite, the built SPA served from `./dist`.
  *
@@ -20,7 +21,7 @@
  */
 
 import { bunRunCommand } from './lib/bunCommand'
-import { ensurePortFree } from './lib/freePort'
+import { isPortFree } from './lib/ports'
 
 const CMS_PORT = Number(process.env.PORT ?? '3001')
 
@@ -46,7 +47,10 @@ runStep('Building admin SPA (bun run build)', bunRunCommand('build'))
 
 // --- port pre-flight -----------------------------------------------------
 
-await ensurePortFree(CMS_PORT, 'cms', log)
+if (!isPortFree(CMS_PORT)) {
+  log(`Port ${CMS_PORT} is already in use. Stop whatever holds it, or set PORT to another port.`)
+  process.exit(1)
+}
 
 // --- spawn server --------------------------------------------------------
 

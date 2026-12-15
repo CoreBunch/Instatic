@@ -5,7 +5,9 @@
  * stores the published `SiteDocument` ONCE in `site_snapshots` (with a
  * content hash and the pre-serialised runtime importmap); each published
  * page version is a row in `data_row_versions` that references it via
- * `site_snapshot_id` and carries only its page-scoped `runtime_assets_json`.
+ * `site_snapshot_id` and carries its page-scoped `runtime_assets_json`, the
+ * page's small cells, and `page_tree_hash` — the page's tree, stored once per
+ * distinct content in `page_trees` so version history can restore it.
  * Readers reassemble the `PublishedPageSnapshot` shape from the join, so
  * publishing N pages stores the site document once instead of N times.
  *
@@ -23,14 +25,14 @@
  */
 import { contentHash } from '../branches/contentHash'
 import type { DataRow } from '@core/data/schemas'
-import type { SiteDocument } from '@core/page-tree'
+import type { Page, SiteDocument } from '@core/page-tree'
 import type { PublishedPageRuntimeAssets } from '@core/site-runtime'
 import type { PublishedRuntimePackageImportmap } from '@core/publisher'
 import type { DbClient } from '../db/client'
 import { MAIN_SCOPE, type BranchScope } from '../branches/scope'
 import type { BuiltRuntimeAssetFile } from '../publish/runtime/bundleScripts'
 import { getDraftSite } from './site'
-import { listDataRows } from './data'
+import { backfillVersionPageTrees, listDataRows, storePageTree, versionCellsOf } from './data'
 import { pageFromRow } from '../../src/core/data/pageFromRow'
 import { visualComponentFromRow } from '../../src/core/data/componentFromRow'
 import { validateVisualComponents } from '../../src/core/persistence/validate'
@@ -81,9 +83,8 @@ interface SnapshotQueryRow {
 
 /** One page's version write within `persistSitePublish`. */
 export interface PublishedPageVersionWrite {
-  pageId: string
-  title: string
-  slug: string
+  /** The page as published. Its tree goes to `page_trees`, the rest into the version's cells. */
+  page: Page
   versionId: string
   versionNumber: number
   runtimeAssets: PublishedPageRuntimeAssets | null
@@ -266,6 +267,28 @@ export async function getDraftPublishStatus(db: DbClient): Promise<DraftPublishS
 }
 
 /**
+ * Drop every site snapshot no page row's active version points at. Readers
+ * only ever reach a snapshot through `data_rows.active_version_id`, and
+ * version history reads `data_row_versions` alone, so a superseded snapshot
+ * is dead weight: a full copy of the site per publish, never deleted. Older
+ * version rows keep their history; `on delete set null` clears their
+ * `site_snapshot_id`. The snapshot just written is kept even when no page
+ * landed on it (every page reaped mid-publish).
+ */
+async function pruneUnreferencedSiteSnapshots(tx: DbClient, keepSnapshotId: string): Promise<void> {
+  await tx`
+    delete from site_snapshots
+    where id <> ${keepSnapshotId}
+      and id not in (
+        select data_row_versions.site_snapshot_id
+        from data_rows
+        join data_row_versions on data_row_versions.id = data_rows.active_version_id
+        where data_row_versions.site_snapshot_id is not null
+      )
+  `
+}
+
+/**
  * Transactional write of one full publish: the site snapshot row plus one
  * `data_row_versions` row (and its runtime asset files) per page, flipping
  * each page row to `published`. DB writes only — every expensive non-DB
@@ -277,6 +300,9 @@ export async function persistSitePublish(
   db: DbClient,
   input: PersistSitePublishInput,
 ): Promise<void> {
+  // Outside the publish transaction: on the first publish after upgrading it
+  // copies every older version's tree, which must not hold the write chain.
+  await backfillVersionPageTrees(db)
   await db.transaction(async (tx) => {
     // The site document is stored ONCE per publish; every page version row
     // references it. The content hash powers the publish-status check without
@@ -292,59 +318,66 @@ export async function persistSitePublish(
       )
     `
 
-    for (const page of input.pages) {
-      const refreshOnly = input.editedPageId !== undefined && input.editedPageId !== page.pageId
+    for (const write of input.pages) {
+      const pageId = write.page.id
+      const refreshOnly = input.editedPageId !== undefined && input.editedPageId !== pageId
       const { rows: previousRows } = await tx<{
         active_version_id: string | null
         published_by_user_id: string | null
         published_at: string | Date | null
       }>`
         select active_version_id, published_by_user_id, published_at
-        from data_rows where id = ${page.pageId}
+        from data_rows where id = ${pageId}
       `
       const previous = previousRows[0]
       const previousVersionId = previous?.active_version_id ?? null
       const publisherUserId = refreshOnly ? previous?.published_by_user_id ?? null : input.publishedByUserId
       const publishedAt = refreshOnly ? previous?.published_at ?? nowIso() : nowIso()
+      // The tree is stored once per distinct content; the version keeps the
+      // page's small cells (title, slug, template, access, head settings).
+      const cells = versionCellsOf(write.page)
+      const pageTreeHash = await storePageTree(tx, { nodes: write.page.nodes, rootNodeId: write.page.rootNodeId })
       await tx`
         insert into data_row_versions
-          (id, row_id, version_number, cells_json, slug, site_snapshot_id, runtime_assets_json, published_by_user_id, published_at)
+          (id, row_id, version_number, cells_json, slug, site_snapshot_id, page_tree_hash, runtime_assets_json, published_by_user_id, published_at)
         values (
-          ${page.versionId},
-          ${page.pageId},
-          ${page.versionNumber},
-          ${{ title: page.title, slug: page.slug }},
-          ${page.slug},
+          ${write.versionId},
+          ${pageId},
+          ${write.versionNumber},
+          ${cells},
+          ${write.page.slug},
           ${input.siteSnapshotId},
-          ${page.runtimeAssets},
+          ${pageTreeHash},
+          ${write.runtimeAssets},
           ${publisherUserId},
           ${publishedAt}
         )
       `
-      await savePublishedRuntimeAssets(tx, page.versionId, page.runtimeFiles)
+      await savePublishedRuntimeAssets(tx, write.versionId, write.runtimeFiles)
       const now = nowIso()
       const { rowCount } = refreshOnly
-        ? await tx`update data_rows set active_version_id = ${page.versionId}
-            where id = ${page.pageId} and deleted_at is null`
+        ? await tx`update data_rows set active_version_id = ${write.versionId}
+            where id = ${pageId} and deleted_at is null`
         : await tx`
         update data_rows
-        set active_version_id = ${page.versionId},
+        set active_version_id = ${write.versionId},
             status = 'published',
             published_by_user_id = ${input.publishedByUserId},
             published_at = ${now},
             updated_by_user_id = ${input.publishedByUserId},
             updated_at = ${now}
-        where id = ${page.pageId}
+        where id = ${pageId}
           and deleted_at is null
       `
       // The page was read before the transaction opened; if a concurrent save
       // reaped it in between, don't leave an orphan version pointing at it.
       if (rowCount === 0) {
-        await tx`delete from data_row_versions where id = ${page.versionId}`
+        await tx`delete from data_row_versions where id = ${write.versionId}`
         continue
       }
-      await pruneSupersededRuntimeAssets(tx, page.pageId, page.versionId, previousVersionId)
+      await pruneSupersededRuntimeAssets(tx, pageId, write.versionId, previousVersionId)
     }
+    await pruneUnreferencedSiteSnapshots(tx, input.siteSnapshotId)
   })
 }
 
@@ -372,6 +405,64 @@ async function pruneSupersededRuntimeAssets(
         and id <> ${previousVersionId ?? ''}
     )
   `
+}
+
+/**
+ * Slug and stored access value of every published page that carries one.
+ * The caller parses the value; this only finds the rows. The value is the
+ * rule the page had when its live version was published (`persistSitePublish`
+ * writes it into the version's cells).
+ */
+export async function listPublishedPageAccess(
+  db: DbClient,
+): Promise<Array<{ slug: string; access: unknown }>> {
+  const { rows } = await db<{ slug: string; cells_json: unknown }>`
+    select data_row_versions.slug, data_row_versions.cells_json
+      from data_rows
+      join data_row_versions on data_row_versions.id = data_rows.active_version_id
+     where data_rows.table_id = 'pages'
+       and data_rows.status = 'published'
+       and data_rows.deleted_at is null
+  `
+  const out: Array<{ slug: string; access: unknown }> = []
+  for (const row of rows) {
+    const cells = row.cells_json
+    if (cells && typeof cells === 'object' && 'access' in cells) out.push({ slug: row.slug, access: cells.access })
+  }
+  return out
+}
+
+export interface PageAddressRow {
+  id: string
+  /** The draft's slug. */
+  slug: string
+  /** The slug of the live version, or null while the page is not published. */
+  publishedSlug: string | null
+  /** The draft's cells, unparsed. */
+  cells: unknown
+}
+
+/**
+ * Every page of the main site with its draft slug and, when it is published,
+ * the slug it is live at. The two differ after a rename that has not been
+ * published yet.
+ */
+export async function listPageAddresses(db: DbClient): Promise<PageAddressRow[]> {
+  const { rows } = await db<{ id: string; slug: string; status: string; cells_json: unknown; published_slug: string | null }>`
+    select data_rows.id, data_rows.slug, data_rows.status, data_rows.cells_json,
+           data_row_versions.slug as published_slug
+      from data_rows
+      left join data_row_versions on data_row_versions.id = data_rows.active_version_id
+     where data_rows.table_id = 'pages'
+       and data_rows.deleted_at is null
+     order by data_rows.slug
+  `
+  return rows.map((row) => ({
+    id: row.id,
+    slug: row.slug,
+    publishedSlug: row.status === 'published' ? row.published_slug : null,
+    cells: row.cells_json,
+  }))
 }
 
 export async function getPublishedPageBySlug(
@@ -416,6 +507,47 @@ export async function getPublishedPageSnapshotById(
     limit 1
   `
   return rows[0] ? snapshotFromQueryRow(rows[0]) : null
+}
+
+/** A live publish's snapshot id and the importmap it baked. */
+export interface LivePublishedImportmap {
+  snapshotId: string
+  importmapBody: string
+}
+
+/**
+ * The importmap of every publish that is live right now (some published row's
+ * active version references its snapshot), newest first. The importmap is the
+ * only place runtime package URLs are published, so this is the full set of
+ * `/_instatic/runtime/cache/<hash>/` entries a visitor can legitimately ask for.
+ */
+export async function listLivePublishedImportmaps(db: DbClient): Promise<LivePublishedImportmap[]> {
+  const { rows } = await db<{ id: string; importmap_body: string }>`
+    select site_snapshots.id, site_snapshots.importmap_body
+    from site_snapshots
+    where site_snapshots.importmap_body is not null
+      and exists (
+        select 1
+        from data_row_versions
+        join data_rows on data_rows.active_version_id = data_row_versions.id
+        where data_row_versions.site_snapshot_id = site_snapshots.id
+          and data_rows.status = 'published'
+          and data_rows.deleted_at is null
+      )
+    order by site_snapshots.created_at desc
+  `
+  return rows.map((row) => ({ snapshotId: row.id, importmapBody: row.importmap_body }))
+}
+
+/** The site document a snapshot froze, or null when the snapshot is gone. */
+export async function getSiteSnapshotDocument(
+  db: DbClient,
+  snapshotId: string,
+): Promise<SiteDocument | null> {
+  const { rows } = await db<{ site_json: SiteDocument }>`
+    select site_json from site_snapshots where id = ${snapshotId} limit 1
+  `
+  return rows[0]?.site_json ?? null
 }
 
 /**

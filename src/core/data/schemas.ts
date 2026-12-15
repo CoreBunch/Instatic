@@ -585,12 +585,15 @@ const UpdateDataTableInputSchema = Type.Object({
   pluralLabel: Type.Optional(Type.String()),
   primaryFieldId: Type.Optional(Type.String()),
   fields: Type.Optional(Type.Array(DataFieldSchema)),
+  appendFields: Type.Optional(Type.Array(DataFieldSchema)),
 })
 
 export type UpdateDataTableInput = Static<typeof UpdateDataTableInputSchema>
 
 const CreateDataRowInputSchema = Type.Object({
   cells: Type.Optional(DataRowCellsSchema),
+  /** Take the next free `<slug>-N` when the slug is in use, instead of failing. */
+  allocateSlug: Type.Optional(Type.Boolean()),
 })
 
 export type CreateDataRowInput = Static<typeof CreateDataRowInputSchema>
@@ -690,5 +693,7 @@ export const DataRowVersionSummarySchema = Type.Object({
   publishedAt: Type.String(),
   publishedByUserId: Type.Union([Type.String(), Type.Null()]),
   publishedByName: Type.Union([Type.String(), Type.Null()]),
+  /** False when the version's content is no longer stored, so Restore has nothing to bring back. */
+  restorable: Type.Boolean(),
 })
 export type DataRowVersionSummary = Static<typeof DataRowVersionSummarySchema>
