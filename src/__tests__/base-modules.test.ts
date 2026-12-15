@@ -37,6 +37,7 @@ import { ImageModule } from '@modules/base/image'
 import { SvgModule } from '@modules/base/svg'
 import { VideoModule } from '@modules/base/video'
 import { ListModule } from '@modules/base/list'
+import { FormMessageModule } from '@modules/base/forms'
 import { LinkModule } from '@modules/base/link'
 import { BodyModule } from '@modules/base/body'
 import { VisualComponentRefModule } from '@modules/base/visualComponentRef'
@@ -991,10 +992,11 @@ describe('base.svg — render() specifics', () => {
 // ---------------------------------------------------------------------------
 
 describe('base.video — render() specifics', () => {
-  it('exposes the v4 schema (single videoUrl, playback, poster, perf hints, title, noRelatedVideos)', () => {
+  it('exposes the v4 schema (single videoUrl, playback, poster, perf hints, title, noRelatedVideos, htmlAttributes)', () => {
     expect(Object.keys(VideoModule.schema).sort()).toEqual([
       'autoplay',
       'controls',
+      'htmlAttributes',
       'loop',
       'muted',
       'noRelatedVideos',
@@ -1195,9 +1197,35 @@ describe('base.video — render() specifics', () => {
 // base.list — module-specific tests
 // ---------------------------------------------------------------------------
 
+describe('authored attributes on the canvas root', () => {
+  const htmlAttributes = { 'aria-label': 'Custom label', 'data-track': 'cta' }
+  const wrapper = { 'data-node-id': 'n', 'data-module-id': 'm', tabIndex: 0 }
+
+  for (const [label, def, props, selector] of [
+    ['base.list', ListModule, { items: 'One\nTwo' }, 'ul'],
+    ['base.video (YouTube)', VideoModule, { videoUrl: 'https://youtu.be/dQw4w9WgXcQ' }, '[data-node-id="n"]'],
+    ['base.form-message', FormMessageModule, { kind: 'error', text: 'Check the form' }, 'div'],
+  ] as const) {
+    it(`${label} puts them on the element the module renders`, () => {
+      const { container } = renderReact(
+        React.createElement(def.component as React.FC<never>, {
+          props: { ...def.defaults, ...props, htmlAttributes },
+          nodeId: 'n',
+          isSelected: false,
+          mcClassName: 'ist-node',
+          nodeWrapperProps: wrapper,
+        } as never),
+      )
+      const root = container.querySelector(selector)
+      expect(root?.getAttribute('aria-label')).toBe('Custom label')
+      expect(root?.getAttribute('data-track')).toBe('cta')
+    })
+  }
+})
+
 describe('base.list — render() specifics', () => {
   it('has only content and semantic module settings', () => {
-    expect(Object.keys(ListModule.schema).sort()).toEqual(['items', 'listType'])
+    expect(Object.keys(ListModule.schema).sort()).toEqual(['htmlAttributes', 'items', 'listType'])
   })
 
   it('renders <ul> element for listType="unordered"', () => {
