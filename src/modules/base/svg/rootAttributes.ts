@@ -22,5 +22,7 @@ export function withSvgRootAttributes(
   const labelAttrs = label ? ` role="img" aria-label="${label}"` : ''
   const rootAttrs = `${labelAttrs}${htmlAttributesAttr(htmlAttributes)}`
   if (!rootAttrs) return markup
-  return markup.replace(/^(\s*<svg\b)/i, `$1${rootAttrs}`)
+  // A replacer function, so a `$` the author typed is inserted as written
+  // rather than read as a replacement pattern (`$1` would become `<svg`).
+  return markup.replace(/^(\s*<svg\b)/i, (_match, open: string) => `${open}${rootAttrs}`)
 }

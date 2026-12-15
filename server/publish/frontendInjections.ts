@@ -502,32 +502,34 @@ export function injectFrontendAssets(
 ): string {
   let next = html
 
-  // Splice tags at each anchor in document order.
+  // Splice tags at each anchor in document order. Each `replace` takes a
+  // function, so a `$` inside a tag (`'$' + price`) is inserted as written
+  // rather than read as a replacement pattern.
   if (injections.tags.head.length > 0) {
     const block = injections.tags.head.join('\n')
     // `head` means "as early as possible", which is right below the page's
     // policy: a `<meta>` policy does not govern what comes before it.
     next = insertAfterCspMeta(next, block)
       ?? (next.includes('<head>')
-        ? next.replace('<head>', `<head>\n${block}`)
+        ? next.replace('<head>', () => `<head>\n${block}`)
         : `${block}\n${next}`)
   }
   if (injections.tags['head-end'].length > 0) {
     const block = injections.tags['head-end'].join('\n')
     next = next.includes('</head>')
-      ? next.replace('</head>', `${block}\n</head>`)
+      ? next.replace('</head>', () => `${block}\n</head>`)
       : `${block}\n${next}`
   }
   if (injections.tags['body-start'].length > 0) {
     const block = injections.tags['body-start'].join('\n')
     next = /<body[^>]*>/i.test(next)
-      ? next.replace(/<body([^>]*)>/i, `<body$1>\n${block}`)
+      ? next.replace(/<body([^>]*)>/i, (_match, attrs: string) => `<body${attrs}>\n${block}`)
       : `${block}\n${next}`
   }
   if (injections.tags['body-end'].length > 0) {
     const block = injections.tags['body-end'].join('\n')
     next = next.includes('</body>')
-      ? next.replace('</body>', `${block}\n</body>`)
+      ? next.replace('</body>', () => `${block}\n</body>`)
       : `${next}\n${block}`
   }
 

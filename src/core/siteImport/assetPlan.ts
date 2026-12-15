@@ -529,5 +529,6 @@ function replaceRawUrlInValue(value: string, rawUrl: string, fileMapKey: string)
   const escaped = rawUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   // Match url(), url(''), url("") variants
   const re = new RegExp(`url\\(\\s*(['"]?)${escaped}\\1\\s*\\)`, 'g')
-  return value.replace(re, `url('${fileMapKey}')`)
+  // A function, so a `$` in the file name is not read as a replacement pattern.
+  return value.replace(re, () => `url('${fileMapKey}')`)
 }
