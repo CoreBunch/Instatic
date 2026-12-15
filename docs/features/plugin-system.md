@@ -1315,6 +1315,8 @@ api.cms.media.registerStorageAdapter({
 
 Writes are two-phase. The adapter returns a signed upload plan from `beginWrite`; the **host** streams the bytes to the plan URLs; then the adapter confirms with `finalizeWrite`. The plan URLs are plugin-controlled, so the host streams them through the same DNS-pinned SSRF guard it uses for adapter reads — internal addresses are refused and every redirect hop is re-validated, so `media.storage.adapter` cannot be used as `network.outbound` reach. There is no host allowlist on either side: an object-store endpoint is an arbitrary operator-chosen public host. Media bytes do not cross the QuickJS boundary for ordinary writes, which keeps large uploads out of the VM heap. `servingMode` controls reads: `public-url` emits the adapter URL directly, `signed-redirect` lets the host 302 to a short-lived URL, and `proxy` streams chunks through the host via `readStream`.
 
+The `MediaStorageAdapter` type also has an optional `move({ from, to })`, which the host uses to keep a replaced asset's URL (see [media.md](media.md) → "Replace file"). Only the built-in local-disk adapter implements it. The QuickJS bridge does not forward it, so a plugin adapter cannot offer it yet, and an asset stored on one gets a new URL when its file is replaced.
+
 #### URL transformers — requires `media.url.transform`
 
 URL transformers are pure path rewriters. They run wherever the renderer materializes a media URL: publisher, editor preview, and admin media views. Returning `null` passes the URL to the next transformer unchanged.
