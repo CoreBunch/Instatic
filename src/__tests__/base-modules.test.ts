@@ -535,6 +535,17 @@ describe('base.body — render() specifics', () => {
     expect(canvas?.getAttribute('id')).toBe('custom')
   })
 
+  it('keeps a $ in the label and attributes as written', () => {
+    const html = String(SvgModule.render({
+      svg: '<svg viewBox="0 0 10 10"><path d="M0 0"/></svg>',
+      title: 'Save $10 today',
+      htmlAttributes: { 'data-price': "$& $1 $` $$" },
+    }, []).html)
+    const svg = new DOMParser().parseFromString(html, 'text/html').querySelector('svg')
+    expect(svg?.getAttribute('aria-label')).toBe('Save $10 today')
+    expect(svg?.getAttribute('data-price')).toBe("$& $1 $` $$")
+  })
+
   it('does not access DOM globals during publish render', () => {
     expect(() =>
       withBannedGlobals(() =>

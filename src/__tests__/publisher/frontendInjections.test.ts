@@ -541,3 +541,15 @@ describe('frontend injection — on a page the publisher really emits', () => {
     expect(out).toContain('<script data-plugin-id="acme.assets">window.pay = 1;\n</script>')
   })
 })
+
+describe('frontend injection — tag content', () => {
+  it('splices tags as written, even when they contain $ replacement patterns', () => {
+    const script = "<script>const label = '$' + \"$&\" + `$1`</script>"
+    const plan = emptyPlan()
+    plan.tags = { head: [script], 'head-end': [script], 'body-start': [script], 'body-end': [script] }
+    const out = injectFrontendAssets('<html><head><title>T</title></head><body><p>Hi</p></body></html>', plan)
+    expect(out.split(script)).toHaveLength(5)
+    expect(out).toContain('<title>T</title>')
+    expect(out).toContain('<p>Hi</p>')
+  })
+})
