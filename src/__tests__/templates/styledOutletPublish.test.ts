@@ -53,6 +53,11 @@ describe('styled outlet on a page route', () => {
     expect(body).toMatch(/<section[^>]*style="[^"]*max-width:\s*60rem[^"]*"[^>]*>\s*<h1/)
   })
 
+  it('keeps a custom tag on the published element', () => {
+    const body = publishedBody(layout({}, { tag: 'custom', customTag: 'site-content', htmlAttributes: { id: 'content' } }))
+    expect(body).toMatch(/<site-content[^>]*id="content"[^>]*>\s*<h1[^>]*>About us<\/h1>\s*<\/site-content>/)
+  })
+
   it('leaves no element behind when untouched', () => {
     const body = publishedBody(layout({}))
     expect(body).not.toContain('<section')

@@ -46,7 +46,7 @@ src/core/siteImport/
 ├── colorTokens.ts       — extract root custom-property color tokens from :root/html/body rules
 ├── fontTokens.ts        — extract root --font-* custom properties as ImportFontToken[] from :root/html/body rules
 ├── cssNesting.ts        — flatten native CSS nesting into plain rules before conversion
-├── fontImports.ts       — resolve trusted Google CSS2 @import rules into installed-font requests
+├── fontImports.ts       — resolve trusted Google CSS2 @import rules and stylesheet links into installed-font requests
 ├── scriptDependencies.ts — rewrite known npm ESM CDN imports in module scripts into bare package imports + dependency requests
 ├── scriptOrder.ts       — merge every page's script document order into the one priority sequence the runtime sorts by
 ├── cssImports.ts        — expand unconditional local CSS @import graphs while preserving each source path
@@ -270,7 +270,7 @@ Inline classic scripts in `<head>` run immediately, including those with `async`
 | `@media ... { … }` | Merged into a matching viewport context's `contextStyles` when it matches a configured media query (or an older/default max-width threshold); otherwise preserved as a reusable media condition |
 | Unconditional local `@import "file.css"` | Followed recursively from the linked stylesheet; the imported file keeps its own source path so relative `url(...)` assets resolve correctly |
 | Native CSS nesting (`.card { &:hover {} .title {} @media (…) {} }`) | Flattened to plain rules before conversion by `flattenCssNesting` (`cssNesting.ts`), in source order. A nested selector under a selector list expands per parent (`.a:hover, .b:hover`) rather than `:is(.a, .b):hover` |
-| Trusted Google CSS2 `@import` | Parsed into `ImportGoogleFont` install requests and committed as self-hosted installed font entries |
+| Trusted Google CSS2 `@import`, or a page's `<link rel="stylesheet">` to the same URL | Parsed into `ImportGoogleFont` install requests and committed as self-hosted installed font entries. A link counts as requested by converted CSS (`requestedByConvertedCss`), since it belongs to no stylesheet file |
 | `@keyframes` | Stored as a supported ambient raw CSS rule and emitted globally by the publisher after its raw-keyframes safety gate |
 | Conditional local `@import`, arbitrary external `@import`, `@layer` | Dropped; source text added to `droppedAtRules`; a `dropped-at-rule` warning emitted when surfaced by the CSS engine |
 | `@font-face` | Captured as `ParsedFontFace`; resolved into `ImportFontFamily` by `buildAssetPlan` |
@@ -472,6 +472,7 @@ On success the same step switches to its **complete** state — a success mark, 
 | `blocked-property` | A CSS property name is on the security denylist (`behavior`, `-moz-binding`, …) — declaration dropped |
 | `duplicate-class` | Two `.foo {}` rules in the same file; both stay separate rules in source order, so the later one still cascades after anything between them (the repeat becomes an ambient fragment at commit) |
 | `missing-stylesheet` | A `<link rel="stylesheet">` href was not found in the FileMap (a cache-busting `?v=…` query is stripped before the lookup, so it is not a cause) |
+| `external-stylesheet` | A page's `<link rel="stylesheet">` points at a stylesheet hosted elsewhere. The import has no copy, so the link is not carried over and the page loses those styles. A Google Fonts CSS2 link is installed as fonts instead and not reported. Ranked with the missing files, so the import log opens |
 | `asset-upload-failed` | An individual asset upload was rejected by the server; the original FileMap path remains in the import |
 | `asset-folder-failed` | The asset uploaded and its URL was rewritten, but filing it under the folder mirroring its bundle path failed; it sits at the media root |
 | `script-order-conflict` | Two pages link the same scripts in contradictory orders; the order from the page that links them first wins |

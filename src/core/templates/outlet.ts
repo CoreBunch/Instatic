@@ -10,7 +10,7 @@
  * these helpers.
  */
 import type { PageNode } from '@core/page-tree'
-import { normalizeHtmlAttributes, resolveHtmlTag } from '@core/htmlAttributes'
+import { normalizeHtmlAttributes } from '@core/htmlAttributes'
 
 type Nodes = Record<string, PageNode>
 
@@ -73,8 +73,8 @@ export function outletWrapperNode(outlet: PageNode, children: string[]): PageNod
     id: outlet.id,
     moduleId: 'base.container',
     props: {
-      tag: resolveHtmlTag(tag, customTag),
-      customTag: '',
+      tag,
+      customTag,
       htmlAttributes: normalizeHtmlAttributes(htmlAttributes),
     },
     classIds: [...(outlet.classIds ?? [])],

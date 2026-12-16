@@ -210,6 +210,9 @@ export const createClipboardSlice: EditorStoreSliceCreator<ClipboardSlice> = (
       const tree = getActiveTree(state)
       if (!tree) return false
       if (tree.rootNodeId === nodeId) return false
+      // Cutting deletes, and a locked layer cannot be deleted: refuse before
+      // the copy so the clipboard is left alone.
+      if (tree.nodes[nodeId]?.locked) return false
 
       // Copy first; if copy fails (orphan node), don't delete.
       if (!state.copyNode(nodeId)) return false
@@ -223,11 +226,13 @@ export const createClipboardSlice: EditorStoreSliceCreator<ClipboardSlice> = (
       const state = get()
       const tree = getActiveTree(state)
       if (!tree) return false
-      if (nodeIds.length === 0) return false
-      if (!state.copyNodes(nodeIds)) return false
+      // Locked layers stay out of the cut entirely: not copied, not deleted.
+      const cuttable = nodeIds.filter((id) => !tree.nodes[id]?.locked)
+      if (cuttable.length === 0) return false
+      if (!state.copyNodes(cuttable)) return false
       // Single undo step for the whole multi-cut. `deleteNodes` orders by
       // depth-DESC and skips redundant ids, matching the copy semantics.
-      get().deleteNodes(nodeIds)
+      get().deleteNodes(cuttable)
       return true
     },
 

@@ -24,7 +24,7 @@ import { createUser } from '../../../server/repositories/users'
 import { listAuditEvents } from '../../../server/repositories/audit'
 import { SESSION_COOKIE_NAME, hashPassword } from '../../../server/auth/tokens'
 import type { ServerRuntime } from '../../../server/serverRuntime'
-import { SERVER_VERSION } from '../../../server/version'
+import { INSTATIC_VERSION } from '@core/version'
 
 const TOKEN = 'manager-token-for-tests-0123456789abcdef'
 const BASE = 'http://instance.test/_instatic/manager/v1'
@@ -190,7 +190,7 @@ describe('Manager API — gating', () => {
     await writeUpload(enabled, 'fonts/a.woff2', 'abc')
     const info = await (await enabled.call('GET', '/info')).json()
     expect(info.apiVersion).toBe(1)
-    expect(info.version).toBe(SERVER_VERSION)
+    expect(info.version).toBe(INSTATIC_VERSION)
     expect(info.database.kind).toBe('sqlite')
     expect(info.migrations.length).toBeGreaterThan(0)
     expect(info.uploads).toEqual({ sizeBytes: 3, fileCount: 1 })
@@ -207,7 +207,7 @@ describe('Manager API — snapshots', () => {
     const created = await site.call('POST', '/snapshots')
     expect(created.status).toBe(201)
     const snapshot = await created.json()
-    expect(snapshot.version).toBe(SERVER_VERSION)
+    expect(snapshot.version).toBe(INSTATIC_VERSION)
 
     const full = new Uint8Array(await (await site.call('GET', `/snapshots/${snapshot.id}`)).arrayBuffer())
     expect(full.byteLength).toBe(snapshot.sizeBytes)
