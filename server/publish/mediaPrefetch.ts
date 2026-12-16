@@ -255,8 +255,11 @@ function collectEntryMediaReferences(options: MediaPrefetchOptions): Set<string>
 /**
  * Bare asset ids referenced by `format: 'media'` bindings.
  *
- * A CUSTOM media cell stores the asset id as a scalar string — no `/uploads/`
- * prefix, not inside an array — so neither collector above can see it. The
+ * A media cell stores the asset id as a scalar string. Items built from
+ * `data_rows` have it projected to a public path already, but an item whose
+ * source hands the id through unchanged (a plugin loop source) carries it with
+ * no `/uploads/` prefix and outside an array, so neither collector above can
+ * see it. The
  * bindings tell us exactly which entry fields hold media references; the
  * entry stack and the pre-fetched loop items hold the values. Collecting the
  * two together (values of media-bound fields across every candidate frame)

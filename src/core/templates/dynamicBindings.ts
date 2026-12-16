@@ -70,10 +70,11 @@ function resolveBindingValue(
   const value = walkFieldPath(frame, binding.field)
 
   // Media shim: a `format: 'media'` binding promises the destination prop a
-  // served URL, but a custom media cell stores the bare ASSET ID. Values that
-  // already carry a path or URL (the pre-materialised aliases like
-  // `featuredMediaPath`, or an external URL) pass through untouched; a bare
-  // reference is translated through the context's media lookup. A miss
+  // served URL. Items built from `data_rows` already carry one (their media
+  // cells are projected to public paths when the item is built), and so do
+  // external URLs: a value with a path or scheme passes through untouched.
+  // An item whose source hands the stored ASSET ID through unchanged (a
+  // plugin loop source) is translated through the context's media lookup. A miss
   // (deleted asset, or a surface without a lookup) resolves as "missing" so
   // the caller's fallback strategy applies instead of the raw id leaking
   // into `src` attributes.

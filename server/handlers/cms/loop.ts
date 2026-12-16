@@ -209,10 +209,14 @@ export async function handleLoopRequest(
   const loopData = new Map<string, ResolvedLoopRenderData>([
     [loopId, { items: result.items, totalItems: result.totalItems, pageNumber, hasMore }],
   ])
-  // Media assets for the appended items — the same lookup the publish-time
-  // render used for page 1, so `format: 'media'` bindings resolve and image
-  // modules keep their srcset/alt enrichment on every subsequent page.
+  // Media assets for the appended items, collected the way the publish-time
+  // render collected them for page 1: from the loop body's props, from the
+  // entry the route is rendering (a body can bind to `parentEntry`), and from
+  // the items themselves. Media bindings resolve through this map and image
+  // modules keep their srcset and alt text on every later page.
+  const entryStack = composed?.entryStack ?? []
   const mediaAssets = await prefetchMediaAssets(containingPage, site, registry, ctx.db, {
+    templateContext: { entryStack },
     loopData,
     rootNodeId: loopId,
   })
@@ -222,7 +226,7 @@ export async function handleLoopRequest(
     registry,
     breakpointId: undefined,
     templateContext: {
-      entryStack: composed?.entryStack ?? [], page: buildPageFrame(containingPage), site: buildSiteFrame(site), route,
+      entryStack, page: buildPageFrame(containingPage), site: buildSiteFrame(site), route,
       media: mediaAssets,
       ...(forVisitor ? { member: memberFrameFor(who, appRequest) } : {}),
     },

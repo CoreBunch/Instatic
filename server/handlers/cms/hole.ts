@@ -136,10 +136,12 @@ async function renderHoleFragment(
     rootNodeId: nodeId,
     closed,
   })
-  // Media assets for the fragment subtree — request-time loops carry entry
-  // items whose media references (custom cells, multi-media arrays) resolve
-  // through this map, and image modules read it for srcset/alt enrichment.
+  // Media assets for the fragment subtree. Image modules read this map for
+  // srcset, alt text and intrinsic size, and media bindings resolve through
+  // it. The references come from the subtree's own props, from the entry the
+  // route is rendering, and from the items of its request-time loops.
   const mediaAssets = await prefetchMediaAssets(page, site, registry, db, {
+    templateContext: { entryStack },
     loopData,
     rootNodeId: nodeId,
   })
