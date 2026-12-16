@@ -21,7 +21,7 @@
  */
 
 import type { Page, PageNode, PageTemplateConfig } from '@core/page-tree'
-import { parsePageNode, parsePageSeo, parsePageTemplate } from '@core/page-tree'
+import { parsePageNode, parsePageSeo, parsePageTemplate, reindexNodeParents } from '@core/page-tree'
 import type { DataRow, DataRowCells } from '@core/data/schemas'
 import { parseAccessRule } from '@core/members'
 
@@ -60,6 +60,9 @@ export function pageFromRow(row: DataRow): Page {
       rootNodeId = b.rootNodeId
     }
   }
+
+  // As in parsePage, derive parent links from children after parsing the full tree.
+  reindexNodeParents(nodes)
 
   const title = typeof cells.title === 'string' ? cells.title : ''
 
