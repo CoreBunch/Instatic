@@ -39,7 +39,9 @@ import {
   resolveDynamicProps,
   type TemplateRenderDataContext,
 } from '@core/templates/dynamicBindings'
-import { useLoopPreviewItems } from '@site/canvas/useLoopPreviewItems'
+import { useLoopPreviewItems, useLoopPreviewNotice } from '@site/canvas/useLoopPreviewItems'
+import { LoopPreviewNotice } from '@site/canvas/LoopPreviewNotice'
+import { outletWrapperNode, outletWrapsContent } from '@core/templates'
 
 /**
  * Identifies the editable source a read-only region was composed from, so the
@@ -175,12 +177,15 @@ function ReadOnlyNodeRenderer({
   if (!node) return null
   if (node.hidden) return null
 
-  // Splice the editable document into the wrapping template's outlet: the
-  // outlet node is replaced wholesale by `outletSlot`, just as the publisher
-  // deletes the outlet and inserts the matched content at its position.
-  if (nodeId === outletNodeId) {
+  // Splice the editable document into the wrapping template's outlet, as the
+  // publisher's composer does: an untouched outlet is replaced by `outletSlot`;
+  // a styled one renders as the element the composer turns it into, holding
+  // `outletSlot`.
+  const wrapsSlot = nodeId === outletNodeId && outletWrapsContent(node as PageNode)
+  if (nodeId === outletNodeId && !wrapsSlot) {
     return <>{outletSlot}</>
   }
+  const renderedNode = wrapsSlot ? outletWrapperNode(node as PageNode, []) : node
 
   if (node.moduleId === 'base.body') {
     const firstRenderableChildId = node.children.find((childId) => isRenderableNode(nodes, childId))
@@ -204,17 +209,17 @@ function ReadOnlyNodeRenderer({
     )
   }
 
-  const definition = registry.get(node.moduleId)
+  const definition = registry.get(renderedNode.moduleId)
   if (!definition) return null
 
   const ComponentType = definition.component
   const effectiveProps = resolveDynamicProps(
-    resolveProps(node, undefined, definition.schema),
-    effectiveNodeBindings(node),
+    resolveProps(renderedNode, undefined, definition.schema),
+    effectiveNodeBindings(renderedNode),
     templateContext,
   )
 
-  const children = node.moduleId === 'base.loop' && node.children.length > 0 ? (
+  const children = wrapsSlot ? outletSlot : node.moduleId === 'base.loop' && node.children.length > 0 ? (
     <ReadOnlyLoopIterationsPreview
       node={node as PageNode}
       nodes={nodes}
@@ -239,7 +244,7 @@ function ReadOnlyNodeRenderer({
     ))
   )
 
-  const ownClassNames = classNamesForClassIds(classes, node.classIds)
+  const ownClassNames = classNamesForClassIds(classes, renderedNode.classIds)
   const merged = [extraClassName, ...ownClassNames].filter(Boolean).join(' ')
   const mcClassName = merged.length > 0 ? merged : ''
 
@@ -301,7 +306,8 @@ function ReadOnlyLoopIterationsPreview({
   templateContext,
 }: ReadOnlyLoopIterationsPreviewProps) {
   const items = useLoopPreviewItems(node, templateContext)
-  if (items.length === 0) return null
+  const notice = useLoopPreviewNotice(node.props)
+  if (items.length === 0) return notice ? <LoopPreviewNotice notice={notice} /> : null
 
   const baseStack = templateContext?.entryStack ?? []
   return (

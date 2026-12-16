@@ -15,6 +15,7 @@ import { BundlePublicationSchema } from './bundlePublication'
 import { Type, type Static } from '@core/utils/typeboxHelpers'
 import { DataRowSchema, DataTableSchema } from './schemas'
 import { SiteShellSchema } from '@core/page-tree'
+import { AccessRuleSchema } from '@core/members'
 import {
   BundleMediaFolderSchema,
   BundleRedirectSchema,
@@ -34,6 +35,7 @@ export const SiteBundleArchiveManifestSchema = Type.Object({
   sourceSiteName: Type.Optional(Type.String()),
   site: Type.Optional(SiteShellSchema),
   tables: Type.Array(DataTableSchema),
+  tableAccess: Type.Optional(Type.Record(Type.String(), AccessRuleSchema)),
   rows: Type.Array(DataRowSchema),
   publication: Type.Optional(BundlePublicationSchema),
   attachments: Type.Optional(Type.Array(BundleAttachmentSchema)),

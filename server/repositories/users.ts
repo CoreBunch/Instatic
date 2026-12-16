@@ -1,3 +1,5 @@
+import { withdrawPasswordResetTokens } from './passwordResets'
+import { DIRECTORY_PAGE_SIZE, directoryPageOffset } from '@core/users/directoryPagination'
 import { createHash } from 'node:crypto'
 import { nanoid } from 'nanoid'
 import { placeholder, type DbClient } from '../db/client'
@@ -245,12 +247,24 @@ export function toPublicUser(user: AuthUser): CmsUser {
   }
 }
 
-export async function listUsers(db: DbClient): Promise<CmsUser[]> {
-  const rows = await queryUsers(
-    db,
-    'where users.deleted_at is null order by users.created_at asc',
+export async function listUsers(db: DbClient, search: string, requestedOffset: number) {
+  let where = 'where users.deleted_at is null and not exists (select 1 from service_accounts sa where sa.id = users.id)'
+  const values: string[] = []
+  if (search.trim()) {
+    const pattern = `%${search.trim().toLowerCase().replace(/[!%_]/g, '!$&')}%`
+    values.push(pattern, pattern)
+    where += ` and (users.email_normalized like ${placeholder(db.dialect, 1)} escape '!'
+      or lower(users.display_name) like ${placeholder(db.dialect, 2)} escape '!')`
+  }
+  const { rows: counts } = await db.unsafe<{ total: number }>(`select count(*) as total from users ${where}`, values)
+  const matching = Number(counts[0].total)
+  const offset = directoryPageOffset(requestedOffset, matching)
+  const rows = await queryUsers(db,
+    `${where} order by users.created_at asc, users.id asc
+     limit ${placeholder(db.dialect, values.length + 1)} offset ${placeholder(db.dialect, values.length + 2)}`,
+    [...values, DIRECTORY_PAGE_SIZE, offset],
   )
-  return rows.map((row) => toPublicUser(rowToUser(row)))
+  return { users: rows.map((row) => toPublicUser(rowToUser(row))), matching, offset }
 }
 
 export async function findUserById(db: DbClient, userId: string): Promise<AuthUser | null> {
@@ -265,7 +279,7 @@ export async function findUserById(db: DbClient, userId: string): Promise<AuthUs
 export async function findUserByEmail(db: DbClient, email: string): Promise<AuthUser | null> {
   const rows = await queryUsers(
     db,
-    `where users.email_normalized = ${placeholder(db.dialect, 1)} and users.deleted_at is null limit 1`,
+    `where users.email_normalized = ${placeholder(db.dialect, 1)} and users.deleted_at is null and not exists (select 1 from service_accounts sa where sa.id = users.id) limit 1`,
     [normalizeEmail(email)],
   )
   return rows[0] ? rowToUser(rows[0]) : null
@@ -351,7 +365,13 @@ export async function updateUser(
         updated_at = ${nowIso()}
     where id = ${userId}
       and deleted_at is null
+      and not exists (select 1 from service_accounts sa where sa.id = users.id)
   `
+  // A reset link belongs to the account as it was: a new address, a new
+  // password or a suspension ends every link sent before it.
+  if (emailNormalized !== normalizeEmail(current.email) || input.passwordHash !== undefined || status !== current.status) {
+    await withdrawPasswordResetTokens(db, userId)
+  }
   return reloadPublicUser(db, userId, result.rowCount)
 }
 
@@ -389,7 +409,35 @@ export async function updateUserPasswordHash(
     where id = ${userId}
       and deleted_at is null
   `
+  await withdrawPasswordResetTokens(db, userId)
   return reloadPublicUser(db, userId, result.rowCount)
+}
+
+/**
+ * Set a new password after an emailed reset link was used. Unlike a signed-in
+ * password change this also clears the sign-in lockout: the person has just
+ * proved they own the mailbox, and a lockout must not outlive the reset that
+ * answers it. Only an active account can be reset.
+ */
+export async function resetUserPassword(
+  db: DbClient,
+  userId: string,
+  passwordHash: string,
+): Promise<boolean> {
+  const now = nowIso()
+  const result = await db`
+    update users
+    set password_hash = ${passwordHash},
+        password_updated_at = ${now},
+        failed_login_count = 0,
+        locked_until = null,
+        updated_at = ${now}
+    where id = ${userId}
+      and status = ${'active'}
+      and deleted_at is null
+      and not exists (select 1 from service_accounts sa where sa.id = users.id)
+  `
+  return result.rowCount > 0
 }
 
 export async function enableUserTotpMfa(
@@ -498,7 +546,9 @@ export async function softDeleteUser(db: DbClient, userId: string): Promise<bool
         updated_at = ${now}
     where id = ${userId}
       and deleted_at is null
+      and not exists (select 1 from service_accounts sa where sa.id = users.id)
   `
+  if (result.rowCount > 0) await withdrawPasswordResetTokens(db, userId)
   return result.rowCount > 0
 }
 

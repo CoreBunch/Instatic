@@ -5,6 +5,7 @@ import { useLocation } from './lib/routing'
 import { ErrorBoundary } from '@ui/components/ErrorBoundary'
 import { AppLoadingScreen } from './AppLoadingScreen'
 import AdminEntry from './AdminEntry'
+import PasswordResetPage from './preauth/PasswordResetPage'
 
 // AdminEntry is eager-imported (not behind `React.lazy`) so the cold load
 // path does not require Suspense resolution before the first contentful
@@ -62,7 +63,11 @@ export function AdminRoutes() {
       <Route path="/admin/branches/:branchId/review" element={withRouteBoundary(<AdminEntry section="branchReview" />)} />
       <Route path="/admin/users" element={withRouteBoundary(<AdminEntry section="users" />)} />
       <Route path="/admin/ai" element={withRouteBoundary(<AdminEntry section="ai" />)} />
+      <Route path="/admin/email" element={withRouteBoundary(<AdminEntry section="email" />)} />
       <Route path="/admin/ai/oauth/authorize" element={withRouteBoundary(<AdminEntry section="ai" />)} />
+      <Route path="/admin/ai/cli/authorize" element={withRouteBoundary(<AdminEntry section="ai" />)} />
+      {/* Opened from a password reset email: not behind sign-in, the link is the proof. */}
+      <Route path="/admin/reset-password" element={withRouteBoundary(<PasswordResetPage />)} />
       <Route path="/admin/account" element={withRouteBoundary(<AdminEntry section="account" />)} />
       <Route
         path="/admin/plugins/:pluginId/:pageId"

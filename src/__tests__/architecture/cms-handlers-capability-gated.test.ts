@@ -40,6 +40,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   // only the two fields already rendered on every published page (site
   // name + favicon URL).
   ['setup.ts', 'Public bootstrap + site identity — gates aren\'t applicable.'],
+  // Password reset is for someone who cannot sign in, so it cannot ask for a
+  // session. Its protection is the emailed single-use token, per-address
+  // rate limits, and an answer that never says whether an email has an account.
+  ['passwordReset.ts', 'Unauthenticated by design: emailed token + rate limits are the gate.'],
   // Dispatcher / index — composes the per-resource handlers and runs
   // the CSRF Origin check. Per-handler files apply the actual auth gates.
   ['index.ts', 'Top-level dispatcher; per-handler files own the auth gates.'],
@@ -103,14 +107,9 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   // widget segment to its reader + capability and runs the gate before
   // calling the reader. The per-widget files are pure data readers with no
   // request surface of their own.
-  ['dashboard/index.ts', 'Dispatcher; per-widget capability gates run here before any reader.'],
   ['dashboard/types.ts', 'TypeScript response shape definitions; no handlers.'],
-  ['dashboard/shared.ts', 'SQL + coercion helpers shared by widget readers; no handlers.'],
-  ['dashboard/pages.ts', 'Widget data reader called by gated dashboard/index.ts dispatcher.'],
-  ['dashboard/posts.ts', 'Widget data reader called by gated dashboard/index.ts dispatcher.'],
   ['dashboard/media.ts', 'Widget data reader called by gated dashboard/index.ts dispatcher.'],
   ['dashboard/plugins.ts', 'Widget data reader called by gated dashboard/index.ts dispatcher.'],
-  ['dashboard/publishLineup.ts', 'Widget data reader called by gated dashboard/index.ts dispatcher.'],
   ['dashboard/activity.ts', 'Widget data reader called by gated dashboard/index.ts dispatcher.'],
   ['dashboard/storage.ts', 'Widget data reader called by gated dashboard/index.ts dispatcher.'],
 ])

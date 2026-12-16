@@ -18,12 +18,16 @@ import {
 } from '@core/page-tree'
 import { compareVariants } from '@core/fonts'
 import { expandLinkedCssImports } from './cssImports'
-import { extractGoogleFontImports } from './fontImports'
+import {
+  extractGoogleFontImports,
+  googleFontRequestsFromStylesheetUrl,
+  type GoogleFontCollector,
+} from './fontImports'
 import { classifyFiles } from './classifyFiles'
 import { makeHtmlPagePlan } from './htmlPagePlan'
 import { buildAssetPlan, type CssFileResult } from './assetPlan'
-import { partitionLinkedStylesheets } from './stylesheetPlan'
-import { detectCrossSheetClassConflicts } from './classCascades'
+import { collectUnlinkedStylesheets, partitionLinkedStylesheets } from './stylesheetPlan'
+import { crossSheetRenameTargets, detectCrossSheetClassConflicts } from './classCascades'
 import { detectConflicts, rewriteImportVarRefs } from './conflicts'
 import { declaredCustomProperties } from './varRefs'
 import { normalizeImportedTokens } from './tokenNames'
@@ -34,12 +38,13 @@ import type {
   ClassifiedFile,
   FileMap,
   ImportPlan,
-  ImportWarning,
+  GoogleFontRequest,
   ImportGoogleFont,
   ImportScript,
   PagePlan,
   StylesheetImportMode,
 } from './types'
+import type { ImportWarning } from './warnings'
 
 interface BuildImportPlanInput {
   fileMap: FileMap
@@ -73,22 +78,48 @@ export function buildImportPlan({ fileMap, currentSite, options }: BuildImportPl
   //    page scripts along the way.
   const htmlPhase = collectHtmlPagePlans(classified, fileMap)
   warnings.push(...htmlPhase.warnings)
-  const { rawPagePlans, inlineCssByPage, scripts } = htmlPhase
+  const { rawPagePlans, inlineCssByPage, scripts, externalStylesheetLinks } = htmlPhase
 
   // Google fonts are harvested from every CSS source (linked, kept, inline) —
-  // one shared collector dedupes by family and merges variants/subsets.
+  // one shared collector dedupes by family and merges variants/subsets. Each
+  // request records where it came from: a stylesheet file (by its path) or
+  // converted CSS (`null`), so selection can leave out a family only
+  // switched-off stylesheets ask for.
   const googleFontsByFamily = new Map<string, ImportGoogleFont>()
-  const collectGoogleFonts = (cssSource: string): void => {
-    for (const font of extractGoogleFontImports(cssSource)) {
+  const addGoogleFonts = (fonts: GoogleFontRequest[], stylesheetPath: string | null): void => {
+    for (const font of fonts) {
       const key = font.family.toLowerCase()
-      const existing = googleFontsByFamily.get(key)
+      let existing = googleFontsByFamily.get(key)
       if (!existing) {
-        googleFontsByFamily.set(key, font)
-        continue
+        existing = { ...font, requestedByConvertedCss: false, stylesheetPaths: [] }
+        googleFontsByFamily.set(key, existing)
+      } else {
+        existing.variants = [...new Set([...existing.variants, ...font.variants])].sort(compareVariants)
+        existing.subsets = [...new Set([...existing.subsets, ...font.subsets])]
       }
-      existing.variants = [...new Set([...existing.variants, ...font.variants])].sort(compareVariants)
-      existing.subsets = [...new Set([...existing.subsets, ...font.subsets])]
+      if (stylesheetPath === null) existing.requestedByConvertedCss = true
+      else if (!existing.stylesheetPaths.includes(stylesheetPath)) existing.stylesheetPaths.push(stylesheetPath)
     }
+  }
+  const collectGoogleFonts: GoogleFontCollector = (cssSource, stylesheetPath) =>
+    addGoogleFonts(extractGoogleFontImports(cssSource), stylesheetPath)
+
+  // A page's `<link>` to a stylesheet hosted elsewhere. A Google Fonts link
+  // asks for the same families an `@import` of that URL would, and belongs to
+  // no stylesheet file, so it counts as converted CSS. Any other external
+  // sheet has no copy in the import: say so rather than drop it unnoticed.
+  for (const { source, href } of externalStylesheetLinks) {
+    const fonts = googleFontRequestsFromStylesheetUrl(href)
+    if (fonts.length > 0) {
+      addGoogleFonts(fonts, null)
+      continue
+    }
+    warnings.push({
+      kind: 'external-stylesheet',
+      message: `Stylesheet "${href}" linked by "${source}" is hosted elsewhere, so it was not imported and the page loses its styles. Add the file to the import, or add the link back in the page's head.`,
+      source,
+      path: href,
+    })
   }
 
   // 2b. Catalogue top-level linked stylesheets by import mode; flatten the
@@ -101,7 +132,7 @@ export function buildImportPlan({ fileMap, currentSite, options }: BuildImportPl
   )
   warnings.push(...partition.warnings)
   droppedAtRules.push(...partition.droppedAtRules)
-  const { linkedStylesheets, keptStylesheetPaths, rawStylesheetSources } = partition
+  const { linkedStylesheets, keptStylesheetPaths } = partition
 
   // 2c. Expand @imports of the CONVERTED sheets into a flat, ordered list of
   //     CSS sources (kept sheets bypass conversion entirely).
@@ -110,10 +141,17 @@ export function buildImportPlan({ fileMap, currentSite, options }: BuildImportPl
   droppedAtRules.push(...cssExpansion.droppedAtRules)
   const { cssSourcesByPath, orderedCssPaths, allLinkedCssPaths } = cssExpansion
 
-  // 3. Record CSS files no page links to.
-  const unusedCss = classified
-    .filter((f) => f.role === 'css' && !allLinkedCssPaths.has(f.path))
-    .map((f) => f.path)
+  // 3. CSS files no page links have no cascade to convert into. They import
+  //    as site-wide stylesheet files, after the kept sheets in priority.
+  const unlinked = collectUnlinkedStylesheets(
+    classified.filter((f) => f.role === 'css' && !allLinkedCssPaths.has(f.path)).map((f) => f.path),
+    fileMap,
+    collectGoogleFonts,
+    partition.nextPriority,
+  )
+  warnings.push(...unlinked.warnings)
+  droppedAtRules.push(...unlinked.droppedAtRules)
+  const rawStylesheetSources = [...partition.rawStylesheetSources, ...unlinked.rawStylesheetSources]
 
   // 4. Parse every converted CSS source — external sheets first, then each
   //    page's `<style>` CSS as a synthetic per-page source. The synthetic
@@ -143,19 +181,19 @@ export function buildImportPlan({ fileMap, currentSite, options }: BuildImportPl
   warnings.push(...cssPlan.warnings)
   droppedAtRules.push(...cssPlan.droppedAtRules)
 
-  // 4b. Detect divergent cross-sheet class definitions among the CONVERTED
-  //     stylesheets. Converted sheets merge CSS-natively into the one global
-  //     cascade; when two page cascades define the same class differently,
-  //     that becomes an explicit conflict (default: rename with a suffix) for
-  //     the wizard's Conflicts step — applied by
+  // 4b. Detect cross-sheet class conflicts among the CONVERTED stylesheets.
+  //     Converted sheets merge CSS-natively into the one global cascade; when
+  //     two page cascades define the same class differently (unrelated
+  //     definitions, or a page sheet restyling a shared one that another page
+  //     does not load) that becomes an explicit conflict (default: rename,
+  //     lossless) for the wizard's Conflicts step — applied by
   //     `applyCrossSheetClassResolutions`, never silently here.
-  const existingClassNames = Object.values(currentSite.styleRules)
-    .filter((rule) => rule.kind === 'class')
-    .map((rule) => rule.name)
+  const existingClassRules = Object.values(currentSite.styleRules).filter((rule) => rule.kind === 'class')
   const crossSheetClasses = detectCrossSheetClassConflicts(
     rawPagePlans,
     cssPlan.cssFileResults,
-    existingClassNames,
+    existingClassRules,
+    scripts,
   )
   const publishableCssFileResults = addSelectorDependencyClasses(
     cssPlan.cssFileResults,
@@ -181,13 +219,19 @@ export function buildImportPlan({ fileMap, currentSite, options }: BuildImportPl
   const { pages, styleRules } = rewriteImportVarRefs(normalizedPagePlans, normalizedStyleRules, renames)
 
   // 6. Detect conflicts against the current site — pages, class rules, and
-  //    design tokens (colour + font) all flow through one resolution model.
+  //    design tokens (colour + font), and site files (scripts + kept
+  //    stylesheets) all flow through one resolution model. Media conflicts
+  //    need the server's library and are added by the wizard
+  //    (`detectMediaConflicts`).
   const conflicts = detectConflicts(
     currentSite,
     pages,
     styleRules,
     colors,
     fontTokens,
+    scripts,
+    stylesheets,
+    crossSheetRenameTargets(crossSheetClasses),
   )
 
   return {
@@ -203,10 +247,9 @@ export function buildImportPlan({ fileMap, currentSite, options }: BuildImportPl
     scripts,
     linkedStylesheets,
     stylesheets,
-    conflicts: { ...conflicts, crossSheetClasses },
+    conflicts: { ...conflicts, crossSheetClasses, media: [] },
     warnings,
     droppedAtRules,
-    unusedCss,
   }
 }
 
@@ -219,6 +262,8 @@ interface HtmlPhaseResult {
   /** Per-page CSS harvested from `<style>` blocks, keyed by pagePlan.source. */
   inlineCssByPage: Map<string, string>
   scripts: ImportScript[]
+  /** Every page's links to stylesheets hosted outside the archive. */
+  externalStylesheetLinks: { source: string; href: string }[]
   warnings: ImportWarning[]
 }
 
@@ -229,6 +274,7 @@ function collectHtmlPagePlans(classified: ClassifiedFile[], fileMap: FileMap): H
   const warnings: ImportWarning[] = []
   const rawPagePlans: PagePlan[] = []
   const inlineCssByPage = new Map<string, string>()
+  const externalStylesheetLinks: { source: string; href: string }[] = []
   const scriptsByPath = new Map<string, Omit<ImportScript, 'pageSources' | 'priority'> & {
     pageSources: Set<string>
   }>()
@@ -238,7 +284,8 @@ function collectHtmlPagePlans(classified: ClassifiedFile[], fileMap: FileMap): H
   for (const f of classified) {
     if (f.role !== 'html') continue
     const htmlSource = decodeUtf8(f.bytes)
-    const { pagePlan, warnings: pageWarnings, inlineCss } = makeHtmlPagePlan(f.path, htmlSource, fileMap)
+    const { pagePlan, warnings: pageWarnings, inlineCss, externalStylesheetHrefs } = makeHtmlPagePlan(f.path, htmlSource, fileMap)
+    for (const href of externalStylesheetHrefs) externalStylesheetLinks.push({ source: pagePlan.source, href })
     warnings.push(...pageWarnings)
     rawPagePlans.push(pagePlan)
     if (inlineCss.trim().length > 0) inlineCssByPage.set(pagePlan.source, inlineCss)
@@ -249,6 +296,8 @@ function collectHtmlPagePlans(classified: ClassifiedFile[], fileMap: FileMap): H
       const existing = scriptsByPath.get(scriptPath)
       if (existing) {
         existing.pageSources.add(pagePlan.source)
+        // A script one page loads late cannot run in the head for every page.
+        if (pageScript.placement === 'body-end') existing.placement = 'body-end'
         if (!sequence.includes(scriptPath)) sequence.push(scriptPath)
         continue
       }
@@ -263,6 +312,7 @@ function collectHtmlPagePlans(classified: ClassifiedFile[], fileMap: FileMap): H
         path: scriptPath,
         content: script.content,
         format: pageScript.format,
+        placement: pageScript.placement,
         dependencies: script.dependencies,
         pageSources: new Set([pagePlan.source]),
       })
@@ -284,7 +334,7 @@ function collectHtmlPagePlans(classified: ClassifiedFile[], fileMap: FileMap): H
       priority: FIRST_SCRIPT_PRIORITY + index,
     }
   })
-  return { rawPagePlans, inlineCssByPage, scripts, warnings }
+  return { rawPagePlans, inlineCssByPage, scripts, externalStylesheetLinks, warnings }
 }
 
 // ---------------------------------------------------------------------------

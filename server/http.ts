@@ -95,13 +95,8 @@ async function readJsonWithLimit(req: Request, maxBytes: number): Promise<unknow
 }
 
 /** Read a UTF-8 request body with a hard streaming byte limit. */
-export async function readTextBodyWithLimit(req: Request, maxBytes: number): Promise<string> {
-  return new TextDecoder().decode(await readBodyBytesWithLimit(req, maxBytes))
-}
-
-/** Bound the stream before parsing binary formats such as multipart uploads. */
-export async function readBodyBytesWithLimit(req: Request, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
-  if (maxBytes < 1) throw new Error('readBodyBytesWithLimit: maxBytes must be >= 1')
+export async function readBytesWithLimit(req: Request, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
+  if (maxBytes < 1) throw new Error('readBytesWithLimit: maxBytes must be >= 1')
   const contentLength = req.headers.get('content-length')
   if (contentLength) {
     const parsed = Number(contentLength)
@@ -113,6 +108,8 @@ export async function readBodyBytesWithLimit(req: Request, maxBytes: number): Pr
   const reader = req.body?.getReader()
   if (!reader) return new Uint8Array(0)
 
+  // The declared length is only a hint: count what actually arrives, so a
+  // body sent without one (or with a false one) cannot exceed the limit.
   const chunks: Uint8Array[] = []
   let received = 0
   while (true) {
@@ -134,8 +131,11 @@ export async function readBodyBytesWithLimit(req: Request, maxBytes: number): Pr
     bytes.set(chunk, offset)
     offset += chunk.byteLength
   }
-
   return bytes
+}
+
+export async function readTextBodyWithLimit(req: Request, maxBytes: number): Promise<string> {
+  return new TextDecoder().decode(await readBytesWithLimit(req, maxBytes))
 }
 
 export function setCookieHeader(res: Response, value: string): Response {

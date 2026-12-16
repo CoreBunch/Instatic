@@ -86,6 +86,7 @@ export default function AdminEntry({ section = 'dashboard' }: AdminEntryProps) {
     <AdminPreAuthForm
       phase={livePhase}
       publicSite={boot.publicSite}
+      passwordResetAvailable={boot.passwordResetAvailable}
       initialError={boot.initialError}
       onPhaseChange={(phase) => setOverride({ phase })}
       onAuthenticated={(user) => setOverride({ phase: 'editor', user })}

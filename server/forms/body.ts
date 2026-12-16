@@ -2,7 +2,7 @@ import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_ROW, MAX_TOTAL_ATTACHMENT_BYT
 import { PublicFormSubmitBodySchema } from '@core/forms'
 import { safeParseJson } from '@core/utils/jsonValidate'
 import type { Static } from '@sinclair/typebox'
-import { readBodyBytesWithLimit, readValidatedBody, RequestBodyTooLargeError } from '../http'
+import { readBytesWithLimit, readValidatedBody, RequestBodyTooLargeError } from '../http'
 
 export const FORM_MAX_FILE_BYTES = MAX_ATTACHMENT_BYTES
 export const FORM_MAX_FILES = MAX_ATTACHMENTS_PER_ROW
@@ -24,7 +24,7 @@ export async function readFormSubmissionBody(req: Request): Promise<FormSubmissi
     return body ? { body, files: new Map() } : null
   }
 
-  const bytes = await readBodyBytesWithLimit(req, FORM_MAX_BODY_BYTES)
+  const bytes = await readBytesWithLimit(req, FORM_MAX_BODY_BYTES)
   let form: FormData
   try {
     form = await new Request(req.url, {

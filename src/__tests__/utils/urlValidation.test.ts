@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'bun:test'
+import { isSafeUrl } from '@core/html-sanitize'
 import { isValidUrl, isValidImageUrl } from '@core/utils/urlValidation'
 
 // ---------------------------------------------------------------------------
@@ -28,6 +29,36 @@ describe('isValidUrl', () => {
     it('accepts mailto:', () => {
       expect(isValidUrl('mailto:user@example.com')).toBe(true)
     })
+
+    it('accepts tel:', () => {
+      expect(isValidUrl('tel:+4912345678')).toBe(true)
+      expect(isValidUrl('tel:123-456-7890')).toBe(true)
+    })
+
+    it('accepts sms:', () => {
+      expect(isValidUrl('sms:+4912345678')).toBe(true)
+      expect(isValidUrl('sms:+15551234567?body=hello')).toBe(true)
+    })
+  })
+
+  it('accepts exactly the absolute schemes the publisher keeps (#689)', () => {
+    const samples = [
+      'https://example.com',
+      'http://example.com',
+      'mailto:user@example.com',
+      'tel:+4912345678',
+      'sms:+4912345678',
+      'javascript:alert(1)',
+      'vbscript:msgbox(1)',
+      'data:text/html,hi',
+      'ftp://example.com',
+      'blob:https://example.com/x',
+      'file:///etc/passwd',
+      'skype:someone',
+    ]
+    for (const url of samples) {
+      expect([url, isValidUrl(url)]).toEqual([url, isSafeUrl(url)])
+    }
   })
 
   describe('rejected protocols', () => {
@@ -64,13 +95,25 @@ describe('isValidUrl', () => {
     it('rejects plain text without protocol', () => {
       expect(isValidUrl('not a url')).toBe(false)
     })
+  })
 
-    it('rejects relative paths', () => {
-      expect(isValidUrl('/relative/path')).toBe(false)
+  describe('relative links and data tokens (#237)', () => {
+    it('accepts every relative form the publisher keeps', () => {
+      for (const url of ['/relative/path', '/about', '#top', '?page=2', './a', '../a', 'a.html', '//example.com']) {
+        expect([url, isValidUrl(url)]).toEqual([url, true])
+        expect([url, isSafeUrl(url)]).toEqual([url, true])
+      }
     })
 
-    it('rejects protocol-relative URLs', () => {
-      expect(isValidUrl('//example.com')).toBe(false)
+    it('accepts data tokens alone, in a path, and in an absolute URL', () => {
+      expect(isValidUrl('{currentEntry.website}')).toBe(true)
+      expect(isValidUrl('/kunden/{currentEntry.slug}')).toBe(true)
+      expect(isValidUrl('https://example.com/{currentEntry.slug}')).toBe(true)
+    })
+
+    it('still rejects prose and unsafe schemes hidden behind a token', () => {
+      expect(isValidUrl('see the about page')).toBe(false)
+      expect(isValidUrl('javascript:{currentEntry.slug}')).toBe(false)
     })
   })
 })
@@ -169,6 +212,16 @@ describe('isValidImageUrl', () => {
       const url = 'mailto:user@example.com'
       expect(isValidUrl(url)).toBe(true)
       expect(isValidImageUrl(url)).toBe(false)
+    })
+
+    it('tel: and sms: are valid for isValidUrl but not isValidImageUrl', () => {
+      const tel = 'tel:+4912345678'
+      expect(isValidUrl(tel)).toBe(true)
+      expect(isValidImageUrl(tel)).toBe(false)
+
+      const sms = 'sms:+4912345678'
+      expect(isValidUrl(sms)).toBe(true)
+      expect(isValidImageUrl(sms)).toBe(false)
     })
 
     it('data:image/* is valid for isValidImageUrl but not isValidUrl', () => {

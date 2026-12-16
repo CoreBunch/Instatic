@@ -9,14 +9,16 @@
  * time. `isSafeUrl()` in `@core/html-sanitize` is the **enforcement** gate,
  * applied at HTML export time. Both read the scheme through the same
  * `urlScheme()` extractor so the two can never disagree about what a value's
- * scheme is — they differ only in which schemes they accept.
+ * scheme is.
  *
  * Allowlists:
- *   isValidUrl()       — https, http, mailto
+ *   isValidUrl()       — exactly what `isSafeUrl()` keeps: http, https, mailto,
+ *                        tel, sms, and every relative form (`/about`, `#top`,
+ *                        `?page=2`, `/blog/{currentEntry.slug}`)
  *   isValidImageUrl()  — https, http, data:image/* (inline base64 images)
  */
 
-import { urlScheme } from '@core/html-sanitize'
+import { isSafeUrl, urlScheme } from '@core/html-sanitize'
 
 /**
  * Well-formedness check, kept separate from the scheme decision.
@@ -40,18 +42,28 @@ function parses(v: string): boolean {
   }
 }
 
+/** A `{currentEntry.slug}`-style data token; it stands for text filled in at publish. */
+const DATA_TOKEN = /\{[^{}]*\}/g
+
 /**
  * Returns true if `v` is a safe general-purpose URL for storing in site
  * props (e.g. a link href, a button href).
  *
- * Allows:  https:, http:, mailto:
- * Rejects: javascript:, data:, ftp:, blob:, custom schemes, schemeless values,
- *          and malformed absolute URLs (`http://`, `https://exa mple.com`)
+ * Allows:  everything the publisher keeps (`isSafeUrl()`): https:, http:,
+ *          mailto:, tel:, sms:, and relative forms: `/about`, `#top`,
+ *          `?page=2`, `../x`, `//cdn.example/x`. Data tokens may appear
+ *          anywhere (`/blog/{currentEntry.slug}`, `{currentEntry.website}`).
+ * Rejects: javascript:, data:, ftp:, blob:, custom schemes, malformed absolute
+ *          URLs (`http://`, `https://exa mple.com`), and schemeless values
+ *          containing whitespace (prose typed into a link field).
+ *
+ * The scheme decision is delegated to `isSafeUrl()` so the field can never
+ * reject a link the publisher would render, or accept one it would strip.
  */
 export function isValidUrl(v: string): boolean {
   if (!v) return true
-  const scheme = urlScheme(v)
-  if (scheme !== 'https:' && scheme !== 'http:' && scheme !== 'mailto:') return false
+  if (!isSafeUrl(v)) return false
+  if (urlScheme(v) === null) return !/\s/.test(v.replace(DATA_TOKEN, ''))
   return parses(v)
 }
 

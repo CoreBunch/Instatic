@@ -73,11 +73,17 @@ Snapshot of a published row at publish time. One row per version.
 | `id`            | text PK|                                                        |
 | `row_id`        | text FK| → `data_rows.id`                                       |
 | `version_number`| int    | Monotonic per row                                      |
-| `cells_json`    | jsonb  | Snapshot at publish time                               |
+| `cells_json`    | jsonb  | Snapshot at publish time. A page version holds the page's small cells (title, slug, template, access, `seo`); its tree is in `page_trees` |
+| `site_snapshot_id` | text FK | Page versions: the `site_snapshots` row the publish wrote (`on delete set null`) |
+| `page_tree_hash` | text FK | Page versions: → `page_trees.hash`. Null on versions written before migration `047_page_trees` |
 | `created_at`    | timestamp |                                                     |
 | `created_by_user_id` | text FK | Who published this version                       |
 
 Used to render the **currently-published** page (vs. the in-progress draft on the row). The publish handler writes a new version on each `Publish`.
+
+### `page_trees`
+
+A published page tree (`{ nodes, rootNodeId }`), stored once per distinct content and keyed by `hash` (`contentHash`, sha256 of canonical JSON). A site publish writes a version for every page, changed or not, so an unchanged page shares one tree across all its versions. Written by `storePageTree` (`server/repositories/data/versions.ts`) from `persistSitePublish` and bundle import; read back through `parseStoredPageTree`. Version history restores a page from here; a version without `page_tree_hash` falls back to the page inside its site snapshot, and one with neither cannot be restored.
 
 ---
 
@@ -232,13 +238,13 @@ handlePublishRoute / publishDataRow
     └─→ emit publish.after hook
 ```
 
-The published `SiteDocument` is stored ONCE per full publish in `site_snapshots` (with a content hash used by the publish-status check); each page's `data_row_versions` row references it via `site_snapshot_id` and carries only its page-scoped `runtime_assets_json`. Readers reassemble the `PublishedPageSnapshot` from the join — that snapshot is the canonical audit record. After it's written, the publisher routes through the three-layer pipeline:
+The published `SiteDocument` is stored ONCE per full publish in `site_snapshots` (with a content hash used by the publish-status check); each page's `data_row_versions` row references it via `site_snapshot_id`, carries its page-scoped `runtime_assets_json`, and points at its tree in `page_trees` via `page_tree_hash`. Readers reassemble the `PublishedPageSnapshot` from the join — that snapshot is the canonical audit record. Each full publish prunes the snapshots no page row's active version references (`pruneUnreferencedSiteSnapshots`); superseded version rows keep their history with `site_snapshot_id` set to null, and their tree stays in `page_trees`. Before the publish transaction, `backfillVersionPageTrees` copies the tree out of the snapshot for any version written before `page_trees` existed, so pruning never takes a restorable version's content with it. After it's written, the publisher routes through the three-layer pipeline:
 
 - **Layer A** — the publisher renders **every** page (for postType rows, the matched entry template), runs the full `applyPublishedHtmlPipeline`, and writes the final HTML to `uploads/published/<inactive-slot>/<route>.html` — a fully-static page bakes a complete document, a page with dynamic nodes bakes a static shell with `<instatic-hole>` placeholders. The CSS bundles + runtime JS are baked into the same slot. After all pages are written the symlink `current` atomic-flips to the new slot. Served entirely from disk — no DB for HTML/CSS/JS.
 - **Layer B** — the in-memory render cache evicts lazily via `bumpPublishVersion()`.
-- **Layer C** — when a page contains dynamic nodes (auto-detected from binding sources, loop sources, module flags, VC refs), the publisher emits `<instatic-hole>` placeholders in the rendered HTML; the hole runtime fetches each fragment lazily from `/_instatic/hole/<nodeId>?v=<publishVersion>&u=<page-url>`, forwarding the originating page path/query so route bindings and loop pagination resolve inside the fragment.
+- **Layer C** — when a page contains dynamic nodes (auto-detected from binding sources, loop sources, module flags, VC refs), the publisher emits `<instatic-hole>` placeholders in the rendered HTML; the hole runtime fetches each fragment lazily from `/_instatic/hole/<nodeId>?v=<snapshotHash>&u=<page-url>`, forwarding the originating page path/query so route bindings and loop pagination resolve inside the fragment.
 
-For postType rows, `publishDataRow` does the same but incrementally: writes the single row's artefact into the ACTIVE slot via `tmp + rename` (no full slot swap), bumps publishVersion, and removes the old slug's artefact if the slug changed.
+For postType rows, `publishDataRow` does the same but incrementally: removes from the ACTIVE slot the baked pages that loop over the row's table (they render live until the next full publish), writes the single row's artefact via `tmp + rename` (no full slot swap), bumps publishVersion, and removes the old slug's artefact if the slug changed. Unpublishing or deleting a published row removes the same listing pages along with the row's own artefact.
 
 See [docs/features/publisher.md](publisher.md) for the full pipeline.
 
@@ -329,7 +335,7 @@ type ContentEntryActor =
   | { kind: 'system' }  // public forms, schedulers, scheduled-publish tick
 ```
 
-There's also one filter — `content.entry.cells` — that runs over the cell bag BEFORE persistence. Admin HTTP handlers (`rows.ts`, `tables.ts`) and the plugin `api.cms.content.*` surface apply it via `applyContentEntryCellsFilter` from `server/publish/contentEvents.ts`. Plugins use it to validate, normalize, or auto-fill cells:
+There's also one filter — `content.entry.cells` — that runs over the cell bag BEFORE persistence. It runs for saves on a branch as well as on `main` (context `branch: true`). A plugin's handler runs only for tables its granted permissions and `contentAccess` let it both read and write, and `content.entry.*` events reach only plugins that may read the table (rules: `server/plugins/protocol/hookRules.ts`). Admin HTTP handlers (`rows.ts`, `tables.ts`) and the plugin `api.cms.content.*` surface apply it via `applyContentEntryCellsFilter` from `server/publish/contentEvents.ts`. Plugins use it to validate, normalize, or auto-fill cells:
 
 ```ts
 api.cms.hooks.filter('content.entry.cells', (cells, { tableSlug, entryId, actor }) => {

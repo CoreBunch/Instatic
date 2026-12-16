@@ -13,7 +13,7 @@
  * Shortcut display strings come from the keybindings registry (keybindings.ts)
  * — not hardcoded here.
  */
-import { useEffect } from 'react'
+import { useMobileViewport } from '@admin/lib/mobileViewport'
 import { useCanUndo, useCanRedo, useUndo, useRedo } from '@site/store/store'
 import { UndoIcon } from 'pixel-art-icons/icons/undo'
 import { RedoIcon } from 'pixel-art-icons/icons/redo'
@@ -26,36 +26,11 @@ const kbUndo = getKeybindingForCommand('editor.undo')
 const kbRedo = getKeybindingForCommand('editor.redo')
 
 export function UndoRedoButtons() {
+  const phone = useMobileViewport()
   const canUndo = useCanUndo()
   const canRedo = useCanRedo()
   const undo = useUndo()
   const redo = useRedo()
-
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      const target = e.target as HTMLElement
-      if (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable
-      ) return
-
-      if (kbUndo?.match(e)) {
-        e.preventDefault()
-        undo()
-      } else if (kbRedo?.match(e)) {
-        e.preventDefault()
-        redo()
-      } else if ((e.metaKey || e.ctrlKey) && e.key === 'y') {
-        // Ctrl+Y is a Windows/Linux redo alias — not in the registry since
-        // ⌘⇧Z is the canonical binding, but handled here for convenience.
-        e.preventDefault()
-        redo()
-      }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [undo, redo])
 
   // Shortcut labels from the registry — platform-aware.
   const undoHint = kbUndo ? formatShortcut(kbUndo.shortcut) : ''
@@ -69,7 +44,7 @@ export function UndoRedoButtons() {
     >
       <Button
         variant="ghost"
-        size="sm"
+        size={phone ? 'md' : 'sm'}
         iconOnly
         className={styles.quickButton}
         aria-label="Undo"
@@ -84,7 +59,7 @@ export function UndoRedoButtons() {
 
       <Button
         variant="ghost"
-        size="sm"
+        size={phone ? 'md' : 'sm'}
         iconOnly
         className={styles.quickButton}
         aria-label="Redo"

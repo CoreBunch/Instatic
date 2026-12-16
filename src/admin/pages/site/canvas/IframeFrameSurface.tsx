@@ -36,7 +36,9 @@
  *    same-tree events.
  *  - `ClassStyleInjector` and `UserStylesheetInjector` are mounted with
  *    `targetDocument={iframeDoc}` so the class registry CSS and user
- *    stylesheets land in the iframe's `<head>`.
+ *    stylesheets land in the iframe's `<head>`. `PluginStylesheetInjector`
+ *    adds the stylesheets plugins contribute to published pages (styles
+ *    only; plugin frontend scripts never load in the canvas).
  *  - `data-breakpoint-id` is set on the iframe's `<body>` so the
  *    per-breakpoint class CSS (which uses `[data-breakpoint-id="..."]
  *    .myClass` selectors) matches inside the iframe.
@@ -73,6 +75,7 @@ import { createPortal } from 'react-dom'
 import { cn } from '@ui/cn'
 import { ClassStyleInjector } from './ClassStyleInjector'
 import { UserStylesheetInjector } from './UserStylesheetInjector'
+import { PluginStylesheetInjector } from './PluginStylesheetInjector'
 import { EditorChromeInjector } from './EditorChromeInjector'
 import { RuntimeScriptInjector } from './RuntimeScriptInjector'
 import type { InjectableRuntimeScript } from './useRuntimeScriptBuild'
@@ -89,6 +92,7 @@ import {
   shouldStartCanvasPointerPan,
 } from './canvasPanInput'
 import { useEditorStore } from '@site/store/store'
+import { canvasHistoryCommand } from './useCanvasHistoryShortcuts'
 import { closestReadonlyRegion, isElementLike } from './readonlyRegion'
 import { CanvasDocumentContext, CanvasFrameElementContext } from './CanvasContexts'
 import styles from './IframeFrameSurface.module.css'
@@ -437,9 +441,6 @@ export const IframeFrameSurface = forwardRef<IframeFrameSurfaceHandle, IframeFra
     // pointer event into module selection logic (otherwise a module would
     // get selected while the user was trying to pan).
     useEffect(() => {
-      // Pan-gesture / parent-doc canvas-drag relay is canvas-only. Live frames
-      // neither pan nor host the cross-frame canvas drag.
-      if (isLive) return
       if (!iframeDoc) return
       const iframe = iframeRef.current
       if (!iframe) return
@@ -479,6 +480,15 @@ export const IframeFrameSurface = forwardRef<IframeFrameSurfaceHandle, IframeFra
           e.preventDefault()
           e.stopPropagation()
         }
+      }
+      // Live frames scroll natively. Relay editor history while leaving typing,
+      // navigation and gestures in the preview document.
+      if (isLive) {
+        const onHistoryKeyDown = (e: KeyboardEvent) => {
+          if (canvasHistoryCommand(e) && !useEditorStore.getState().activeInlineEdit) forwardKeyboard(e)
+        }
+        iframeDoc.addEventListener('keydown', onHistoryKeyDown)
+        return () => iframeDoc.removeEventListener('keydown', onHistoryKeyDown)
       }
       const onKeyDown = (e: KeyboardEvent) => {
         // While inline text editing, the contentEditable node owns the keyboard.
@@ -660,6 +670,8 @@ export const IframeFrameSurface = forwardRef<IframeFrameSurfaceHandle, IframeFra
                 {/* Author CSS — both wrapped in @layer user-authored inside the injectors */}
                 <ClassStyleInjector targetDocument={iframeDoc} viewport={viewport} />
                 <UserStylesheetInjector targetDocument={iframeDoc} viewport={viewport} />
+                {/* Stylesheets plugins add to published pages (same layer; scripts never load here) */}
+                <PluginStylesheetInjector targetDocument={iframeDoc} viewport={viewport} />
                 {children}
                 {/* Runtime scripts (opt-in) run against the node tree mounted
                     above. Empty list = no-op, so this is safe to always mount. */}
