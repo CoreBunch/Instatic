@@ -83,3 +83,8 @@ export async function listCollabDocumentIdsForBranch(
   `
   return rows.map((row) => row.doc_id)
 }
+
+/** Offline reset across every branch. */
+export async function deleteAllCollabDocuments(db: DbClient): Promise<void> {
+  await db`delete from collab_documents`
+}
