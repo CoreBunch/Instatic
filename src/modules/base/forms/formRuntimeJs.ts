@@ -67,13 +67,22 @@ export const FORM_RUNTIME_JS = `(() => {
     if (form.__instaticFormRuntimeAttached) return;
     form.__instaticFormRuntimeAttached = true;
     form.__instaticFormAttachedAt = Date.now();
+    connectLabels(form);
+    prepareMessages(form);
+    if (isMemberForm(form)) {
+      fillMemberToken(form);
+      return;
+    }
+    hintFileTypes(form);
+    prefetchChallenge(form);
+  }
+
+  // Only CMS forms store uploads. The server decides what is accepted; this
+  // narrows the file chooser to match, unless the author set their own hint.
+  function hintFileTypes(form) {
     for (const control of form.elements) {
       if (control.type === 'file' && !control.accept) control.accept = '.pdf,.txt,.png,.jpg,.jpeg,.gif,.webp';
     }
-    connectLabels(form);
-    prepareMessages(form);
-    if (isMemberForm(form)) fillMemberToken(form);
-    else prefetchChallenge(form);
   }
 
   // ── Member forms ─────────────────────────────────────────────────────────

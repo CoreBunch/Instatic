@@ -5,6 +5,7 @@ import { insertRowAttachments, getRowAttachment, listRowAttachments } from '../.
 import { findUserByEmail } from '../../../server/repositories/users'
 import { forkBranch } from '../../../server/branches/fork'
 import { collectBranchEntities } from '../../../server/branches/entities'
+import { pgMigrations } from '../../../server/db/migrations-pg'
 import { sqliteMigrations } from '../../../server/db/migrations-sqlite'
 import { MAIN_SCOPE } from '../../../server/branches/scope'
 import { parseSiteBundleArchive } from '@core/persistence/cmsTransfer'
@@ -182,7 +183,8 @@ test('the attachments migration is safe on a database that already has its table
   // holds the tables and the trigger; the renumbered migration must not fail on them.
   const h = await createCapabilityTestHarness()
   try {
-    const migration = sqliteMigrations.find((entry) => entry.id === '050_private_row_attachments')!
+    const migrations = h.db.dialect === 'postgres' ? pgMigrations : sqliteMigrations
+    const migration = migrations.find((entry) => entry.id === '050_private_row_attachments')!
     await h.db.unsafe(migration.sql)
     const table = await createDataTable(h.db, MAIN_SCOPE, {
       name: 'Submissions', slug: 'submissions', singularLabel: 'Submission', pluralLabel: 'Submissions', fields: [],

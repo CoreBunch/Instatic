@@ -50,6 +50,8 @@ export const dataOperations = [
   op('POST', 'data/rows/:id/preview', readRow, 'Render an entry with optional draft cell overrides', { bodySchema: PreviewBodySchema }),
   op('GET', 'data/rows/:id/versions', readRow, 'List the published versions of a row'),
   op('POST', 'data/rows/:id/versions/:versionId/restore', editRow, 'Restore a published version into the draft'),
+  op('GET', 'data/rows/:id/attachments', readRow, 'List the private files submitted with a visible row'),
+  op('GET', 'data/rows/:id/attachments/:attachmentId', readRow, 'Download a private file submitted with a visible row', { outputFile: 'attachment.bin' }),
   ...['export', 'export/estimate'].flatMap(path => {
     const summary = path === 'export' ? 'Download a ZIP archive' : 'Estimate export size'
     const output = path === 'export' ? { outputFile: 'site.zip' } : {}
