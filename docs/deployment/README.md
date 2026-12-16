@@ -124,6 +124,7 @@ Runtime npm packages (Site → Dependencies) are installed into `RUNTIME_CACHE_D
 | [docker-image.md](docker-image.md) | Generic Docker image contract and `docker run` examples |
 | [tls-caddy.md](tls-caddy.md) | Caddy TLS overlay for VPS Compose installs |
 | [backup-restore.md](backup-restore.md) | Database and uploads backup/restore |
+| [upgrading.md](upgrading.md) | Moving an install to a newer release, per install type |
 | [release-workflow.md](release-workflow.md) | Maintainer image publishing workflow |
 
 ## Related
