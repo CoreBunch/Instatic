@@ -69,6 +69,11 @@
  *   the media library cannot store (`llms.txt`, a web manifest). The link is
  *   kept, pointing at the file's root-relative path, so it works once the
  *   file is served at that path; `path` names it.
+ * - `external-stylesheet`: a page links a stylesheet hosted elsewhere
+ *   (`<link rel="stylesheet" href="https://…">`). The import holds no copy of
+ *   it, so the link is not carried over and the page loses those styles;
+ *   `path` is the URL. A Google Fonts CSS2 link is not reported: its families
+ *   are installed as self-hosted fonts instead.
  */
 type ImportWarningKind =
   | 'dropped-at-rule'
@@ -90,6 +95,7 @@ type ImportWarningKind =
   | 'script-order-conflict'
   | 'head-tag-dropped'
   | 'head-file-not-hosted'
+  | 'external-stylesheet'
 
 export interface ImportWarning {
   kind: ImportWarningKind
