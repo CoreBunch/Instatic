@@ -45,6 +45,7 @@ src/core/siteImport/
 ├── cssToStyleRules.ts   — single-file CSS → StyleRule[] / @keyframes raw rules + AssetRef[] + warnings
 ├── colorTokens.ts       — extract root custom-property color tokens from :root/html/body rules
 ├── fontTokens.ts        — extract root --font-* custom properties as ImportFontToken[] from :root/html/body rules
+├── cssNesting.ts        — flatten native CSS nesting into plain rules before conversion
 ├── fontImports.ts       — resolve trusted Google CSS2 @import rules into installed-font requests
 ├── scriptDependencies.ts — rewrite known npm ESM CDN imports in module scripts into bare package imports + dependency requests
 ├── scriptOrder.ts       — merge every page's script document order into the one priority sequence the runtime sorts by
@@ -268,6 +269,7 @@ Inline classic scripts in `<head>` run immediately, including those with `async`
 | `h1`, `body`, `a:hover` | `StyleRule{ kind:'ambient', selector: verbatim }` |
 | `@media ... { … }` | Merged into a matching viewport context's `contextStyles` when it matches a configured media query (or an older/default max-width threshold); otherwise preserved as a reusable media condition |
 | Unconditional local `@import "file.css"` | Followed recursively from the linked stylesheet; the imported file keeps its own source path so relative `url(...)` assets resolve correctly |
+| Native CSS nesting (`.card { &:hover {} .title {} @media (…) {} }`) | Flattened to plain rules before conversion by `flattenCssNesting` (`cssNesting.ts`), in source order. A nested selector under a selector list expands per parent (`.a:hover, .b:hover`) rather than `:is(.a, .b):hover` |
 | Trusted Google CSS2 `@import` | Parsed into `ImportGoogleFont` install requests and committed as self-hosted installed font entries |
 | `@keyframes` | Stored as a supported ambient raw CSS rule and emitted globally by the publisher after its raw-keyframes safety gate |
 | Conditional local `@import`, arbitrary external `@import`, `@layer` | Dropped; source text added to `droppedAtRules`; a `dropped-at-rule` warning emitted when surfaced by the CSS engine |
