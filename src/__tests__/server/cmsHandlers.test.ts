@@ -399,6 +399,10 @@ function makeFakeDb() {
       })
       return { rows: [], rowCount: 1 }
     }
+    // No outgoing email is set up in this fake install.
+    if (normalized.includes('from mail_settings')) {
+      return { rows: [], rowCount: 0 }
+    }
     throw new Error(`Unhandled SQL: ${sql}`)
   }
 
@@ -445,7 +449,13 @@ describe('CMS handlers', () => {
     const db = makeFakeDb()
     const res = await handleCmsRequest(new Request('http://localhost/admin/api/cms/setup/status'), db)
     expect(res.status).toBe(200)
-    expect(await json(res)).toEqual({ hasSite: false, hasAdmin: false, hasOwner: false, needsSetup: true })
+    expect(await json(res)).toEqual({
+      hasSite: false,
+      hasAdmin: false,
+      hasOwner: false,
+      needsSetup: true,
+      passwordResetAvailable: false,
+    })
   })
 
   it('creates the first site and owner account', async () => {

@@ -209,3 +209,23 @@ export const mfaRateLimit = new RateLimiter({
   limit: 10,
   windowMs: 10 * 60 * 1000,
 })
+
+/**
+ * Password reset requests, per (ip, email): 3 an hour. Each accepted request
+ * for a real account sends an email, so this is what keeps the form from
+ * being used to flood someone's inbox.
+ */
+export const passwordResetRateLimit = new RateLimiter({
+  limit: 3,
+  windowMs: 60 * 60 * 1000,
+})
+
+/**
+ * Password reset traffic per IP: requests, link checks and new passwords
+ * together, 20 an hour. Stops one address walking through many emails or
+ * guessing at tokens.
+ */
+export const passwordResetPerIpRateLimit = new RateLimiter({
+  limit: 20,
+  windowMs: 60 * 60 * 1000,
+})

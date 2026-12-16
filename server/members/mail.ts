@@ -16,35 +16,18 @@
 import type { DbClient } from '../db/client'
 import type { MemberPageKey, MemberPagePaths } from '@core/members'
 import type { PluginMemberEmailBlocker } from '@core/plugin-sdk'
-import { getErrorMessage } from '@core/utils/errorMessage'
-import { clientIp, configuredPublicOrigin } from '../auth/security'
+import { configuredPublicOrigin } from '../auth/security'
 import { getMailDefaults } from '../mail/defaults'
-import { recordMail } from '../mail/activity'
-import { queueTemplateMail } from '../mail/delivery'
+import { queueMailInBackground } from '../mail/background'
+import { mailLinkOrigin } from '../mail/linkOrigin'
 import { mailDeliveryMode } from '../mail/send'
 import { MEMBER_MAIL_KEYS, type MemberMailKind } from './mailTemplates'
 import { getMemberPagePaths } from './pages'
 import { TOKEN_LIFETIME_MS, type MemberTokenKind } from './tokens'
 
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
-const LOOPBACK_PEERS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
-
-/** The origin links in emails use, or null when none can be trusted. */
-export function memberLinkOrigin(req: Request): string | null {
-  const configured = configuredPublicOrigin()
-  if (configured) return configured
-  // No configured origin: only a request that really came from this machine
-  // may use its own address. A remote caller sending `Host: localhost` must
-  // not get links built at all.
-  const peer = clientIp(req)
-  if (peer !== null && !LOOPBACK_PEERS.has(peer)) return null
-  const url = new URL(req.url)
-  return LOOPBACK_HOSTS.has(url.hostname) ? url.origin : null
-}
-
 /** Can this server get an email with a link to a member right now? */
 export async function memberMailAvailable(db: DbClient, req: Request): Promise<boolean> {
-  if (!memberLinkOrigin(req)) return false
+  if (!mailLinkOrigin(req)) return false
   return mailDeliveryMode(await getMailDefaults(db)) !== 'off'
 }
 
@@ -129,8 +112,6 @@ interface MemberMailInput {
   deliverBefore?: number
 }
 
-const pending = new Set<Promise<void>>()
-
 /** The kinds of email that carry a link, which stops working when its token expires. */
 function isLinkKind(kind: MemberMailKind): kind is MemberTokenKind {
   return kind in TOKEN_LIFETIME_MS
@@ -153,45 +134,16 @@ function isLinkKind(kind: MemberMailKind): kind is MemberTokenKind {
  * left without their email.
  */
 export function queueMemberMail(db: DbClient, input: MemberMailInput): void {
-  const key = MEMBER_MAIL_KEYS[input.kind]
-  // The token was issued a moment ago, so its life is counted from now.
-  const deliverBefore = input.deliverBefore ?? (isLinkKind(input.kind) ? Date.now() + TOKEN_LIFETIME_MS[input.kind] : undefined)
-  const task = queueTemplateMail(db, {
-    key,
+  queueMailInBackground(db, {
+    key: MEMBER_MAIL_KEYS[input.kind],
     to: input.to,
     variables: {
       'member.email': input.to,
       ...(input.link ? { link: input.link } : {}),
       ...(input.appName ? { 'app.name': input.appName } : {}),
     },
-    deliverBefore,
+    // The token was issued a moment ago, so its life is counted from now.
+    deliverBefore: input.deliverBefore ?? (isLinkKind(input.kind) ? Date.now() + TOKEN_LIFETIME_MS[input.kind] : undefined),
+    logLabel: `[members] ${input.kind}`,
   })
-    .then(() => undefined)
-    .catch(async (err: unknown) => {
-      const reason = getErrorMessage(err, 'unknown error')
-      console.error(`[members] ${input.kind} email was not queued:`, reason)
-      await recordMail(db, {
-        kind: key,
-        to: input.to,
-        subject: '(not queued)',
-        status: 'failed',
-        attempts: 0,
-        error: `Not queued, so never sent: ${reason}`,
-      }).catch((logErr: unknown) => {
-        console.error('[members] the failure could not be logged either:', getErrorMessage(logErr, 'unknown error'))
-      })
-    })
-    .finally(() => {
-      pending.delete(task)
-    })
-  pending.add(task)
-}
-
-/**
- * Wait until every email handed over so far is in the queue. The server
- * calls this on shutdown, so a restart never drops an email between a
- * request and the queue; tests call it before they look.
- */
-export async function flushMemberMail(): Promise<void> {
-  await Promise.all([...pending])
 }

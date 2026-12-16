@@ -13,10 +13,10 @@ describe('CMS auth client', () => {
     const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = []
     const status = await getCmsSetupStatus(async (input, init) => {
       calls.push({ input, init })
-      return new Response(JSON.stringify({ hasSite: false, hasAdmin: false, needsSetup: true }))
+      return new Response(JSON.stringify({ hasSite: false, hasAdmin: false, needsSetup: true, passwordResetAvailable: false }))
     })
 
-    expect(status).toEqual({ hasSite: false, hasAdmin: false, needsSetup: true })
+    expect(status).toEqual({ hasSite: false, hasAdmin: false, needsSetup: true, passwordResetAvailable: false })
     expect(calls[0]).toMatchObject({
       input: '/admin/api/cms/setup/status',
       init: { method: 'GET', credentials: 'include' },
