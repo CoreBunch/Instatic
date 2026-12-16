@@ -54,7 +54,6 @@ import {
   type OpenDocumentInput,
   type ReplaceNodeHtmlInput,
   type DeleteNodeInput,
-  type UpdateNodePropsInput,
   type MoveNodeInput,
   type RenameNodeInput,
   type DuplicateNodeInput,
@@ -70,9 +69,8 @@ import {
 } from '@core/ai'
 import type { EditorStore } from '@site/store/types'
 import { registry } from '@core/module-engine'
-import { sanitizeRichtext, isRichtextPropKey } from '@core/sanitize'
 import { importHtml } from '@core/htmlImport'
-import type { BaseNode, PageTemplateConfig } from '@core/page-tree'
+import type { PageTemplateConfig } from '@core/page-tree'
 import { renderNode, type RenderConfig, type RenderAccumulators } from '@core/publisher'
 import { getAgentStoreApi } from './storeRef'
 import { whenCollabWritable } from '@site/store/slices/site/collabWriteGate'
@@ -92,12 +90,13 @@ import {
 } from './codeAssetTools'
 import { runRenderSnapshotAtBreakpoint } from './renderSnapshotAtBreakpoint'
 import { parseImportedStyleCss, runApplyCss } from './cssTools'
+import { runUpdateNodeProps } from './nodePropsTool'
 import {
   activeDocumentNodes,
   activeRenderPage,
-  describeDocumentId,
-  describeForeignNode,
+  findNodeInActiveDoc,
   focusNodeDocument,
+  nodeNotInActiveDocError,
   runOpenDocument,
   runReadDocument,
 } from './documentTools'
@@ -152,44 +151,6 @@ function resolveClassId(
   const matches = Object.values(classes).filter((c) => c.name === classIdOrName)
   if (matches.length > 1) return null
   return matches[0]?.id ?? null
-}
-
-function validateBreakpointId(
-  store: EditorStore,
-  breakpointId: string,
-): string | null {
-  const site = store.site
-  if (!site) return `Breakpoint not found: ${breakpointId}`
-  return site.breakpoints.some((breakpoint) => breakpoint.id === breakpointId)
-    ? null
-    : `Breakpoint not found: ${breakpointId}`
-}
-
-/**
- * Resolve a node by ID **within the active document only** — never across other
- * pages, templates, or VCs. Write tools mutate the active tree, so resolving an
- * id that lives in a different document would silently target the wrong tree
- * (or fail with a misleading "does not accept children"). Returns the node when
- * it belongs to the active doc, else undefined.
- */
-function findNodeInActiveDoc(store: EditorStore, nodeId: string): BaseNode | undefined {
-  return activeDocumentNodes(store)?.[nodeId]
-}
-
-/**
- * Shared "node not found in the active doc" error: distinguishes a node that
- * lives in another document (actionable — switch docs) from one that exists
- * nowhere (a bad id).
- */
-function nodeNotInActiveDocError(store: EditorStore, nodeId: string): AiToolOutput {
-  const documentIdError = describeDocumentId(store, nodeId)
-  if (documentIdError) return aiToolError(documentIdError)
-  const foreign = describeForeignNode(store, nodeId)
-  return aiToolError(
-    foreign
-      ? `Node ${nodeId} lives in ${foreign} and could not be activated automatically.`
-      : `Node not found: ${nodeId}`,
-  )
 }
 
 
@@ -407,50 +368,6 @@ function runReplaceNodeHtml(input: ReplaceNodeHtmlInput): AiToolOutput {
 
 function runDeleteNode(input: DeleteNodeInput): AiToolOutput {
   getStoreState().deleteNode(input.nodeId)
-  return aiToolOk()
-}
-
-function runUpdateNodeProps(input: UpdateNodePropsInput): AiToolOutput {
-  const store = getStoreState()
-  const sanitizedPatch: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(input.patch)) {
-    sanitizedPatch[key] = isRichtextPropKey(key) && typeof value === 'string'
-      ? sanitizeRichtext(value)
-      : value
-  }
-  if (input.breakpointId) {
-    const breakpointError = validateBreakpointId(store, input.breakpointId)
-    if (breakpointError) return aiToolError(breakpointError)
-
-    // Per-breakpoint writes are restricted to props the module schema marks
-    // `breakpointOverridable: true`. Content props (text, tag, src, alt, …)
-    // are single-value across all breakpoints because the published page is
-    // one HTML document. Reject the call rather than silently dropping
-    // non-overridable keys, so the agent gets a clear signal.
-    const node = findNodeInActiveDoc(store, input.nodeId)
-    if (!node) {
-      return nodeNotInActiveDocError(store, input.nodeId)
-    }
-    const definition = registry.get(node.moduleId)
-    if (!definition) {
-      return aiToolError(`Unknown module on node: ${node.moduleId}`)
-    }
-    const nonOverridable = Object.keys(sanitizedPatch).filter(
-      (key) => definition.schema[key]?.breakpointOverridable !== true,
-    )
-    if (nonOverridable.length > 0) {
-      return aiToolError(
-        `Cannot store breakpoint overrides for non-responsive prop(s) on ${node.moduleId}: ` +
-          `${nonOverridable.join(', ')}. ` +
-          `Module props are content (single value across breakpoints) unless the schema marks them ` +
-          `\`breakpointOverridable: true\`. For per-breakpoint *visual* variation use site_apply_css with an ` +
-          `\`@media\` query instead.`,
-      )
-    }
-    store.setBreakpointOverride(input.nodeId, input.breakpointId, sanitizedPatch)
-  } else {
-    store.updateNodeProps(input.nodeId, sanitizedPatch)
-  }
   return aiToolOk()
 }
 
