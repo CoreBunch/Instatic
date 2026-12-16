@@ -64,7 +64,8 @@ import { useCanvasKeyboardShortcuts } from './useCanvasKeyboardShortcuts'
 import { clientPointToEditorDoc } from './canvasDomGeometry'
 import { useRequestDeleteNode } from './useRequestDeleteNode'
 import { useEditorPreference, readEditorSelectPreference } from '@site/preferences/editorPreferences'
-import { useCanvasTemplateContext } from '@site/hooks/useCanvasTemplateContext'
+import { useAppPairPreview } from './useAppPairPreview'
+import { useTemplatePreviewContext } from '@site/hooks/useTemplatePreviewContext'
 import styles from './CanvasRoot.module.css'
 import { userDisplayLabel } from '@core/users/displayName'
 
@@ -158,11 +159,10 @@ export function CanvasRoot({ editable = true }: CanvasRootProps) {
   const setActiveDocument = useEditorStore((s) => s.setActiveDocument)
   const activeDocument = useEditorStore((s) => s.activeDocument)
   const {
-    templatePreviewContext,
-    canvasTemplateContext,
-    stateControl,
+    context: pagePreviewContext,
     loading: templatePreviewContextLoading,
-  } = useCanvasTemplateContext(canvasPage)
+  } = useTemplatePreviewContext(canvasPage)
+  const { templatePreviewContext, stateControl } = useAppPairPreview(canvasPage, pagePreviewContext)
   const agentSnapshotBreakpoint = agentSnapshotCaptureRequest
     ? breakpoints.find((breakpoint) => breakpoint.id === agentSnapshotCaptureRequest.breakpointId) ?? null
     : null
@@ -616,7 +616,7 @@ export function CanvasRoot({ editable = true }: CanvasRootProps) {
                 previewScale={dockedPreview ? previewScale : undefined}
                 page={canvasPage}
                 activeBreakpoint={activeBreakpoint}
-                templateContext={canvasTemplateContext}
+                templateContext={templatePreviewContext}
                 runtimeScripts={runtimeScripts}
               />
             ) : (
@@ -628,7 +628,7 @@ export function CanvasRoot({ editable = true }: CanvasRootProps) {
                 dimInactiveBreakpoints={focusActiveBreakpoint}
                 activationHintEnabled={preserveSelectionWhenActivatingBreakpoint}
                 onBreakpointActivate={setActiveBreakpoint}
-                templateContext={canvasTemplateContext}
+                templateContext={templatePreviewContext}
                 runtimeScripts={runtimeScripts}
               />
             )}
@@ -669,7 +669,7 @@ export function CanvasRoot({ editable = true }: CanvasRootProps) {
               requestId={agentSnapshotCaptureRequest.requestId}
               page={canvasPage}
               breakpoint={agentSnapshotBreakpoint}
-              templateContext={canvasTemplateContext}
+              templateContext={templatePreviewContext}
               templateContextLoading={templatePreviewContextLoading}
             />
           ) : null}

@@ -64,6 +64,7 @@ src/core/publisher/
 ├── responsiveBackground.ts         — rewrite media-library background-image url(...) values to optimized image-set(...) ladders
 ├── cssCollector.ts                 — CssCollector + collectClassCSS + sanitizeModuleCSS
 ├── reset.ts                        — PUBLISHER_RESET_CSS (cross-browser baseline)
+├── baselineLayers.ts               — cascade layers for the reset and framework tokens (PUBLISHER_LAYERED_RESET_CSS, inFrameworkLayer)
 ├── frameworkCss.ts                 — site framework CSS (spacing scale, typography)
 ├── userStylesheets.ts              — site-level user stylesheets
 ├── siteCssBundle.ts                — hash-named bundle composition (reset + framework + style)
@@ -235,12 +236,35 @@ cascade order. Source order resolves specificity ties: user CSS wins over the
 class registry, which wins over framework, which wins over reset.
 
 ```text
-reset-<hash>.css       = PUBLISHER_RESET_CSS                       ← reset.ts (cross-browser baseline)
+reset-<hash>.css       = PUBLISHER_LAYERED_RESET_CSS               ← baselineLayers.ts (layer order + reset.ts in its layer)
 framework-<hash>.css   = buildSiteFrameworkCss(site)               ← frameworkCss.ts (root font size when opted in, spacing, typography, …)
                        + collectModuleCSS(via CssCollector)        ← deduped per-moduleId CSS
 style-<hash>.css       = collectClassCSS(site, registry)           ← user-defined StyleRule entries, incl. raw @keyframes
 userStyles-<hash>.css  = collectUserStylesheetCss(site, page)      ← author stylesheets, scoped to this page
 ```
+
+**Cascade layers.** Unlayered CSS beats every cascade layer, whatever the
+specificity or order. A stylesheet that keeps all its rules in layers (every
+Tailwind v4 build) would therefore lose to an unlayered baseline and do
+nothing. So the CSS nobody chose goes in two named layers
+(`baselineLayers.ts`), declared first on the page so they sit below any layer
+a stylesheet declares later:
+
+| CSS | Layer |
+|---|---|
+| Publisher reset | `instatic-reset` |
+| `@font-face` rules and framework `:root` tokens | `instatic-framework` |
+| Framework utility classes, module CSS, the class registry | unlayered |
+| Site stylesheets (`userStyles`) | as written: their own layers, or unlayered |
+
+What an author put on the page stays unlayered and keeps beating layered
+imported CSS: a utility class was applied to a node by hand, and a placed
+module needs its structural rules to hold against an imported
+`img { height: auto }`. A token with the same name in a layered stylesheet
+(`--primary`) wins over the framework's, so a utility that reads the token
+shows the stylesheet's value. The inline path of `publishPage` and the editor
+canvas (`canvasClassCss.ts`) build from the same helpers, so all three rank
+CSS identically.
 
 `styleRuleTreeShake.ts` computes the site-wide used class-id set once across
 page and Visual Component trees, plus every class rule whose name appears
@@ -261,23 +285,12 @@ plus global preflight.
 
 Media-library background images are optimized in the same publish pass as
 `<img srcset>`. `mediaPrefetch.ts` collects `/uploads/...` URLs from
-image/media module props, literal Visual Component param overrides bound to
-image/media props, node `inlineStyles.backgroundImage`, and StyleRule
+image/media module props, literal Visual Component param overrides bound to image/media props, node `inlineStyles.backgroundImage`, and StyleRule
 `backgroundImage` values (including breakpoint/context overrides), then
-batch-fetches their media rows in one id-or-path query. It also collects the
-media references carried by the entry data itself (the entry stack and the
-prefetched loop items): multi-media array members, scalar `/uploads/...`
-values, and the bare asset ids in fields that a `format: 'media'` binding
-reads. Items built from `data_rows` already carry public paths, because their
-media cells are projected when the item is built; a bare id arrives on an item
-whose source cannot resolve it, such as a plugin loop source, and there the
-binding (not the value's shape) marks the field as media. The map is keyed by
-stored reference (id or path) and by each asset's materialized `publicPath`.
-It is handed to the render walk (srcset, alt text, intrinsic size) and to the
-template render context (`ctx.media`), where `format: 'media'` bindings turn
-an id into the served URL. The hole and loop fragment endpoints run the same
-prefetch for their subtree, with the route's entry stack and the fragment's
-loop items, so an image keeps its srcset and alt text there too. During CSS emission,
+batch-fetches their media rows. The hole and loop fragment endpoints run the
+same prefetch for their own subtree (`rootNodeId`), with the route's entry
+stack and the fragment's loop items, so an image inside a lazily fetched
+fragment keeps its srcset, alt text and intrinsic size. During CSS emission,
 `responsiveBackground.ts` rewrites each matched `url('/uploads/original.png')`
 to two `background-image` declarations: an optimized variant URL fallback and
 an `image-set(...)` ladder built only from `media_assets.variants_json`. The
@@ -465,7 +478,8 @@ Plugins inject at four anchors. The order matters — see [docs/features/plugin-
 
 The CSP is modelled as **data**, not a string assembled with regex. `src/core/publisher/cspPlan.ts` owns one `CspPlan` (`Map<directive, Set<source>>`) and the deterministic `serializeCsp` (directives sorted by name, sources sorted within each directive). Every stage contributes to the same plan:
 
-- `createBaseCspPlan` (in `render.ts`) emits the base policy: `default-src 'self'`, restricted `script-src` (`'none'` → `'self'` + importmap `sha256` once any script tag is present), `style-src 'self' 'unsafe-inline'`, `img-src 'self' data: https:`, `media-src 'self' data: https:`, `frame-src 'none'`, and `worker-src` (`'none'` → `'self' blob:`).
+- `createBaseCspPlan` (in `render.ts`) emits the base policy: `default-src 'self'`, restricted `script-src` (`'none'` → `'self'` + importmap `sha256` once any script tag is present), `style-src 'self' 'unsafe-inline'`, `img-src 'self' data: https:`, `media-src 'self' data: https:`, `font-src 'self' data: https:`, `frame-src 'none'`, and `worker-src` (`'none'` → `'self' blob:`).
+  - `font-src` mirrors `img-src` for the same reason, and because third-party CSS routinely inlines icon fonts as `data:` URLs: without it they fall back to `default-src 'self'` and text silently renders in the fallback family.
   - `media-src` deliberately mirrors `img-src`. Both govern passive references that execute nothing, so allowing a remote image while blocking a remote `<video>` would be an arbitrary line. It has to be stated explicitly: an unset `media-src` falls back to `default-src 'self'`, and the only symptom is a video that silently never loads.
 - The server injection pipeline (`server/publish/frontendInjections.ts`) merges plugin `frontend.assets[]` relaxations + elected media-adapter origins into the plan in **one** pass via `rewriteCspMeta` — no second regex pass, no per-directive `RegExp`. Every relaxation is a union (`addCspSources`): a plugin script adds `'self'` to `script-src` and never drops the importmap hash; an executed inline plugin script adds its own `sha256` and nothing else. `'unsafe-inline'` is never added to `script-src`: a policy that carries a hash ignores it, so inline event handlers and undeclared inline scripts do not run on a published page. A plugin that can run code in the visitor's browser (a declared asset or origin, or a canvas module pack) adds its `networkAllowedHosts` to `connect-src` whether or not it ships a tag. Plugin-declared `frontend.origins` add `https://<host>` sources to `script-src` (`scripts`) and `frame-src` (`frames`). `frame-src` leaves `'none'` two ways: a module's `cspSources` at render time (the video module's embeds) and these plugin origins. See [plugin-system.md](plugin-system.md) → "Third-party origins".
 - The module-JS injector (`injectModuleScripts` in `server/publish/moduleJsBundle.ts`) merges `script-src 'self'` through the same `rewriteCspMeta` helper — only when at least one `/_instatic/module-js/<moduleId>.js` script tag was injected.
