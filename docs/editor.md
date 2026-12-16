@@ -631,6 +631,8 @@ The sidebar shell expands/collapses by animating `--*-panel-width`. The panel sl
 
 `src/admin/modals/Settings/SettingsModal.tsx`. Shares the visual language of the Spotlight palette and Module Inserter: a direct-token panel shell, `--bg-surface-2` rail with categorical accent icon chips, accent-bar section header, card-group rows (`--bg-surface-2` fills, `--panel-radius` corners, 1px gaps showing the darker panel surface through) for section content, and an Esc keycap affordance. Backdrop click and Esc both close — there is no dedicated close button.
 
+The rail footer, below the Esc keycap, shows the running release as `Instatic v<version>` (`INSTATIC_VERSION` from `@core/version`, read from `package.json` at build time). The footer is hidden on narrow screens, and the label with it.
+
 **Sections** (rail nav, four entries):
 
 | Section       | What it contains                                                             |
