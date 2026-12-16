@@ -57,6 +57,8 @@ function actionVerb(action: string): string {
       return 'unscheduled'
     case 'data.row.status':
       return 'changed status of'
+    case 'data.row.publishedAt':
+      return 'changed publish date of'
     case 'data.row.move':
       return 'moved'
     case 'data.author.assign':

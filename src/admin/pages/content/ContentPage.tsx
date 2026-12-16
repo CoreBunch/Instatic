@@ -230,6 +230,19 @@ export function ContentPage() {
     })
   }
 
+  function handleUpdateEntryPublishedAt(publishedAtIso: string) {
+    const entry = workspace.selectedEntry
+    if (!entry || entry.publishedAt === publishedAtIso) return Promise.resolve()
+    return withEntryOp(() => workspace.updateEntryPublishedAt(entry, publishedAtIso), {
+      permitted: canPublishSelectedEntry,
+      permMsg: 'Your role cannot change the publish date of this entry',
+      fallback: 'Could not update publish date',
+      phase: SAVE_PHASE,
+      // No draft re-apply: the date touches no cells, and re-applying the
+      // server row would discard unsaved edits in the editor.
+    })
+  }
+
   // Collection update/delete are step-up gated, so they bypass `withEntryOp`
   // (whose generic catch would surface a step-up *cancellation* as a visible
   // error). Instead they run through `runStepUp` directly and let the calling
@@ -581,6 +594,7 @@ export function ContentPage() {
             onSeoDescriptionChange={draft.setSeoDescription}
             onCustomCellChange={draft.setCustomCell}
             onStatusChange={(status) => void handleStatusChange(status)}
+            onPublishedAtChange={(publishedAtIso) => void handleUpdateEntryPublishedAt(publishedAtIso)}
             onChooseFeaturedMedia={() => void mediaPicker.openMediaPicker('featured')}
             onClearFeaturedMedia={() => draft.setFeaturedMediaId(null)}
             onEditFeaturedMedia={() => {

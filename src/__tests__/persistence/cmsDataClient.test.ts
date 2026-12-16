@@ -9,6 +9,7 @@ import {
   createCmsDataRow,
   saveCmsDataRowDraft,
   publishCmsDataRow,
+  setCmsDataRowPublishedAt,
   updateCmsDataRowStatus,
   updateCmsDataRowTable,
   updateCmsDataRowAuthor,
@@ -258,7 +259,7 @@ describe('CMS data client', () => {
       }), { status: 200 })
     })
 
-    await publishCmsDataRow('row_1', async (input, init) => {
+    await publishCmsDataRow('row_1', {}, async (input, init) => {
       calls.push({ input, init })
       return new Response(JSON.stringify({
         row: rowFixture({
@@ -282,6 +283,27 @@ describe('CMS data client', () => {
       input: '/admin/api/cms/data/rows/row_1/publish',
       init: { method: 'POST', credentials: 'include' },
     })
+  })
+
+  it('sends an explicit publish date only when one is given', async () => {
+    const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = []
+    const respond = async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ input, init })
+      return new Response(JSON.stringify({
+        row: rowFixture({ status: 'published', publishedAt: '2020-03-14T09:30:00.000Z' }),
+      }), { status: 200 })
+    }
+
+    await publishCmsDataRow('row_1', { publishedAt: '2020-03-14T09:30:00.000Z' }, respond)
+    await publishCmsDataRow('row_1', {}, respond)
+    const row = await setCmsDataRowPublishedAt('row_1', '2020-03-14T09:30:00.000Z', respond)
+
+    expect(calls[0]).toMatchObject({ input: '/admin/api/cms/data/rows/row_1/publish', init: { method: 'POST' } })
+    expect(calls[0].init?.body).toBe(JSON.stringify({ publishedAt: '2020-03-14T09:30:00.000Z' }))
+    expect(calls[1].init?.body).toBeUndefined()
+    expect(calls[2]).toMatchObject({ input: '/admin/api/cms/data/rows/row_1/published-at', init: { method: 'PATCH' } })
+    expect(calls[2].init?.body).toBe(JSON.stringify({ at: '2020-03-14T09:30:00.000Z' }))
+    expect(row.publishedAt).toBe('2020-03-14T09:30:00.000Z')
   })
 
   it('updates a row status with session credentials', async () => {

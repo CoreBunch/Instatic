@@ -77,4 +77,14 @@ export const RowScheduleBodySchema = Type.Object({
   at: Type.String(),
 })
 
+/** Optional body of `POST /rows/:id/publish` — an explicit publish date. */
+export const RowPublishBodySchema = Type.Object({
+  publishedAt: Type.Optional(Type.String()),
+})
+
+/** Body of `PATCH /rows/:id/published-at`. */
+export const RowPublishedAtBodySchema = Type.Object({
+  at: Type.String(),
+})
+
 export type TablePatchBody = Static<typeof TablePatchBodySchema>

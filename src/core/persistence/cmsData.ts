@@ -254,13 +254,20 @@ export async function deleteCmsDataRow(
   return body.row
 }
 
+/**
+ * Publish a row. Without `publishedAt` the server keeps the row's existing
+ * publish date (only an undated row gets "now"); with it, the row goes live
+ * under that date — backdating allowed, future dates rejected.
+ */
 export async function publishCmsDataRow(
   rowId: string,
+  options: { publishedAt?: string } = {},
   fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
   basePath = '/admin/api/cms',
 ): Promise<DataRow> {
   const body = await apiRequest(`${basePath}/data/rows/${encodeURIComponent(rowId)}/publish`, {
     method: 'POST',
+    ...(options.publishedAt ? { body: { publishedAt: options.publishedAt } } : {}),
     schema: RowEnvelope,
     fetchImpl,
     fallbackMessage: 'CMS data row publish failed',
@@ -290,6 +297,29 @@ export async function scheduleCmsDataRowPublish(
     fallbackMessage: 'CMS data row schedule failed',
   })
   if (!body.row) throw new Error('CMS data row schedule response was missing row')
+  return body.row
+}
+
+/**
+ * Set a row's publish date without publishing it. Backdating is allowed; a
+ * future date is rejected (scheduling covers that). On a published row the
+ * live site picks up the new date right away; on an unpublished row the next
+ * publish adopts it.
+ */
+export async function setCmsDataRowPublishedAt(
+  rowId: string,
+  atIso: string,
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  basePath = '/admin/api/cms',
+): Promise<DataRow> {
+  const body = await apiRequest(`${basePath}/data/rows/${encodeURIComponent(rowId)}/published-at`, {
+    method: 'PATCH',
+    body: { at: atIso },
+    schema: RowEnvelope,
+    fetchImpl,
+    fallbackMessage: 'CMS data row publish date update failed',
+  })
+  if (!body.row) throw new Error('CMS data row publish date response was missing row')
   return body.row
 }
 
