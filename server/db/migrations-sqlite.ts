@@ -2020,4 +2020,19 @@ export const sqliteMigrations: Migration[] = [
       alter table data_row_versions add column page_tree_hash text references page_trees(hash);
     `,
   },
+  {
+    id: '049_user_password_resets',
+    sql: `
+      create table if not exists user_password_resets (
+        id_hash text primary key,
+        user_id text not null references users(id) on delete cascade,
+        created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        expires_at text not null,
+        used_at text
+      );
+
+      create index if not exists user_password_resets_user_idx
+        on user_password_resets (user_id);
+    `,
+  },
 ]

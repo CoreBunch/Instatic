@@ -180,6 +180,55 @@ export async function verifyCmsMfa(
   })
 }
 
+/**
+ * Ask for a password reset link. Resolves the same way whether or not the
+ * address has an account, so the form cannot be used to find accounts.
+ */
+export async function requestCmsPasswordReset(
+  email: string,
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  basePath = '/admin/api/cms',
+): Promise<void> {
+  await apiRequest(`${basePath}/password-reset/request`, {
+    method: 'POST',
+    body: { email },
+    fetchImpl,
+    fallbackMessage: 'The reset link could not be requested',
+  })
+}
+
+const CmsPasswordResetCheckSchema = Type.Object({ valid: Type.Boolean() })
+
+/** Is this reset link still usable? */
+export async function checkCmsPasswordResetToken(
+  token: string,
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  basePath = '/admin/api/cms',
+): Promise<boolean> {
+  const body = await apiRequest(`${basePath}/password-reset/check`, {
+    method: 'POST',
+    body: { token },
+    schema: CmsPasswordResetCheckSchema,
+    fetchImpl,
+    fallbackMessage: 'The reset link could not be checked',
+  })
+  return body.valid
+}
+
+/** Set a new password with a reset link's token. */
+export async function confirmCmsPasswordReset(
+  input: { token: string; password: string },
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  basePath = '/admin/api/cms',
+): Promise<void> {
+  await apiRequest(`${basePath}/password-reset/confirm`, {
+    method: 'POST',
+    body: input,
+    fetchImpl,
+    fallbackMessage: 'The password could not be changed',
+  })
+}
+
 export async function logoutCms(
   fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
   basePath = '/admin/api/cms',

@@ -1952,4 +1952,19 @@ export const pgMigrations: Migration[] = [
         add column if not exists page_tree_hash text references page_trees(hash);
     `,
   },
+  {
+    id: '049_user_password_resets',
+    sql: `
+      create table if not exists user_password_resets (
+        id_hash text primary key,
+        user_id text not null references users(id) on delete cascade,
+        created_at timestamptz not null default now(),
+        expires_at timestamptz not null,
+        used_at timestamptz
+      );
+
+      create index if not exists user_password_resets_user_idx
+        on user_password_resets (user_id);
+    `,
+  },
 ]

@@ -15,6 +15,8 @@ const AuditActionSchema = Type.Union([
   Type.Literal('user.delete'),
   Type.Literal('user.suspend'),
   Type.Literal('password.change'),
+  Type.Literal('password.reset.request'),
+  Type.Literal('password.reset'),
   Type.Literal('role.create'),
   Type.Literal('role.update'),
   Type.Literal('role.delete'),

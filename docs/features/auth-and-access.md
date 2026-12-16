@@ -33,12 +33,13 @@ server/auth/
 ├── mfa.ts            — generateTotpSecret, verifyTotpCode, recovery codes
 ├── totpSecrets.ts    — encrypt/decrypt persisted TOTP seeds
 ├── lockout.ts        — evaluateFailedAttempt, evaluateLockState
-├── rateLimit.ts      — RateLimiter + loginRateLimit / loginPerIpRateLimit / mfaRateLimit
+├── rateLimit.ts      — RateLimiter + loginRateLimit / loginPerIpRateLimit / mfaRateLimit / passwordResetRateLimit / passwordResetPerIpRateLimit
+├── passwordReset.ts  — passwordResetAvailable, the reset email template, startPasswordReset
 ├── security.ts       — isStateChangingMethod, originAllowed, configurePublicOrigins, publicOriginIsHttps, stampSocketIp, clientIp, DEV_ORIGIN_ALLOWLIST
 └── deviceLabel.ts    — UA → friendly device name for the sessions panel
 ```
 
-Handler endpoints: `server/handlers/cms/auth.ts`, `server/handlers/cms/me.ts`, `server/handlers/cms/setup.ts`, `server/handlers/cms/users.ts`, `server/handlers/cms/roles.ts`.
+Handler endpoints: `server/handlers/cms/auth.ts`, `server/handlers/cms/passwordReset.ts`, `server/handlers/cms/me.ts`, `server/handlers/cms/setup.ts`, `server/handlers/cms/users.ts`, `server/handlers/cms/roles.ts`.
 
 The Admin users directory reads `GET /admin/api/cms/users?q=&offset=`. The response contains up to 50 `users`, the filtered total `matching`, and the starting `offset`. Search matches the display name or email. Results use creation order with the user ID as a tie-breaker.
 
@@ -328,6 +329,32 @@ Lock duration:    -   -   -   -   15m  30m    1h      2h     4h       8h    ... 
 `evaluateLockState(...)` is called before each attempt — at the password step in `handleLogin`, and at the MFA step in `handleMfaVerify` (before any code is evaluated). A locked account returns 429 with a `Retry-After` header.
 
 Lockouts are per-account (keyed on `users.id`), not per-IP. The IP rate limit (`loginPerIpRateLimit`) guards against a single address sweeping many accounts; the per-account lockout guards against the same account being attacked from many IPs.
+
+---
+
+## Password reset by email
+
+Someone who cannot sign in asks for a link on the sign-in page ("Forgot password?"). The link goes to the account's address and opens `/admin/reset-password`, where a new password is set. Code: `server/auth/passwordReset.ts` (availability, email), `server/repositories/passwordResets.ts` (tokens), `server/handlers/cms/passwordReset.ts` (endpoints), `src/admin/preauth/` (`ForgotPasswordForm`, `PasswordResetPage`).
+
+**Only when email really goes out.** `passwordResetAvailable(db, req)` is true when a connector and a sender address are set (`mailDeliveryMode(...) === 'send'`) and there is an origin a link can be trusted to use (`mailLinkOrigin`: the configured public origin, or the request's own address for a loopback request). Development capture does not count: a captured email never reaches the person locked out. `GET /setup/status` carries the answer as `passwordResetAvailable`; while it is false the sign-in page shows "Forgot password?" disabled, with a tooltip saying outgoing email is not set up.
+
+| Endpoint | Does |
+|---|---|
+| `POST /admin/api/cms/password-reset/request` `{ email }` | Emails a link to an active account. Answers `{ ok: true }` for every address, so it cannot be used to find accounts. `409` when reset is not available. |
+| `POST /admin/api/cms/password-reset/check` `{ token }` | `{ valid }`: is the link still usable. Read-only, for the page the link opens. |
+| `POST /admin/api/cms/password-reset/confirm` `{ token, password }` | Sets the password. `400` for a short password (the link is not spent) or a link that is unknown, used or expired. |
+
+**Tokens** (`user_password_resets`, migration `049`) are 32 random bytes with only the SHA-256 stored, single use, valid for one hour. Asking again leaves an earlier link usable, so a request made by someone else cannot cancel the link the owner is about to open. Every link of an account ends when one of them is used, and when the account's email, password or status changes or the account is deleted (`updateUser`, `updateUserPasswordHash`, `softDeleteUser`). The token is sent to the API in the request body, and the reset page removes it from the address bar as soon as it has read it.
+
+**A completed reset** sets the new hash, clears the sign-in lockout (`resetUserPassword`), revokes every session of the account and withdraws its other links. MFA is untouched: an account with TOTP still needs its code at the next sign-in. Audit events: `password.reset.request` (a link was sent) and `password.reset` (a password was set).
+
+**Limits:** 3 requests an hour per email address typed, from any IP, so one inbox gets a few emails an hour at most; and 20 reset calls an hour per IP across the three endpoints.
+
+**Timing.** `request` looks the account up and answers. The link is issued, emailed and audited after the response (`startPasswordReset`), so an address with an account does not take longer to answer than one without.
+
+**The email** is the `admin.password_reset` template (group "Admin"), editable under Email → Templates like any other. It is queued with `queueMailInBackground`, after the response is decided, and never delivered past the link's expiry.
+
+An install without email has no reset from the sign-in page. That is deliberate: the page never offers an action that cannot work.
 
 ---
 
