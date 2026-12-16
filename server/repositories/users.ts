@@ -430,7 +430,7 @@ export async function resetUserPassword(
     set password_hash = ${passwordHash},
         password_updated_at = ${now},
         failed_login_count = 0,
-        locked_until = ${null},
+        locked_until = null,
         updated_at = ${now}
     where id = ${userId}
       and status = ${'active'}
