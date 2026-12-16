@@ -125,9 +125,21 @@ export interface CmsServerFilters {
 interface PublishHtmlFilterContext {
   siteId: string
   pageId: string
-  /** Slug of the rendered page or template document. */
+  /**
+   * Slug of the page document that was rendered. On an entry route this is
+   * the entry template's slug, the same for every entry: use `path` to tell
+   * entries apart.
+   */
   slug: string
-  /** Public URL pathname of the emitted page, such as `/` or `/posts/hello`. */
+  /**
+   * The page's canonical public pathname: `/` for the home page, `/about`
+   * for a page, `/posts/hello` for an entry. Always starts with `/`, has no
+   * trailing slash (except `/` itself), no query string, and is
+   * percent-encoded as a browser's `location.pathname` is
+   * (`/posts/caf%C3%A9`). It is the same value however the visitor spelled
+   * the address and whether the page was baked or rendered on request. The
+   * site's 404 page reports `/404` for every missed address.
+   */
   path: string
 }
 

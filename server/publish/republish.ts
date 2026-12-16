@@ -10,8 +10,9 @@
  *
  * Background republishes skip template documents, which have no standalone
  * public route. Directly routable pages use their public permalink as the
- * synthetic URL so route bindings and plugin filter context match a visitor
- * render.
+ * synthetic URL so `{route.*}` bindings match a visitor render. The `path`
+ * a filter is handed does not come from that URL: the renderer derives it
+ * from the page itself.
  */
 
 import type { DbClient } from '../db/client'

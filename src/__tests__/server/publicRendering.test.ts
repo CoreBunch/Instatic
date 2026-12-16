@@ -390,6 +390,36 @@ describe('public rendering', () => {
     expect(html).toContain('<meta name="publish-context" content="/|index">')
   })
 
+  // `path` is the page's own address, not a copy of the request line: a
+  // filter that writes it into a canonical link must emit one value per page.
+  it('hands publish.html the canonical path however the request spells the address', async () => {
+    hookBus.filter('canonical-path-test', 'publish.html', (html, context) => {
+      const { path } = context as { path?: string }
+      return `${html}<meta name="publish-context-path" content="${path ?? ''}">`
+    })
+    const db = makeFakeDb(snapshot('Homepage'))
+
+    for (const spelling of ['/index', '/index/', '/?utm_source=mail']) {
+      const res = await handleServerRequest(new Request(`http://localhost${spelling}`), { db })
+      expect(res.status).toBe(200)
+      expect(await res.text()).toContain('<meta name="publish-context-path" content="/">')
+    }
+  })
+
+  it('reports an entry\'s canonical, percent-encoded path with or without a request URL', async () => {
+    const snap = entrySnapshotWithSettings({ metaTitle: 'Public Site', shortcuts: {} })
+    const row = { ...entryBaseRow, slug: 'café', cells: { title: 'Café' } }
+
+    const baked = await renderPublishedDataRowTemplate(snap, row, { db: makeFakeDb(snap) })
+    const live = await renderPublishedDataRowTemplate(snap, row, {
+      db: makeFakeDb(snap),
+      url: new URL('http://localhost/blog/caf%C3%A9/?page=2'),
+    })
+
+    expect(baked?.path).toBe('/blog/caf%C3%A9')
+    expect(live?.path).toBe('/blog/caf%C3%A9')
+  })
+
   it('serves immutable published runtime assets by public path', async () => {
     const res = await handleServerRequest(new Request('http://localhost/_instatic/assets/version_1/entries/entry.js'), {
       db: makeFakeDb(null, [
