@@ -34,7 +34,7 @@
  */
 import { announceOutcome, type MailFailureReason } from './outcomes'
 import type { DbClient } from '../db/client'
-import { ADMIN_INVITE_TEMPLATE_KEY, getMailTemplateDefinition } from '@core/mail'
+import { getMailTemplateDefinition } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { CORE_MAIL_SOURCE, markMailSent, recordMail, updateMailProgress } from './activity'
 import { connectorPauseReason, pauseConnectorDelivery, takeConnectorProbe } from './connectors'
@@ -122,10 +122,7 @@ export async function queueTemplateMail(
   const log = {
     kind: mail.kind,
     to: mail.to,
-    // A customised subject can include the invitation URL. Activity must never expose that credential.
-    subject: input.key === ADMIN_INVITE_TEMPLATE_KEY && input.variables.link
-      ? mail.subject.replaceAll(input.variables.link, '[invitation link]')
-      : mail.subject,
+    subject: subjectForLog(input, mail.subject),
     source: input.source,
     sourceLabel: input.sourceLabel,
   }
@@ -174,6 +171,22 @@ export async function queueTemplateMail(
   })
   wakeMailQueue()
   return 'queued'
+}
+
+/**
+ * The subject as the activity log keeps it. A customised subject may carry
+ * the email's link, and a core template's link is a single-use credential
+ * (invitation, password reset): the log must never hold it.
+ */
+function subjectForLog(input: QueueTemplateMailInput, subject: string): string {
+  // A plugin's template never receives such a link: its subject is logged as sent.
+  if (input.source !== undefined && input.source !== CORE_MAIL_SOURCE) return subject
+  let logged = subject
+  for (const variable of getMailTemplateDefinition(input.key)?.variables ?? []) {
+    const value = input.variables[variable.name]
+    if (variable.kind === 'link' && value) logged = logged.replaceAll(value, '[link]')
+  }
+  return logged
 }
 
 /** What the activity log says of an email accepted while its connector is paused. */
