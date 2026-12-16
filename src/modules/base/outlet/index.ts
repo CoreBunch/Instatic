@@ -14,10 +14,10 @@
  * a `hidden` richtext control: typed so `escapeProps` sanitises it, but rendered
  * with no panel control.
  *
- * Authored attributes (`htmlAttributes`) go on the element wherever it
- * survives: entry routes and the 404 page. On page routes the composer replaces
- * the element, so the Attributes view is disabled on an outlet in an
- * `everywhere` template (`outletReplacedByPages` in `@core/templates`).
+ * Where content is spliced in (page routes, and an outer template on an entry
+ * route) an untouched outlet disappears; one with a class, an inline style or
+ * an attribute is published as its tag around the content
+ * (`outletWrapsContent` in `@core/templates`).
  */
 import type { ModuleDefinition } from '@core/module-engine'
 import { registry } from '@core/module-engine'
@@ -41,7 +41,10 @@ export const OutletModule: ModuleDefinition<OutletStoredProps> = {
   canHaveChildren: false,
 
   schema: {
-    tag: htmlTagControl(),
+    tag: {
+      ...htmlTagControl(),
+      description: 'Where a page fills this outlet, the outlet is output as this tag only once it has a class, a style or an attribute. Otherwise the page takes its place.',
+    },
     customTag: customHtmlTagControl(),
     /**
      * Binding target only — the publisher fills this with the current entry's
