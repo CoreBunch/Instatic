@@ -45,6 +45,8 @@ server/mail/
 ├── send.ts                    — one delivery attempt (carryThroughConnector), sendSiteMail, delivery mode
 ├── queue.ts                   — mail_queue: enqueue, claim, reschedule, remove; payload encryption
 ├── delivery.ts                — queueTemplateMail, the worker (drain, retry schedule, start / wake / stop)
+├── background.ts              — queueMailInBackground: queue without making the request wait; flushBackgroundMail
+├── linkOrigin.ts              — mailLinkOrigin: the origin links in emails are built from
 └── outcomes.ts                — what became of a queued email, told to the plugin host (reason codes)
 server/handlers/cms/mail.ts    — /admin/api/cms/mail/* routes
 src/core/persistence/cmsMail.ts
@@ -176,7 +178,7 @@ A new secret (`setMailConnectorSecret`) or a successful send through the connect
 
 **Claims and clocks.** A claim older than two minutes (`STALE_CLAIM_MS`; a hand-over is cut off by its driver after ten seconds) is released. The claim time is written by one instance's clock and judged by another's, so the rule tolerates clocks that differ by up to about 110 seconds; beyond that a live claim could be taken over, which costs a duplicate, not a lost email.
 
-**Member email** (`queueMemberMail`) is handed over after the request has decided its answer and is not awaited by it. That keeps template rendering and the queue's writes out of the response time; it does not make a request for a known address indistinguishable from one for an unknown address, since the request itself already issues the token for a known one. It is also why queueing is not in the token's transaction: the token is committed first, and the email is queued a moment later in its own transaction. If that fails, the member has a token nobody sent them; the token expires, the failure is a `failed` activity entry ("Not queued, so never sent: …"), and the member can ask again. Handing over is awaited on shutdown (`flushMemberMail`).
+**Account email** (member emails through `queueMemberMail`, the admin password reset through `queuePasswordResetMail`; both call `queueMailInBackground` in `server/mail/background.ts`) is handed over after the request has decided its answer and is not awaited by it. That keeps template rendering and the queue's writes out of the response time; it does not make a request for a known address indistinguishable from one for an unknown address, since the request itself already issues the token for a known one. It is also why queueing is not in the token's transaction: the token is committed first, and the email is queued a moment later in its own transaction. If that fails, the member has a token nobody sent them; the token expires, the failure is a `failed` activity entry ("Not queued, so never sent: …"), and the member can ask again. Handing over is awaited on shutdown (`flushMemberMail`).
 
 `sendSiteMail` and `sendConnectorTest` do not use the queue: "Send test" and the connector test report the provider's answer to the person who clicked.
 

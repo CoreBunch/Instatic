@@ -54,16 +54,16 @@ describe('url-to-disk mapping', () => {
     expect(result).toBe('<html>root</html>')
   })
 
-  it('/foo/ maps to foo/index.html', async () => {
+  it('/foo/ and /foo share one file, foo.html', async () => {
     const { slot, slotDir } = await prepareInactiveSlot(uploadsDir)
-    await writeArtefact(slotDir, '/foo/', '<html>foo dir</html>')
+    await writeArtefact(slotDir, '/foo', '<html>foo</html>')
     await swapSlot(uploadsDir, slot)
 
-    const fileStat = await stat(join(slotDir, 'foo', 'index.html'))
+    const fileStat = await stat(join(slotDir, 'foo.html'))
     expect(fileStat.isFile()).toBe(true)
 
-    const result = await readArtefact(uploadsDir, '/foo/')
-    expect(result).toBe('<html>foo dir</html>')
+    expect(await readArtefact(uploadsDir, '/foo')).toBe('<html>foo</html>')
+    expect(await readArtefact(uploadsDir, '/foo/')).toBe('<html>foo</html>')
   })
 
   it('/foo/bar maps to foo/bar.html', async () => {

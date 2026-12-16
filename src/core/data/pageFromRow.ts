@@ -21,7 +21,7 @@
  */
 
 import type { Page, PageNode, PageTemplateConfig } from '@core/page-tree'
-import { parsePageNode, parsePageSeo, parsePageTemplate } from '@core/page-tree'
+import { parsePageNode, parsePageSeo, parsePageTemplate, reindexNodeParents } from '@core/page-tree'
 import type { DataRow, DataRowCells } from '@core/data/schemas'
 import { parseAccessRule } from '@core/members'
 
@@ -60,6 +60,9 @@ export function pageFromRow(row: DataRow): Page {
       rootNodeId = b.rootNodeId
     }
   }
+
+  // As in parsePage, derive parent links from children after parsing the full tree.
+  reindexNodeParents(nodes)
 
   const title = typeof cells.title === 'string' ? cells.title : ''
 
@@ -136,4 +139,19 @@ export function pageToCells(page: Page): DataRowCells {
   if (seo) cells.seo = seo
 
   return cells
+}
+
+/** Every cell `pageToCells` can write. Any other cell on a page row is a field the Page does not own. */
+const PAGE_CELL_KEYS = ['title', 'slug', 'body', 'templateEnabled', 'templateTarget', 'templatePriority', 'access', 'seo'] as const
+
+/**
+ * Replace the cells a `Page` owns with `pageCells` (from `pageToCells`), and
+ * keep every other cell — custom fields on the pages table — as it is. A
+ * page cell missing from `pageCells` is removed, so a page that was not a
+ * template then is not left with a stale template setting.
+ */
+export function replacePageCells(cells: DataRowCells, pageCells: DataRowCells): DataRowCells {
+  const next: DataRowCells = { ...cells }
+  for (const key of PAGE_CELL_KEYS) delete next[key]
+  return { ...next, ...pageCells }
 }

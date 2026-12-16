@@ -184,6 +184,7 @@ const FormMessagePropsSchema = Type.Object({
   /** An error message only: show it for errors about this one field instead of every error. */
   fieldName: Type.String({ default: '' }),
   text: Type.String({ default: '' }),
+  htmlAttributes: Type.Record(Type.String(), Type.String(), HtmlAttributesPropSchemaOptions),
 })
 
 type FormMessageProps = Static<typeof FormMessagePropsSchema>
@@ -533,13 +534,14 @@ export const FormMessageModule: ModuleDefinition<FormMessageProps> = {
       condition: { field: 'kind', eq: 'error' },
     },
     text: { type: 'text', label: 'Text' },
+    htmlAttributes: htmlAttributesControl(),
   },
   propsSchema: FormMessagePropsSchema,
   defaults: Value.Create(FormMessagePropsSchema),
   component: FormMessageEditor,
   htmlTag: 'div',
   render: (props) => ({
-    html: `<div data-instatic-form-message="${props.kind}" data-instatic-form-id="${normalizeIdentifierValue(props.formId)}"${props.kind === 'error' && props.fieldName ? ` data-instatic-form-field="${props.fieldName}"` : ''} role="${props.kind === 'error' ? 'alert' : 'status'}"${props.kind === 'status' ? '' : ' hidden'}>${props.text}</div>`,
+    html: `<div data-instatic-form-message="${props.kind}" data-instatic-form-id="${normalizeIdentifierValue(props.formId)}"${props.kind === 'error' && props.fieldName ? ` data-instatic-form-field="${props.fieldName}"` : ''} role="${props.kind === 'error' ? 'alert' : 'status'}"${props.kind === 'status' ? '' : ' hidden'}${htmlAttributesAttr(props.htmlAttributes)}>${props.text}</div>`,
   }),
 }
 

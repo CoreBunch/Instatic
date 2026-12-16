@@ -98,6 +98,10 @@ export function auditTitle(
       return `${targetUser} was suspended`
     case 'password.change':
       return `Password changed for ${targetUser}`
+    case 'password.reset.request':
+      return `Password reset link requested for ${targetUser}`
+    case 'password.reset':
+      return `${targetUser} reset their password by email`
     case 'role.create':
       return `${role ?? 'Role'} was created`
     case 'role.update':

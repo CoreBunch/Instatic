@@ -51,6 +51,7 @@ import {
   signOutMemberEverywhere,
 } from '../../members/admin'
 import { memberMailAvailable } from '../../members/mail'
+import { mailLinkOrigin } from '../../mail/linkOrigin'
 import { createMemberApp, deleteMemberApp, findMemberApp, listMemberApps } from '../../members/apps/store'
 import { isAvailableMemberAppScope, listAvailableMemberAppScopes } from '../../members/apps/scopes'
 import { memberSettingsView } from '../../members/settingsView'
@@ -66,7 +67,7 @@ import {
 import { parseAllowedRedirectUri } from '../../oauth/protocol'
 import { exportMemberDataWithPlugins } from '../../plugins/host/memberExport'
 import { memberLimits } from '../../members/limits'
-import { accountLinkOrigin, isCrossSiteFetch } from '../../auth/security'
+import { isCrossSiteFetch } from '../../auth/security'
 import { createAuditEvent, type AuditAction } from '../../repositories/audit'
 import type { AuthUser } from '../../repositories/users'
 import { CMS_API_PREFIX, requestAuditContext } from './shared'
@@ -161,7 +162,7 @@ async function handleInvite(req: Request, db: DbClient): Promise<Response> {
     const stepUp = await requireStepUp(req, db, user)
     if (stepUp) return stepUp
   }
-  const linkOrigin = accountLinkOrigin(req)
+  const linkOrigin = mailLinkOrigin(req)
   if (!linkOrigin) {
     return jsonResponse(
       { error: 'The site does not know its public address, so it cannot make an invitation link. Set PUBLIC_ORIGIN on the server.' },

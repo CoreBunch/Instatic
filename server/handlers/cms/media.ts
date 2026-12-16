@@ -225,7 +225,7 @@ async function handleReplaceMedia(
     uploadedByUserId: user.id,
     oversizedMessage: 'File exceeds the 50 MB hard limit',
     unsupportedMessage: 'Only JPEG, PNG, GIF, WebP, SVG, MP4, WebM, and web font (WOFF, WOFF2, TTF, OTF) files can be uploaded',
-  })
+  }, 'reject')
   if (result instanceof Response) return result
   return jsonResponse({ asset: result })
 }

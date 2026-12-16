@@ -507,6 +507,15 @@ Editor surfaces are permission-split:
 | `api.editor.fragments.insert`, `.plan`, `.watchPreviewStyles`, `.applyTheme`, `.planTheme` | `editor.fragments` |
 | `api.cms.storage.collection(...)` from browser plugin code | `cms.storage` |
 
+`api.editor.store.transaction(mutate)` hands `mutate` a draft of the whole
+editor store and commits it the way the editor's own actions do: changes to
+`site` go through the collab write path (synced to collaborators and
+persisted by the relay) and undo as **one** step, however many edits the
+transaction makes — do a multi-node change in one transaction to get one
+⌘Z. Editor-state changes (selection, hover, …) apply live and are not
+undoable. Returns `false` when nothing changed or the collab connection
+refused the edit (the user sees why).
+
 #### Inserting site fragments and applying themes (`editor.fragments`)
 
 A Site command can set `showInSiteDock: true` to run directly from the dock. The dock accepts commands that take no arguments and are safe to run directly. An overlay with `showInLiveMode: true` can call `api.editor.canvas.requestLivePreview()` to display the current page. Invoke the returned release function on cleanup to restore the editor view.
@@ -1076,7 +1085,7 @@ Settings writes go live immediately. When an operator saves the admin form (or t
 
 **Secrets never reach the browser — structurally.** Reads of the plugin row surface `''` for every secret field; browser-bound payloads (the plugins list, install/upgrade/enable/disable/restart responses, the settings GET/PUT responses, admin-page route snapshots via `usePluginSettings`, and editor-panel settings snapshots) project each secret field through `projectSecretSettings` (`server/handlers/cms/plugins/shared.ts`): `'***'` when an encrypted row exists, `''` when not. Only server-side plugin code running in the QuickJS worker reads the real value, via `api.cms.settings.get` / `getAll` — the worker mirror is seeded from `server/plugins/settingsCache.ts`, the one sanctioned consumer of the decrypting `resolvePluginSecretsForRuntime` projection. The decrypted record goes to the owning plugin's worker and nowhere else. `hookBus` enforces that for its own events at run time (see "Host-emitted events"); `plugin-secrets-never-leak.test.ts` adds two source scans as tripwires: no owner-only event name literal in an `.emit(` call, and, in a server file that calls a function returning the decrypted record, no use of `hookBus` beyond listener teardown, apart from `settingsSync.ts`'s one value-free `settings.changed`. The scans cannot see a record passed as an argument into another module. Editor-side and admin-app plugin code that needs a secret-derived capability must proxy through a plugin server route instead of reading the value directly.
 
-The settings form round-trips the mask: a PUT where a secret field still carries the `'***'` sentinel keeps the stored encrypted row, a PUT with a new string rotates it, and a PUT with an empty string deletes it (which also means a secret can never literally be `'***'`). The sentinel constant lives in `src/core/plugin-sdk/builders/settings.ts` (`SECRET_SETTING_MASK`); the persistence semantics live in `applyPluginSecretSettings` (`server/repositories/pluginSecrets.ts`).
+The settings form omits untouched optional secrets, including fields that were empty when the dialog opened. Both write paths preserve omitted optional secrets. For explicitly supplied values, a PUT where a secret field still carries the `'***'` sentinel keeps the stored encrypted row, a PUT with a new string rotates it, and a PUT with an empty string deletes it (which also means a secret can never literally be `'***'`). The sentinel constant lives in `src/core/plugin-sdk/builders/settings.ts` (`SECRET_SETTING_MASK`); the persistence semantics live in `applyPluginSecretSettings` (`server/repositories/pluginSecrets.ts`).
 
 **Master-key rotation.** If `INSTATIC_SECRET_KEY` changes, stored plugin secrets can no longer be decrypted. The host does not crash plugin load — the worker simply sees those fields empty, and the server logs a `[plugin:<id>]` re-entry notice. The settings GET reports the affected field ids in `secretsNeedingReentry`, and the settings dialog shows a warning prompting the operator to re-enter them. Re-saving a value heals the row under the new key.
 
@@ -1315,6 +1324,8 @@ api.cms.media.registerStorageAdapter({
 
 Writes are two-phase. The adapter returns a signed upload plan from `beginWrite`; the **host** streams the bytes to the plan URLs; then the adapter confirms with `finalizeWrite`. The plan URLs are plugin-controlled, so the host streams them through the same DNS-pinned SSRF guard it uses for adapter reads — internal addresses are refused and every redirect hop is re-validated, so `media.storage.adapter` cannot be used as `network.outbound` reach. There is no host allowlist on either side: an object-store endpoint is an arbitrary operator-chosen public host. Media bytes do not cross the QuickJS boundary for ordinary writes, which keeps large uploads out of the VM heap. `servingMode` controls reads: `public-url` emits the adapter URL directly, `signed-redirect` lets the host 302 to a short-lived URL, and `proxy` streams chunks through the host via `readStream`.
 
+The `MediaStorageAdapter` type also has an optional `move({ from, to })`, which the host uses to keep a replaced asset's URL (see [media.md](media.md) → "Replace file"). Only the built-in local-disk adapter implements it. The QuickJS bridge does not forward it, so a plugin adapter cannot offer it yet, and an asset stored on one gets a new URL when its file is replaced.
+
 #### URL transformers — requires `media.url.transform`
 
 URL transformers are pure path rewriters. They run wherever the renderer materializes a media URL: publisher, editor preview, and admin media views. Returning `null` passes the URL to the next transformer unchanged.
@@ -1451,7 +1462,7 @@ Risk levels:
 | `cms.content.delete`        | Server               | High      | Soft-delete entries                                                      |
 | `cms.content.tables.manage` | Server               | Dangerous | Create user-managed tables                                               |
 | `editor.toolbar`            | Editor               | Medium    | Add toolbar buttons                                                     |
-| `editor.commands`           | Editor               | Medium    | Register editor commands + Spotlight palette commands / providers       |
+| `editor.commands`           | Editor               | Medium    | Register editor commands and Spotlight providers. Commands with `showInSiteDock: true` also appear as icon actions in the editable Site dock when their workspace includes Site. Commands with arguments or destructive confirmation use Spotlight. |
 | `editor.store.read`         | Editor               | Medium    | Read editor store state                                                 |
 | `editor.store.write`        | Editor               | High      | Mutate editor store state through a host transaction                    |
 | `editor.fragments`          | Editor               | High      | Insert site fragments into the open document (may add classes, tokens, components, media and data tables) and apply themes (replace the site's design variables) |

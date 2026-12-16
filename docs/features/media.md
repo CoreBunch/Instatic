@@ -34,7 +34,7 @@ src/admin/pages/media/
 │   ├── UploadQueueWindow/              — floating upload progress
 │   ├── BulkEditWindow/                 — floating multi-select editor
 │   ├── TagEditor/                      — tag-management UI
-│   ├── ReplaceFileDialog/              — replace binary keeping same id / URL
+│   ├── ReplaceFileDialog/              — replace binary keeping same id / URL (same file type only)
 │   ├── MediaPickerModal/               — modal-style picker (used from other workspaces)
 │   ├── MediaPickerField/               — embedded picker control
 │   ├── MediaFolderPanel/               — folder list panel
@@ -263,6 +263,16 @@ Folder routes (`/admin/api/cms/media/folders/...`) are matched **before** asset 
 Uploads initiated outside the Media page use the same pipeline. In particular, the Agent Panel's explicit **Save to Media** image action resolves the private chat image, wraps it in a MIME-correct `File`, and calls `uploadCmsMediaAsset`; it does not create an AI-specific storage route. On success, `mediaAssetEvents.ts` upserts the new row into an already-mounted Site → Media explorer while the normal media cache is primed for canvas consumers.
 
 The multipart body carries the `file` part and, optionally, an `altText` text part: Site Import sends the authored `<img alt>` so the record is created with it (`createMediaAsset` writes `alt_text`), instead of leaving every imported image blank for the user to back-fill. Every other upload omits it and the record starts empty.
+
+### Replace file
+
+`POST /admin/api/cms/media/:id/replace` runs `acceptReplacementMedia` (`server/handlers/cms/mediaUpload.ts`). Pages and site styles store an image's URL, not its asset id, so the asset must keep its `public_path` or every reference breaks.
+
+- The new bytes go to a fresh staging path first. If that write fails, its cleanup only removes the staging path and the original is untouched.
+- When the type is unchanged, the adapter that wrote the original also wrote the new bytes, and it implements the optional `move`, the staged file is moved over the original path. The local-disk adapter does this with one `rename`, so readers never see a partial file. A failed move removes the staged file and answers 500 with the original unchanged.
+- Variant names derive from the stored path, so a kept URL also keeps the variant URLs at every width both ladders share. Previous variants the new ladder did not overwrite are deleted.
+- The Media screen passes `'reject'`: a different file type answers 415, because the URL ends in the file's extension. `ReplaceFileDialog` limits the picker to the asset's MIME type and disables Replace with the reason when the browser reports another type. Plugin ingestion passes `'new-url'`, since it references assets by id and a remote image may change format; the asset then gets a new URL.
+- Plugin-backed storage adapters cannot implement `move` over the QuickJS bridge yet, so an asset stored on one gets a new URL when replaced.
 
 Plugins enter this same pipeline through `api.cms.media.upsert(...)`. Only source metadata crosses QuickJS. For a `remote` source, the Bun host performs a bounded, SSRF-guarded download. For a `pluginAsset` source, it reads a package-relative file beneath the plugin's canonical installed asset root and rejects traversal or symlink escapes. Both branches call the ordinary create or replace path, so storage-adapter election, MIME sniffing, intrinsic dimensions, BlurHash, and responsive variants stay identical to an admin upload. The provenance row determines whether the call creates, replaces, or returns the existing asset unchanged.
 

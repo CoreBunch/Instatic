@@ -1929,11 +1929,51 @@ export const pgMigrations: Migration[] = [
     `,
   },
   {
-    id: '047_admin_user_invitations',
+    // Each full publish prunes the site snapshots no active page version
+    // references. Deleting one sets `site_snapshot_id` to null on the older
+    // version rows that pointed at it (`on delete set null`); without this
+    // index every deleted snapshot scanned the whole versions table.
+    id: '047_data_row_versions_site_snapshot_idx',
     sql: `
-      alter table users add column invitation_hash text;
-      alter table users add column invitation_expires_at timestamptz;
-      create unique index users_invitation_hash_idx on users (invitation_hash) where invitation_hash is not null;
+      create index if not exists data_row_versions_site_snapshot_idx
+        on data_row_versions (site_snapshot_id);
+    `,
+  },
+  {
+    id: '048_page_trees',
+    sql: `
+      create table if not exists page_trees (
+        hash text primary key,
+        tree_json jsonb not null,
+        created_at timestamptz not null default now()
+      );
+
+      alter table data_row_versions
+        add column if not exists page_tree_hash text references page_trees(hash);
+    `,
+  },
+  {
+    id: '049_user_password_resets',
+    sql: `
+      create table if not exists user_password_resets (
+        id_hash text primary key,
+        user_id text not null references users(id) on delete cascade,
+        created_at timestamptz not null default now(),
+        expires_at timestamptz not null,
+        used_at timestamptz
+      );
+
+      create index if not exists user_password_resets_user_idx
+        on user_password_resets (user_id);
+    `,
+  },
+  {
+    id: '051_admin_user_invitations',
+    sql: `
+      alter table users add column if not exists invitation_hash text;
+      alter table users add column if not exists invitation_expires_at timestamptz;
+      create unique index if not exists users_invitation_hash_idx
+        on users (invitation_hash) where invitation_hash is not null;
     `,
   },
 ]

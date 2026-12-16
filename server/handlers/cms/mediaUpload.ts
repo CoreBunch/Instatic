@@ -32,6 +32,7 @@ import {
 import { badRequest, jsonResponse } from '../../http'
 import { processImageVariants, removeVariantFiles } from './mediaVariants'
 import type { MediaAssetRole } from '@core/plugin-sdk'
+import { mediaStorageRegistry } from '@core/plugins/mediaStorageRegistry'
 import {
   buildSuggestedStoragePath,
   dispatchDelete,
@@ -379,27 +380,39 @@ export async function acceptUploadedMedia(
 }
 
 /**
- * Replace the binary backing an existing asset. Public URL stays stable —
- * the asset row keeps its `id` so every page tree / content entry / avatar
- * reference is automatically updated.
+ * What a replace does when the new file is a different type from the old one.
+ *
+ * - `'reject'`: answer 415. The Media screen uses this, because its promise
+ *   is that the asset keeps its URL, and a URL ends in the file's extension.
+ * - `'new-url'`: accept it and give the asset a fresh URL. Plugin ingestion
+ *   uses this; it references assets by id and a remote image may change format.
+ */
+export type ReplacementTypeChange = 'reject' | 'new-url'
+
+/**
+ * Replace the binary backing an existing asset. The row keeps its `id`, and
+ * while the file type stays the same it also keeps its `public_path`: pages
+ * and site styles store the URL, not the id, so a new URL would break them.
  *
  * Flow:
  *   1. Run the same security checks as a fresh upload (size + magic bytes).
- *   2. Look up the existing asset so we know which adapter wrote its
- *      bytes (so we delete via the right one) and its current variants.
- *   3. Dispatch the new binary write through whichever adapter is currently
- *      elected for the role — that may be different from the one that
- *      wrote the previous binary, and that's fine; the row records the
- *      new adapter id alongside the new bytes.
- *   4. Update the row (`replaceMediaAssetBinary`).
- *   5. Delete the previous bytes via the PREVIOUS adapter. Failures here
- *      are non-fatal — the replacement already succeeded; the worst case
- *      is orphaned bytes the user can sweep later.
+ *   2. Write the new bytes to a fresh staging path. A failure here leaves the
+ *      original untouched: the write's own cleanup only ever removes the
+ *      staging path.
+ *   3. Same type, same adapter, and the adapter can `move`: move the staged
+ *      bytes over the original path, so the URL stays the same and no reader
+ *      ever sees a half-written file. Otherwise the staged path becomes the
+ *      asset's new path and URL.
+ *   4. Update the row (`replaceMediaAssetBinary`) and rebuild the variants.
+ *   5. Delete the previous bytes and any previous variants the new ladder did
+ *      not overwrite, via the adapter that wrote them. Failures here are
+ *      non-fatal; the worst case is orphaned bytes.
  */
 export async function acceptReplacementMedia(
   db: DbClient,
   assetId: string,
   input: AcceptUploadInput,
+  onTypeChange: ReplacementTypeChange,
 ): Promise<Response | Awaited<ReturnType<typeof replaceMediaAssetBinary>>> {
   const validated = await validateUploadedMedia(input)
   if (validated instanceof Response) return validated
@@ -412,21 +425,29 @@ export async function acceptReplacementMedia(
   if (!previousStoragePath) {
     return jsonResponse({ error: 'Media asset not found' }, { status: 404 })
   }
+  const sameType = previous.mimeType === validated.detectedMime
+  if (!sameType && onTypeChange === 'reject') {
+    return jsonResponse(
+      {
+        error: `The replacement must be the same file type as the current file (${previous.mimeType}). `
+          + 'Upload it as a new asset to use a different type.',
+      },
+      { status: 415 },
+    )
+  }
   // Snapshot the previous responsive variants BEFORE the row update so we
-  // can sweep them off the backend after the replace lands. The new
-  // variant ladder is derived from the new binary's dimensions, so the
-  // old files are guaranteed to be orphaned regardless of width overlap.
+  // can sweep the ones the new ladder does not overwrite.
   const previousVariants = await getMediaAssetVariants(db, assetId)
 
-  const storageName = `${safeStorageStem(input.file.name)}${EXTENSION_FOR_MIME[validated.detectedMime]}`
-  const suggestedStoragePath = buildSuggestedStoragePath(safeStorageStem(input.file.name), EXTENSION_FOR_MIME[validated.detectedMime])
+  const extension = EXTENSION_FOR_MIME[validated.detectedMime]
+  const storageName = `${safeStorageStem(input.file.name)}${extension}`
 
-  let dispatched
+  let staged
   try {
-    dispatched = await dispatchUpload(db, {
+    staged = await dispatchUpload(db, {
       bytes: validated.bytes,
       mimeType: validated.detectedMime,
-      suggestedStoragePath,
+      suggestedStoragePath: buildSuggestedStoragePath(safeStorageStem(input.file.name), extension),
       role: input.role,
     })
   } catch (err) {
@@ -436,33 +457,55 @@ export async function acceptReplacementMedia(
     throw err
   }
 
+  let stored = {
+    storagePath: staged.storagePath,
+    publicUrl: staged.publicUrl,
+    storageAdapterId: staged.storageAdapterId,
+    externallyHosted: staged.externallyHosted,
+  }
+  const adapter = mediaStorageRegistry.resolveForRead(staged.storageAdapterId)
+  if (sameType && staged.storageAdapterId === previous.storageAdapterId && adapter?.move) {
+    try {
+      await adapter.move({ from: staged.storagePath, to: previousStoragePath })
+    } catch (err) {
+      console.error('[mediaUpload] moving the replacement over the original failed:', err)
+      await dispatchDelete(staged.storageAdapterId, staged.storagePath).catch((cleanupErr) => {
+        console.error('[mediaUpload] staged-binary cleanup failed (orphaned bytes):', cleanupErr)
+      })
+      return jsonResponse({ error: 'Could not replace the file. The original is unchanged.' }, { status: 500 })
+    }
+    stored = { ...stored, storagePath: previousStoragePath, publicUrl: previous.publicPath }
+  }
+
   const updated = await replaceMediaAssetBinary(db, assetId, {
     filename: input.file.name || storageName,
     mimeType: validated.detectedMime,
     sizeBytes: input.file.size,
-    storagePath: dispatched.storagePath,
-    publicPath: dispatched.publicUrl,
-    storageAdapterId: dispatched.storageAdapterId,
-    externallyHosted: dispatched.externallyHosted,
+    storagePath: stored.storagePath,
+    publicPath: stored.publicUrl,
+    storageAdapterId: stored.storageAdapterId,
+    externallyHosted: stored.externallyHosted,
     contentHash: validated.contentHash,
   })
   if (!updated) {
     // The asset disappeared between the lookup and the update (race against
     // a parallel hard-delete). Clean up the bytes we just wrote so we
     // don't leak them, then 404.
-    await dispatchDelete(dispatched.storageAdapterId, dispatched.storagePath).catch((err) => {
+    await dispatchDelete(stored.storageAdapterId, stored.storagePath).catch((err) => {
       console.error('[mediaUpload] post-race cleanup failed (orphaned bytes):', err)
     })
     return jsonResponse({ error: 'Media asset not found' }, { status: 404 })
   }
 
-  // Stamp the fresh responsive output, then sweep the old binary + old
-  // variants off the backend. The variants step runs AFTER the row-replace
-  // so a crash mid-pipeline leaves the asset with the new original but no
-  // variants — consumers fall back to the original gracefully.
+  // Stamp the fresh responsive output. Variant names derive from the stored
+  // path, so a replace that kept its URL overwrites the variants at the
+  // widths both ladders share and published srcsets keep resolving.
+  // The variants step runs AFTER the row-replace so a crash mid-pipeline
+  // leaves the asset with the new original but no variants, and consumers
+  // fall back to the original gracefully.
   let finalAsset = updated
   if (shouldProcessResponsiveVariants(validated.detectedMime)) {
-    const processed = await processImageVariants(db, validated.bytes, dispatched.storagePath)
+    const processed = await processImageVariants(db, validated.bytes, stored.storagePath)
     if (processed) {
       const upgraded = await setMediaAssetVariants(db, assetId, {
         width: processed.width,
@@ -473,7 +516,7 @@ export async function acceptReplacementMedia(
       if (upgraded) finalAsset = upgraded
     } else {
       // Pipeline failed but the row already carries stale width/height/
-      // blur from the previous binary — clear them so consumers know there's
+      // blur from the previous binary. Clear them so consumers know there's
       // no responsive ladder for the new binary either.
       const cleared = await setMediaAssetVariants(db, assetId, {
         width: null,
@@ -495,11 +538,20 @@ export async function acceptReplacementMedia(
   }
 
   // Sweep the previous bytes via THEIR adapter (not the currently elected
-  // one — the asset may have lived on a different backend before this
-  // replace). Variant cleanup honours each variant's own adapter id too.
-  await dispatchDelete(previous.storageAdapterId, previousStoragePath).catch((err) => {
-    console.error('[mediaUpload] previous-binary cleanup failed (orphaned bytes):', err)
-  })
-  await removeVariantFiles(previousVariants)
+  // one; the asset may have lived on a different backend before this
+  // replace). When the move kept the path, the new bytes already sit there.
+  const keptPath = stored.storagePath === previousStoragePath
+    && stored.storageAdapterId === previous.storageAdapterId
+  if (!keptPath) {
+    await dispatchDelete(previous.storageAdapterId, previousStoragePath).catch((err) => {
+      console.error('[mediaUpload] previous-binary cleanup failed (orphaned bytes):', err)
+    })
+  }
+  const newVariantKeys = new Set(
+    finalAsset.variants.map((v) => `${v.storageAdapterId}:${v.storagePath}`),
+  )
+  await removeVariantFiles(
+    previousVariants.filter((v) => !newVariantKeys.has(`${v.storageAdapterId}:${v.storagePath}`)),
+  )
   return finalAsset
 }

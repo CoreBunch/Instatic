@@ -434,7 +434,7 @@ The agent calls `site_list_loop_sources` first to get the valid source id, data 
 
 | Tool              | Input                                      | Success `data`          | What it does                                               |
 |-------------------|--------------------------------------------|-------------------------|------------------------------------------------------------|
-| `site_update_node_props` | `{ nodeId, breakpointId?, patch }`         | none                    | Shallow-merge props; `breakpointId` requires schema `breakpointOverridable: true` |
+| `site_update_node_props` | `{ nodeId, breakpointId?, patch }`         | none                    | Shallow-merge props; a key the node's module does not have is refused with the list of valid keys, and nothing is written; `breakpointId` requires schema `breakpointOverridable: true` |
 | `site_move_node`        | `{ nodeId, newParentId, newIndex }`        | none                    | Re-parent or reorder; `newIndex` is 0-based               |
 | `site_delete_node`      | `{ nodeId }`                               | none                    | Remove node and all descendants                            |
 | `site_duplicate_node`   | `{ nodeId, count? }`                       | `{ nodeId, nodeIds }`   | Clone subtree 1–50 times right after the source           |
