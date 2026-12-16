@@ -185,7 +185,12 @@ over a repeater, it offers that repeater's own multi-value sub-fields instead.
 Primitive items are available as `currentEntry.value`; object-array members are
 exposed by key. Repeater items (`{ id, cells }`) expose their cells directly, so
 a block reads as `currentEntry.layout` and a loop nested inside the repeater loop
-can iterate the block's `images`.
+can iterate the block's `images`. The whole item stays at `currentEntry.value`
+unless a sub-field is itself named `value`, and the cells stay readable as
+`currentEntry.cells.<subField>`. `id` and `index` always describe the item, so
+sub-fields with those names are read through `cells`. The binding picker does
+not list repeater sub-fields yet: type the token (`{currentEntry.layout}`) by
+hand. The picker's options come from `loopEntryFieldOptions.ts`.
 Media ids are resolved through the publisher's batched media prefetch and
 provide `currentEntry.src`, `url`, `path`, `altText`, `mimeType`, `width`, and
 `height`.

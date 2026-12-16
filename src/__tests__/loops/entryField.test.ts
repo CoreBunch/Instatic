@@ -36,6 +36,25 @@ describe('current-entry-field loop items', () => {
     expect(result.items[0]?.fields.value).toEqual(block)
   })
 
+  it('keeps repeater cells readable under cells for tokens saved before the direct form', () => {
+    const block = { id: 'block-1', cells: { layout: '2-col' } }
+    const result = resolveEntryFieldItems([block])
+
+    expect(result.items[0]?.fields.cells).toEqual({ layout: '2-col' })
+  })
+
+  it('reads a repeater sub-field named value instead of the whole item', () => {
+    const stat = { id: 'stat-1', cells: { label: 'Clients', value: '120', index: 'ignored', id: 'ignored' } }
+    const result = resolveEntryFieldItems([stat])
+
+    expect(result.items[0]?.fields).toMatchObject({
+      label: 'Clients',
+      value: '120',
+      id: 'stat-1',
+      index: 0,
+    })
+  })
+
   it('enriches media ids with renderable media fields', () => {
     const result = resolveEntryFieldItems(['media-1'], {
       mediaByReference: new Map([

@@ -75,14 +75,22 @@ function projectItem(
   // cells directly makes the item read like any other entry: bindings say
   // `currentEntry.heading`, and a nested `entry.field` loop can iterate the
   // item's own multi-value fields (a block's `images`).
+  //
+  // The whole item stays at `value`, but a sub-field of that name wins: a
+  // "stats" repeater with `label` and `value` sub-fields has to read as
+  // `currentEntry.value`. `cells` stays too, so a token already saved in a
+  // site as `currentEntry.cells.heading` keeps resolving. `id` and `index`
+  // always describe the item itself.
   const repeaterItem = safeParseValue(RepeaterItemSchema, value)
   if (repeaterItem.ok) {
+    const { cells } = repeaterItem.value
     return {
       id,
       fields: {
-        ...repeaterItem.value.cells,
-        id,
         value,
+        ...cells,
+        cells,
+        id,
         index,
       },
     }
