@@ -17,7 +17,6 @@ const EMITS_ELSEWHERE: Record<string, string> = {
 }
 
 const NO_ELEMENT_OF_ITS_OWN: Record<string, string> = {
-  'base.outlet': 'on page routes the composer splices the matched page in its place, so attributes would show on the canvas and vanish when published',
   'base.slot-instance': 'a slot fill is replaced by its children at publish',
   'base.slot-outlet': 'replaced by the slot fill at publish',
   'base.visual-component-ref': 'replaced by the component tree at publish',

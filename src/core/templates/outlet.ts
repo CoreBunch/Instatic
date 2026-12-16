@@ -9,7 +9,7 @@
  * insertion gates, duplicate/paste guards, the module picker — goes through
  * these helpers.
  */
-import type { PageNode } from '@core/page-tree'
+import type { Page, PageNode } from '@core/page-tree'
 
 type Nodes = Record<string, PageNode>
 
@@ -41,4 +41,16 @@ export function subtreeHasOutlet(nodes: Nodes, rootId: string): boolean {
   if (!root) return false
   if (root.moduleId === 'base.outlet') return true
   return root.children.some((childId) => subtreeHasOutlet(nodes, childId))
+}
+
+/**
+ * Whether pages replace this template's outlet element on every route it
+ * renders. The composer splices the matched page (or the entry template) in
+ * place of an `everywhere` template's outlet, so its own element, and anything
+ * authored on it, is not in the published HTML. An entry template's outlet
+ * stays in place and holds the entry body; a 404 template's outlet is never
+ * filled.
+ */
+export function outletReplacedByPages(template: Pick<Page, 'template'>): boolean {
+  return template.template?.target.kind === 'everywhere'
 }

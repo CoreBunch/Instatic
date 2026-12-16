@@ -24,6 +24,13 @@
     margin-bottom: var(--space-l);
 }
 
+.hint {
+    margin: 0 0 var(--space-l);
+    color: var(--text-subtle);
+    font-size: var(--text-xs);
+    line-height: 1.45;
+}
+
 .rows {
     display: flex;
     flex-direction: column;
