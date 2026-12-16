@@ -134,7 +134,9 @@ async function handleCreateUser(
 
   const body = await readValidatedBody(req, UserCreateBodySchema)
   if (!body) return badRequest('Invalid user payload')
-  const passwordError = rejectsShortPassword(body.password)
+  // Sign-in trims what was typed, so the stored password is trimmed the same way.
+  const password = body.password?.trim()
+  const passwordError = rejectsShortPassword(password)
   if (passwordError) return passwordError
   const ownerRoleError = rejectsOwnerRoleAssignment(body.roleId)
   if (ownerRoleError) return ownerRoleError
@@ -145,7 +147,7 @@ async function handleCreateUser(
     const user = await createUser(db, {
       email: body.email,
       displayName: body.displayName ?? body.email,
-      passwordHash: await hashPassword(body.password),
+      passwordHash: await hashPassword(password),
       roleId: body.roleId,
       status: body.status,
     })
@@ -176,7 +178,9 @@ async function handleUserPatch(
   const body = await readValidatedBody(req, UserPatchBodySchema)
   if (!body) return badRequest('Invalid user payload')
 
-  const passwordError = rejectsShortPassword(body.password)
+  // Sign-in trims what was typed, so the stored password is trimmed the same way.
+  const password = body.password?.trim()
+  const passwordError = rejectsShortPassword(password)
   if (passwordError) return passwordError
 
   const currentUser = await findUserById(db, userId)
@@ -229,7 +233,7 @@ async function handleUserPatch(
     const user = await updateUser(db, userId, {
       email: body.email,
       displayName: body.displayName,
-      passwordHash: body.password ? await hashPassword(body.password) : undefined,
+      passwordHash: password ? await hashPassword(password) : undefined,
       roleId: body.roleId,
       status: body.status,
     })
