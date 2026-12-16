@@ -25,11 +25,12 @@
  */
 import { registry } from '@core/module-engine'
 import type { ModuleDefinition, RenderOutput, CspSourceRequirement } from '@core/module-engine'
-import type { RenderResolvedMedia } from '@core/publisher'
+import { htmlAttributesAttr, type RenderResolvedMedia } from '@core/publisher'
 import { Value } from '@core/utils/typeboxHelpers'
 import { VideoSolidIcon } from 'pixel-art-icons/icons/video-solid'
 import { safeUrl } from '@modules/base/utils/escape'
 import { buildMediaSrcset, pickMediaVariantUrl } from '@modules/base/utils/mediaAttrs'
+import { htmlAttributesControl } from '@modules/base/shared/htmlAttributes'
 import { VideoEditor } from './VideoEditor'
 import { parseYoutubeId, youtubeEmbedUrl } from './youtube'
 import { VideoPropsSchema, type VideoStoredProps } from './props'
@@ -93,6 +94,7 @@ export const VideoModule: ModuleDefinition<VideoProps> = {
     },
     title: { type: 'text', label: 'Video title', description: 'Accessibility label for the embedded YouTube player iframe.' },
     noRelatedVideos: { type: 'toggle', label: 'Hide related videos', description: 'Adds rel=0 to suppress YouTube recommended videos after playback.' },
+    htmlAttributes: htmlAttributesControl(),
   },
 
   // Single source of truth: defaults are derived from the schema's `default`
@@ -115,6 +117,10 @@ export const VideoModule: ModuleDefinition<VideoProps> = {
   render: (props) => {
     const rawUrl = String(props.videoUrl ?? '')
     const youtubeId = parseYoutubeId(rawUrl)
+    // Authored attributes go on the root element after the module's own, so
+    // a clash (an authored `src`) keeps the module's value: the browser reads
+    // the first of two same-named attributes.
+    const authoredAttrs = htmlAttributesAttr(props.htmlAttributes)
 
     if (youtubeId) {
       return renderYoutube({
@@ -124,11 +130,12 @@ export const VideoModule: ModuleDefinition<VideoProps> = {
         title: String(props.title || 'YouTube video'),
         posterUrl: String(props.poster ?? ''),
         posterMedia: props._resolvedMediaByKey?.poster ?? null,
+        authoredAttrs,
       })
     }
 
     const videoSrc = safeUrl(rawUrl)
-    if (!videoSrc) return { html: '<video></video>' }
+    if (!videoSrc) return { html: `<video${authoredAttrs}></video>` }
 
     // Resolved video asset gives us intrinsic dimensions — emits
     // `width` / `height` attrs so the browser reserves layout space
@@ -160,7 +167,7 @@ export const VideoModule: ModuleDefinition<VideoProps> = {
     if (props.muted) attrs.push('muted')
     if (props.controls) attrs.push('controls')
 
-    return { html: `<video ${attrs.join(' ')}></video>` }
+    return { html: `<video ${attrs.join(' ')}${authoredAttrs}></video>` }
   },
 }
 
@@ -178,6 +185,8 @@ interface YoutubeRenderInput {
   posterUrl: string
   /** Resolved poster asset (variants, intrinsic dims) if the publisher pre-pass ran. */
   posterMedia: RenderResolvedMedia | null
+  /** Authored `htmlAttributes`, pre-rendered with a leading space, for the root element. */
+  authoredAttrs: string
 }
 
 /**
@@ -219,7 +228,8 @@ function renderYoutube(input: YoutubeRenderInput): RenderOutput {
     `allow="autoplay; encrypted-media; fullscreen"`,
     `allowfullscreen`,
   ]
-  const iframeHtml = `<iframe ${iframeAttrs.join(' ')}></iframe>`
+  // Without a poster the iframe is the root and carries the authored attributes.
+  const iframeHtml = `<iframe ${iframeAttrs.join(' ')}${input.authoredAttrs}></iframe>`
 
   if (!input.posterUrl && !input.posterMedia) {
     return { html: iframeHtml, cspSources: YOUTUBE_CSP_SOURCES }
@@ -257,7 +267,7 @@ function renderYoutube(input: YoutubeRenderInput): RenderOutput {
   if (posterHeight !== null) imgAttrs.push(`height="${posterHeight}"`)
 
   const html =
-    `<div class="bv-yt">`
+    `<div class="bv-yt"${input.authoredAttrs}>`
     + `<img ${imgAttrs.join(' ')}>`
     + `<iframe class="bv-yt-frame" ${iframeAttrs.join(' ')}></iframe>`
     + `</div>`

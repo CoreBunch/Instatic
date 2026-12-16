@@ -1928,4 +1928,28 @@ export const pgMigrations: Migration[] = [
       );
     `,
   },
+  {
+    // Each full publish prunes the site snapshots no active page version
+    // references. Deleting one sets `site_snapshot_id` to null on the older
+    // version rows that pointed at it (`on delete set null`); without this
+    // index every deleted snapshot scanned the whole versions table.
+    id: '047_data_row_versions_site_snapshot_idx',
+    sql: `
+      create index if not exists data_row_versions_site_snapshot_idx
+        on data_row_versions (site_snapshot_id);
+    `,
+  },
+  {
+    id: '048_page_trees',
+    sql: `
+      create table if not exists page_trees (
+        hash text primary key,
+        tree_json jsonb not null,
+        created_at timestamptz not null default now()
+      );
+
+      alter table data_row_versions
+        add column if not exists page_tree_hash text references page_trees(hash);
+    `,
+  },
 ]
