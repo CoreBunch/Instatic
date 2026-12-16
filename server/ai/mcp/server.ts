@@ -165,7 +165,7 @@ export function buildMcpServer(ctx: McpServerContext): Server {
       }
       bridge = browserScope === 'content'
         ? {
-            callBrowser: async (toolName, input, options) => {
+            callBrowser: async (toolName, input) => {
               await authorizeMcpContentTool(
                 ctx.db,
                 ctx.userId,
@@ -176,7 +176,7 @@ export function buildMcpServer(ctx: McpServerContext): Server {
               )
               const current = getEditorBridgeForUser(ctx.userId, browserScope)
               if (!current) throw new Error(NO_WORKSPACE_MESSAGE[browserScope])
-              return current.callBrowser(toolName, input, options)
+              return current.callBrowser(toolName, input)
             },
           }
         : live

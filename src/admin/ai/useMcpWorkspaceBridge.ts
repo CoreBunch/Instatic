@@ -6,7 +6,7 @@
  */
 import { useEffect } from 'react'
 import { Type } from '@core/utils/typeboxHelpers'
-import { MCP_BRIDGE_PING_TOOL, type AiToolOutput } from '@core/ai'
+import type { AiToolOutput } from '@core/ai'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { apiRequest, withAmbientHeaders } from '@core/http'
 import { readNdjsonStream } from './ndjsonStream'
@@ -141,16 +141,10 @@ export async function runMcpWorkspaceBridgeConnection(
       }
 
       if (event.type === 'bridgePing') {
+        // Lease renewal, and the liveness probe behind get_context. Answered
+        // here, by the loop itself: a reply proves the stream AND this
+        // request loop are servicing calls, which is what "connected" means.
         await apiRequest(path, { method: 'POST', body: { bridgeId }, schema: RenewalAckSchema, signal })
-        continue
-      }
-
-      if (event.toolName === MCP_BRIDGE_PING_TOOL) {
-        // Liveness probe from get_context. Answered here, by the loop itself:
-        // a reply proves the stream AND this request loop are servicing calls,
-        // which is what "connected" has to mean. It never reaches the
-        // workspace dispatcher.
-        await postToolResult(bridgeId, event.requestId, { ok: true, data: { alive: true } }, signal)
         continue
       }
 

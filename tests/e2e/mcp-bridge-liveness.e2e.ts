@@ -87,8 +87,8 @@ async function callTool(
   }
 }
 
-function editorState(call: ToolCall): { siteConnected: boolean; contentConnected: boolean; unresponsive: string[] } {
-  return (JSON.parse(call.text) as { editor: { siteConnected: boolean; contentConnected: boolean; unresponsive: string[] } }).editor
+function editorState(call: ToolCall): { siteConnected: boolean; contentConnected: boolean; busy: string[]; unresponsive: string[] } {
+  return (JSON.parse(call.text) as { editor: { siteConnected: boolean; contentConnected: boolean; busy: string[]; unresponsive: string[] } }).editor
 }
 
 test('get_context reflects whether the open Site editor actually answers (AI-014)', async ({ page, request }) => {
@@ -107,6 +107,7 @@ test('get_context reflects whether the open Site editor actually answers (AI-014
   expect(editorState(await callTool(request, token, 'get_context', {}))).toEqual({
     siteConnected: true,
     contentConnected: false,
+    busy: [],
     unresponsive: [],
   })
 
@@ -139,12 +140,13 @@ test('get_context reflects whether the open Site editor actually answers (AI-014
   expect(editorState(wedged)).toEqual({
     siteConnected: false,
     contentConnected: false,
+    busy: [],
     unresponsive: ['site'],
   })
   expect(wedged.ms).toBeGreaterThanOrEqual(2_000)
 
-  // Once the tab answers again the bridge reconnects and the flag recovers.
+  // Once the tab answers again the flag recovers on the same stream.
   await expect.poll(async () => editorState(await callTool(request, token, 'get_context', {})), {
     timeout: 30_000,
-  }).toEqual({ siteConnected: true, contentConnected: false, unresponsive: [] })
+  }).toEqual({ siteConnected: true, contentConnected: false, busy: [], unresponsive: [] })
 })

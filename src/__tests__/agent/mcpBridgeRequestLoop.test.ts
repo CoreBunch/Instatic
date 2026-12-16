@@ -3,11 +3,10 @@
  * bridge. The request loop services relayed tools serially, so a hung
  * dispatcher used to block every later `toolRequest` on the stream until the
  * tab reloaded: each later call timed out server-side while `get_context`
- * kept reporting the workspace as connected. The loop now bounds each tool,
- * answers liveness probes itself, and keeps going.
+ * kept reporting the workspace as connected. The loop now bounds each tool
+ * and keeps going, so it also keeps answering the renewal probe.
  */
 import { afterEach, describe, expect, it } from 'bun:test'
-import { MCP_BRIDGE_PING_TOOL } from '@core/ai'
 import type { AiToolOutput } from '@core/ai'
 import {
   executeMcpBridgeRequest,
@@ -27,17 +26,25 @@ interface PostedResult {
 
 /**
  * Serve one bridge stream carrying `events`, then answer every tool-result
- * POST with 200 and record it. Later connection attempts get 401 so the
+ * and renewal POST with 200 and record it. Later connection attempts get 401 so the
  * caller's loop ends deterministically.
  */
-function stubBridge(events: object[]): { posted: PostedResult[] } {
+function stubBridge(events: object[]): { posted: PostedResult[]; renewals: string[] } {
   const posted: PostedResult[] = []
+  const renewals: string[] = []
   let streamsServed = 0
   globalThis.fetch = (async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (url.startsWith('/admin/api/ai/tool-result')) {
       const body = JSON.parse(String(init?.body)) as PostedResult
       posted.push({ requestId: body.requestId, result: body.result })
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    if (init?.method === 'POST') {
+      renewals.push((JSON.parse(String(init.body)) as { bridgeId: string }).bridgeId)
       return new Response(JSON.stringify({ ok: true }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -50,7 +57,7 @@ function stubBridge(events: object[]): { posted: PostedResult[] } {
       { headers: { 'Content-Type': 'text/event-stream' } },
     )
   }) as typeof fetch
-  return { posted }
+  return { posted, renewals }
 }
 
 const never = () => new Promise<AiToolOutput>(() => {})
@@ -116,26 +123,21 @@ describe('runMcpWorkspaceBridgeConnection', () => {
     expect(posted[1]?.result).toEqual({ ok: true, data: { html: '<p>hi</p>' } })
   })
 
-  it('answers a liveness probe itself without invoking the workspace dispatcher', async () => {
-    const { posted } = stubBridge([
+  it('answers a renewal probe that follows a hung tool', async () => {
+    const { posted, renewals } = stubBridge([
       { type: 'bridgeReady', bridgeId: 'b1' },
-      { type: 'toolRequest', requestId: 'probe', toolName: MCP_BRIDGE_PING_TOOL, input: {} },
+      { type: 'toolRequest', requestId: 'hangs', toolName: 'site_render_snapshot', input: {} },
+      { type: 'bridgePing' },
     ])
-    let dispatches = 0
     const lifecycle = new AbortController()
-    const outcome = await runMcpWorkspaceBridgeConnection(
-      'site',
-      async () => {
-        dispatches += 1
-        return { ok: true }
-      },
-      undefined,
-      lifecycle.signal,
-    )
+    const outcome = await Promise.race([
+      runMcpWorkspaceBridgeConnection('site', never, undefined, lifecycle.signal, { toolDeadlineMs: 30 }),
+      new Promise<'stuck'>((resolve) => setTimeout(() => resolve('stuck'), 1_500)),
+    ])
     lifecycle.abort()
 
     expect(outcome).toBe('transient')
-    expect(dispatches).toBe(0)
-    expect(posted).toEqual([{ requestId: 'probe', result: { ok: true, data: { alive: true } } }])
+    expect(posted.map((p) => p.requestId)).toEqual(['hangs'])
+    expect(renewals).toEqual(['b1'])
   })
 })

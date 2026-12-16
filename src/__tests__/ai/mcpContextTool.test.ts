@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { createCapabilityTestHarness, type CapabilityTestHarness } from '../helpers/capabilityHarness'
 import { contextMcpTools } from '../../../server/ai/mcp/tools/contextTool'
-import { createEditorBridgeStream } from '../../../server/ai/mcp/editorBridge'
+import { createEditorBridgeStream, getEditorBridgeForUser, renewEditorBridge } from '../../../server/ai/mcp/editorBridge'
 import { MAIN_SCOPE } from '../../../server/branches/scope'
-import { resolveBridgeToolResult } from '../../../server/ai/runtime'
 import type { ToolContext } from '../../../server/ai/runtime/types'
-import { MCP_BRIDGE_PING_TOOL } from '@core/ai'
 
 function ctxFor(harness: CapabilityTestHarness): ToolContext {
   return {
@@ -71,27 +69,29 @@ describe('get_context', () => {
   it('reports Site and Content workspace connections independently, from a live probe', async () => {
     const siteCtrl = new AbortController()
     const contentCtrl = new AbortController()
-    const stopSite = answerPings(createEditorBridgeStream('no-editor-user', 'site', siteCtrl.signal))
+    const stopSite = answerPings('site', siteCtrl.signal)
 
     try {
       const siteOnly = (await getContext.handler!({}, ctxFor(harness))) as {
-        editor: { siteConnected: boolean; contentConnected: boolean; unresponsive: string[] }
+        editor: { siteConnected: boolean; contentConnected: boolean; busy: string[]; unresponsive: string[] }
       }
       expect(siteOnly.editor).toEqual({
         siteConnected: true,
         contentConnected: false,
+        busy: [],
         unresponsive: [],
       })
 
-      const stopContent = answerPings(createEditorBridgeStream('no-editor-user', 'content', contentCtrl.signal))
+      const stopContent = answerPings('content', contentCtrl.signal)
       try {
         const both = (await getContext.handler!({}, ctxFor(harness))) as {
-          editor: { siteConnected: boolean; contentConnected: boolean; unresponsive: string[] }
+          editor: { siteConnected: boolean; contentConnected: boolean; busy: string[]; unresponsive: string[] }
         }
         expect(both.editor).toEqual({
           siteConnected: true,
           contentConnected: true,
-          unresponsive: [],
+          busy: [],
+        unresponsive: [],
         })
       } finally {
         stopContent()
@@ -112,25 +112,47 @@ describe('get_context', () => {
     createEditorBridgeStream('no-editor-user', 'site', siteCtrl.signal)
     try {
       const out = (await getContext.handler!({}, ctxFor(harness))) as {
-        editor: { siteConnected: boolean; contentConnected: boolean; unresponsive: string[] }
+        editor: { siteConnected: boolean; contentConnected: boolean; busy: string[]; unresponsive: string[] }
       }
       expect(out.editor).toEqual({
         siteConnected: false,
         contentConnected: false,
+        busy: [],
         unresponsive: ['site'],
       })
     } finally {
       siteCtrl.abort()
     }
   }, 10_000)
+
+  it('reports a workspace that is running a relayed tool as connected and busy, without waiting on it', async () => {
+    const siteCtrl = new AbortController()
+    const stopSite = answerPings('site', siteCtrl.signal)
+    try {
+      const running = getEditorBridgeForUser('no-editor-user', 'site')!.callBrowser('site_insert_html', {})
+      running.catch(() => {})
+      const out = (await getContext.handler!({}, ctxFor(harness))) as {
+        editor: { siteConnected: boolean; contentConnected: boolean; busy: string[]; unresponsive: string[] }
+      }
+      expect(out.editor).toEqual({
+        siteConnected: true,
+        contentConnected: false,
+        busy: ['site'],
+        unresponsive: [],
+      })
+    } finally {
+      stopSite()
+      siteCtrl.abort()
+    }
+  }, 2_000)
 })
 
 /**
  * Consume a bridge stream the way an open workspace does and answer liveness
  * probes, so the probe round-trip is real. Returns a stop function.
  */
-function answerPings(stream: ReadableStream<Uint8Array>): () => void {
-  const reader = stream.getReader()
+function answerPings(scope: 'site' | 'content', signal: AbortSignal): () => void {
+  const reader = createEditorBridgeStream('no-editor-user', scope, signal)!.getReader()
   const decoder = new TextDecoder()
   let bridgeId = ''
   let stopped = false
@@ -146,11 +168,9 @@ function answerPings(stream: ReadableStream<Uint8Array>): () => void {
         for (const line of lines) {
           const trimmed = line.trim()
           if (!trimmed) continue
-          const event = JSON.parse(trimmed) as { type: string; bridgeId?: string; requestId?: string; toolName?: string }
+          const event = JSON.parse(trimmed) as { type: string; bridgeId?: string }
           if (event.type === 'bridgeReady') bridgeId = event.bridgeId ?? ''
-          if (event.type === 'toolRequest' && event.toolName === MCP_BRIDGE_PING_TOOL) {
-            resolveBridgeToolResult(bridgeId, event.requestId ?? '', { ok: true, data: { alive: true } })
-          }
+          if (event.type === 'bridgePing') renewEditorBridge('no-editor-user', scope, bridgeId)
         }
       }
     } catch {
