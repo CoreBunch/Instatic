@@ -4,7 +4,7 @@
  * Split into four modules by responsibility:
  *
  *   shared.ts   — shared mapper helpers (userRefAt, join-column types)
- *   versions.ts — version-number allocation for data_row_versions
+ *   versions.ts — version history: number allocation, stored page trees, list + restore content
  *   tables.ts   — data_tables CRUD
  *   rows/       — data_rows repository, split by responsibility (read, search,
  *                 filter, mutations, bulk, schedule, import); see rows/index.ts
@@ -25,6 +25,7 @@ export {
   getDataTableBySlug,
   createDataTable,
   updateDataTable,
+  appendDataTableFields,
   softDeleteDataTable,
   restoreDataTable,
 } from './tables'
@@ -39,12 +40,14 @@ export {
   getDataRow,
   getDataRowMany,
   getDataRowBySlug,
+  nextFreeDataRowSlug,
   countDataRows,
   listDataAuthorOptions,
   createDataRow,
   createDataRowMany,
   saveDataRowDraft,
   upsertDataRowDraft,
+  findDataRowSlot,
   updateDataRowDraftCells,
   saveDataRowDraftMany,
   softDeleteDataRow,
@@ -67,8 +70,11 @@ export {
 } from './publish'
 
 export {
+  backfillVersionPageTrees,
   nextDataRowVersionNumber,
   listDataRowVersions,
   getDataRowVersion,
-  type DataRowVersionSummary,
+  parseStoredPageTree,
+  storePageTree,
+  versionCellsOf,
 } from './versions'

@@ -50,6 +50,7 @@ import { parseHtml } from './parseHtml'
 import { stripUnsafe, collectStyleCss } from './stripUnsafe'
 import type { StripReport } from './stripUnsafe'
 import { harvestInlineStyles } from './inlineStyle'
+import { inlineSvgSpriteReferences, type SvgSpriteLoader } from './svgSprites'
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -101,6 +102,11 @@ export interface ImportResult extends WalkResult {
    * rules to the global class registry / Selectors panel.
    */
   styleCss: string
+  /**
+   * `<use href>` values inside inline SVG that pointed at nothing the import
+   * could read (a missing sprite file or id). Those icons publish empty.
+   */
+  unresolvedSvgRefs: string[]
 }
 
 // ---------------------------------------------------------------------------
@@ -111,6 +117,15 @@ export interface ImportResult extends WalkResult {
 // global (it runs in the browser bundle and under the happy-dom test polyfill).
 const ELEMENT_NODE = 1
 const TEXT_NODE = 3
+
+/**
+ * Phrasing elements that render inline by default, so whitespace at their
+ * edges is a visible word boundary (`<strong>Focus: </strong>Text`).
+ */
+const INLINE_TEXT_TAGS = new Set([
+  'a', 'abbr', 'b', 'bdi', 'bdo', 'cite', 'code', 'data', 'dfn', 'em', 'i', 'kbd', 'label',
+  'mark', 'q', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var',
+])
 const HTML_ATTRIBUTE_MODULES = new Set([
   'base.container',
   'base.text',
@@ -120,15 +135,32 @@ const HTML_ATTRIBUTE_MODULES = new Set([
   // A form is the anchor an authored progressive-enhancement script binds to,
   // so its safe data-* / ARIA attributes have to survive import like any other
   // element's. Without this the hooks silently vanish and the script no-ops.
+  // Its controls carry the same hooks plus native attributes the modules do
+  // not model (`inputmode`, `step`, `aria-describedby`), so they keep theirs too.
   'base.form',
+  'base.label',
+  'base.input',
+  'base.textarea',
+  'base.select',
+  'base.option',
+  'base.option-group',
+  'base.checkbox',
+  'base.radio',
+  'base.submit',
 ])
 
+// `rel` is deliberately absent from the anchor modules: base.link and
+// base.button only ever generate the security rel for `target="_blank"`, so a
+// source-declared `rel` (nofollow, sponsored, next/prev, …) has no other home
+// and would be lost outright. It stays in the bag and the modules merge it
+// with the security rel at render time (`anchorHtmlAttributes`).
 const MODULE_GENERATED_ATTRIBUTE_NAMES: Record<string, readonly string[]> = {
-  'base.button': ['aria-disabled', 'disabled', 'href', 'rel', 'target', 'type'],
+  'base.button': ['aria-disabled', 'disabled', 'href', 'target', 'type'],
   'base.form': [
     'action',
     'data-instatic-form-id',
     'data-instatic-form-mode',
+    'data-instatic-pair-form',
     'data-instatic-success-message',
     'data-instatic-success-redirect',
     'data-instatic-target-table',
@@ -146,7 +178,31 @@ const MODULE_GENERATED_ATTRIBUTE_NAMES: Record<string, readonly string[]> = {
     'style',
     'width',
   ],
-  'base.link': ['href', 'rel', 'target'],
+  'base.link': ['href', 'target'],
+  'base.label': ['for'],
+  'base.input': [
+    'autocomplete',
+    'disabled',
+    'id',
+    'max',
+    'maxlength',
+    'min',
+    'minlength',
+    'name',
+    'pattern',
+    'placeholder',
+    'readonly',
+    'required',
+    'type',
+    'value',
+  ],
+  'base.textarea': ['disabled', 'id', 'maxlength', 'minlength', 'name', 'placeholder', 'readonly', 'required', 'rows'],
+  'base.select': ['disabled', 'id', 'multiple', 'name', 'required'],
+  'base.option': ['disabled', 'label', 'selected', 'value'],
+  'base.option-group': ['disabled', 'label'],
+  'base.checkbox': ['checked', 'disabled', 'id', 'name', 'required', 'type', 'value'],
+  'base.radio': ['checked', 'disabled', 'id', 'name', 'required', 'type', 'value'],
+  'base.submit': ['disabled', 'form', 'name', 'type', 'value'],
 }
 
 /**
@@ -274,20 +330,32 @@ function mapChildNodes(parent: Element, ctx: WalkContext): string[] {
   //     between block elements → dropped,
   //   - a whitespace-only node WITHOUT a newline = a significant inline space
   //     (e.g. `</span> <span>`) → kept as one space,
+  //   - a space at an inline element's edge (`<strong>Focus: </strong>Text`) →
+  //     moved onto the neighbouring text, since the element's own text is trimmed,
   //   - leading/trailing space at the block's edges is insignificant → trimmed.
   // This keeps inline spacing intact (`Bold <strong>word</strong> here` →
   // "Bold word here") while not surfacing stray indentation in text fields.
   const items: ChildItem[] = []
   for (const child of Array.from(parent.childNodes)) {
     if (child.nodeType === ELEMENT_NODE) {
-      items.push({ kind: 'el', el: child as Element })
+      const el = child as Element
+      if (!INLINE_TEXT_TAGS.has(el.tagName.toLowerCase())) {
+        items.push({ kind: 'el', el })
+        continue
+      }
+      // Without this, `<strong>Focus: </strong>Text` would read "Focus:Text".
+      if (hasEdgeSpace(el, 'start')) pushText(items, ' ')
+      items.push({ kind: 'el', el })
+      // A blank element (`<span> </span>`) is one space, already pushed above.
+      const blank = el.children.length === 0 && !/\S/.test(el.textContent ?? '')
+      if (!blank && hasEdgeSpace(el, 'end')) pushText(items, ' ')
     } else if (child.nodeType === TEXT_NODE) {
       const raw = child.textContent ?? ''
       if (/^\s*$/.test(raw)) {
         if (/[\n\r]/.test(raw)) continue // indentation between block tags
-        items.push({ kind: 'text', text: ' ' }) // significant inline space
+        pushText(items, ' ') // significant inline space
       } else {
-        items.push({ kind: 'text', text: raw.replace(/\s+/g, ' ') })
+        pushText(items, raw.replace(/\s+/g, ' '))
       }
     }
   }
@@ -312,6 +380,46 @@ function mapChildNodes(parent: Element, ctx: WalkContext): string[] {
     }
   }
   return childIds
+}
+
+/**
+ * Whether the content at one edge of an inline element starts (or ends) with
+ * whitespace — i.e. the nearest text on that side, not the element's whole
+ * `textContent`. Content with no text of its own (`<img>`, `<svg>`, `<br>`)
+ * sits between that whitespace and the edge, so `<a>Brand <svg/></a>Next`
+ * has no space at the `</a>` boundary.
+ */
+function hasEdgeSpace(el: Element, edge: 'start' | 'end'): boolean {
+  const children = Array.from(el.childNodes)
+  if (edge === 'end') children.reverse()
+  for (const child of children) {
+    if (child.nodeType === TEXT_NODE) {
+      const raw = child.textContent ?? ''
+      if (raw.length === 0) continue
+      return /\s/.test(edge === 'start' ? raw[0]! : raw[raw.length - 1]!)
+    }
+    if (child.nodeType !== ELEMENT_NODE) continue
+    const childEl = child as Element
+    if (!INLINE_TEXT_TAGS.has(childEl.tagName.toLowerCase()) && !/\S/.test(childEl.textContent ?? '')) {
+      return false // textless content (image, icon, line break) owns this edge
+    }
+    return hasEdgeSpace(childEl, edge)
+  }
+  return false
+}
+
+/**
+ * Append collapsed text to `items`, merging it into a preceding text item so a
+ * boundary space and the text after it become one node, and two spaces never
+ * stack up at the same boundary.
+ */
+function pushText(items: ChildItem[], text: string): void {
+  const last = items[items.length - 1]
+  if (last?.kind === 'text') {
+    items[items.length - 1] = { kind: 'text', text: (last.text + text).replace(/ {2,}/g, ' ') }
+  } else {
+    items.push({ kind: 'text', text })
+  }
 }
 
 /**
@@ -433,12 +541,24 @@ export function walkAndMap(
  * raw `<style>` CSS, so callers can parse the CSS into registry rules and
  * surface a "Stripped: N scripts, M handlers" toast.
  */
-export function importHtml(source: string): ImportResult {
-  const doc = parseHtml(source)
+export function importHtml(source: string, options: ImportHtmlOptions = {}): ImportResult {
+  const doc = (options.parseDocument ?? parseHtml)(source)
+  // Sprite `<use>`s become real shapes before anything reads the SVG markup.
+  const unresolvedSvgRefs = inlineSvgSpriteReferences(doc, options.loadSvgSprite)
   // Harvest inline styles + <style> CSS before stripUnsafe drops them.
   const inlineStyles = harvestInlineStyles(doc)
   const styleCss = collectStyleCss(doc)
   const stripped = stripUnsafe(doc)
   const fragment = walkAndMap(doc, inlineStyles)
-  return { ...fragment, stripped, styleCss }
+  return { ...fragment, stripped, styleCss, unresolvedSvgRefs }
+}
+
+export interface ImportHtmlOptions {
+  parseDocument?: (source: string) => Document
+  /**
+   * Reads an external SVG sprite (`<use href="icons.svg#id">`, the part before
+   * `#`) so its symbols can be copied inline. Without it, only same-page
+   * `#id` references resolve. See `svgSprites.ts`.
+   */
+  loadSvgSprite?: SvgSpriteLoader
 }

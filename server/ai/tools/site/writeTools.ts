@@ -44,6 +44,7 @@ import {
   RenamePageInputSchema,
   DuplicatePageInputSchema,
   SetPageTemplateInputSchema,
+  SetPageSeoInputSchema,
   ClearPageTemplateInputSchema,
   SetColorTokensInputSchema,
   SetFontTokensInputSchema,
@@ -85,7 +86,7 @@ const insertHtmlTool: AiTool = {
   execution: 'browser',
   requiredCapabilities: SITE_STRUCTURE_CAPS,
   description:
-    'Insert semantic HTML as a subtree of editable nodes under an existing parent. Write structure as HTML (<section>, <h1>, <a>, <button>, <img>, <ul>, ...) and style it with CSS in the same call: put a <style> block in the HTML and/or class= attributes. Custom importer markers: <instatic-loop data-source-id="…" ...> creates a real Loop node (call site_list_loop_sources first for source/table ids and {currentEntry.*} tokens; never place the loop inside a <table>, <tbody> or <tr> — HTML parsing moves it out of the table and leaves its rows behind, publishing one blank row. Wrap the whole <table> in the loop, or use a list); <instatic-outlet data-tag="div"> creates a neutral template content outlet. On PAGE routes the outlet element is not rendered at all — the page content is spliced in at its position — so wrap the outlet in <main> yourself if pages should have a main landmark. data-tag only takes effect on ENTRY routes, where the outlet stays and wraps the entry body (use data-custom-tag for a safe custom element). The importer parses every rule — a bare `.foo {}` selector becomes a reusable Selectors-panel class bound to class="foo"; any other selector (`.hero a`, `a:hover`, `nav > li`) becomes an ambient rule. Inline style= attributes land on the node\'s inline styles. To author or edit CSS on its own — pseudo/hover/descendant selectors, or restyling existing rules — use the dedicated site_apply_css tool instead (site_insert_html is for inserting structure). Returns `nodeIds` (the inserted roots) and `created` — every inserted node as { id, moduleId, classes } — so you can target a nested node (e.g. the wrapper you just added) without re-reading the whole tree.',
+    'Insert semantic HTML as a subtree of editable nodes under an existing parent. Write structure as HTML (<section>, <h1>, <a>, <button>, <img>, <ul>, ...) and style it with CSS in the same call: put a <style> block in the HTML and/or class= attributes. Custom importer markers: <instatic-loop data-source-id="…" ...> creates a real Loop node (call site_list_loop_sources first for source/table ids and {currentEntry.*} tokens; never place the loop inside a <table>, <tbody> or <tr> — HTML parsing moves it out of the table and leaves its rows behind, publishing one blank row. Wrap the whole <table> in the loop, or use a list); <instatic-outlet data-tag="div"> creates a neutral template content outlet. On PAGE routes an unstyled outlet element is not rendered — the page content is spliced in at its position — so wrap the outlet in <main> yourself if pages should have a main landmark (an outlet with its own class, style or attribute is rendered as its tag around the page content). data-tag only takes effect on ENTRY routes, where the outlet stays and wraps the entry body (use data-custom-tag for a safe custom element). The importer parses every rule — a bare `.foo {}` selector becomes a reusable Selectors-panel class bound to class="foo"; any other selector (`.hero a`, `a:hover`, `nav > li`) becomes an ambient rule. Inline style= attributes land on the node\'s inline styles. To author or edit CSS on its own — pseudo/hover/descendant selectors, or restyling existing rules — use the dedicated site_apply_css tool instead (site_insert_html is for inserting structure). Returns `nodeIds` (the inserted roots) and `created` — every inserted node as { id, moduleId, classes } — so you can target a nested node (e.g. the wrapper you just added) without re-reading the whole tree.',
   inputSchema: InsertHtmlInputSchema,
 }
 
@@ -314,6 +315,16 @@ const duplicatePageTool: AiTool = {
   inputSchema: DuplicatePageInputSchema,
 }
 
+const setPageSeoTool: AiTool = {
+  name: 'site_set_page_seo',
+  scope: 'site',
+  execution: 'browser',
+  requiredCapabilities: SITE_STRUCTURE_CAPS,
+  description:
+    "Replace a page's <head> settings (`seo`): title override, description, canonical, robots, colorScheme, themeColors [{color, media?}], favicon {href, type?}, openGraph {type,url,siteName,title,description,image,imageAlt}, twitter {card,site,creator,title,description,image}, meta [{attribute:'name'|'property', name, content}] for extra tags, links [{rel, href, type?, title?, hreflang?, media?, sizes?, as?, crossorigin?}] (rel: alternate, preload, prefetch, preconnect, dns-prefetch, icon, apple-touch-icon, mask-icon, manifest, author, license, me, help, search), and jsonLd (array of JSON-LD text blocks). Pass the COMPLETE object: it replaces the page's current settings (read them from site_list_documents `seo`); `null` clears them. Empty title/description fall back to the site settings. On a post-type template the object is a pattern for every entry: text, URL and JSON-LD values accept {currentEntry.*} tokens, the entry's own SEO title/description win, a canonical without a token becomes each entry's permalink, and robots applies to all entries. Templates override global head settings for their matching routes. Page fields override template fields. Use {page.title} | {site.name} for a shared title pattern.",
+  inputSchema: SetPageSeoInputSchema,
+}
+
 // ---------------------------------------------------------------------------
 // Template write tools — convert a page to/from a CMS template.
 //
@@ -368,7 +379,7 @@ const setFontTokensTool: AiTool = {
   execution: 'browser',
   requiredCapabilities: SITE_STYLE_CAPS,
   description:
-    'Create or update FONT tokens — named typefaces referenced as `var(--<variable>)`. Pass `googleFamily` (e.g. "Inter") to install a new Google web font (downloads the files, then binds the token to it); `variants` defaults to ["400","700"] and `subsets` to ["latin"]. Pass `familyId` to reference an already-installed family. Pass neither for a fallback-only/system token. Create-or-update is keyed by `variable` (defaults from `name`). Prefer exactly one of `googleFamily` or `familyId`; if both are sent, `googleFamily` wins and the stale `familyId` is ignored.',
+    'Create or update FONT tokens — named typefaces referenced as `var(--<variable>)`. Pass `googleFamily` (e.g. "Inter") to install a new Google web font (downloads the files, then binds the token to it); `variants` defaults to ["400","700"] and `subsets` to ["latin"]. Pass `familyId` to reference an already-installed family. Pass neither for a fallback-only/system token. Create-or-update is keyed by `variable` (defaults from `name`). Prefer the role variables `font-heading`, `font-body` and `font-mono`: new sites start with them as fallback-only system stacks, so setting a typeface means updating the role token. Prefer exactly one of `googleFamily` or `familyId`; if both are sent, `googleFamily` wins and the stale `familyId` is ignored.',
   inputSchema: SetFontTokensInputSchema,
 }
 
@@ -431,6 +442,7 @@ export const siteWriteTools: AiTool[] = [
   addPageTool,
   deletePageTool,
   renamePageTool,
+  setPageSeoTool,
   duplicatePageTool,
   setPageTemplateTool,
   clearPageTemplateTool,

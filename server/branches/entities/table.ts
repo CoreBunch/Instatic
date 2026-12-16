@@ -14,8 +14,10 @@ import {
   updateDataTable,
 } from '../../repositories/data'
 import { parseContent } from '../contentHash'
-import { fieldChanges, schemaDiff } from '../changeDetail'
+import { fieldChanges } from '../fieldChanges'
+import { schemaDiff } from '../changeDetail'
 import { MergeApplyError, type BranchEntityAdapter, type BranchEntityOf } from './adapter'
+import { isUniqueViolation } from '../../db/errors'
 
 const TableContentSchema = Type.Object({
   name: Type.String(),
@@ -104,7 +106,18 @@ export const tableAdapter: BranchEntityAdapter<'table', TableContent> = {
       updatedByUserId: ctx.actorUserId,
     }
     if (await getDataTable(tx, scope, target.logicalId)) {
-      await updateDataTable(tx, scope, target.logicalId, settings)
+      try {
+        await updateDataTable(tx, scope, target.logicalId, settings)
+      } catch (err) {
+        // Another table on this side holds the slug (two tables swapping
+        // slugs in one merge): a conflict the people merging resolve, not a
+        // server error. The whole merge transaction rolls back.
+        if (!isUniqueViolation(err)) throw err
+        throw new MergeApplyError(
+          target.key,
+          `The table "${target.label}" cannot take the slug "${content.slug}": another table on ${scope.branchId} uses it`,
+        )
+      }
       return
     }
     // A table this side had deleted comes back with the incoming settings.
@@ -118,18 +131,24 @@ export const tableAdapter: BranchEntityAdapter<'table', TableContent> = {
   },
 
   async copy(source, to) {
-    // The physical key is minted per row in TS (the single scheme).
+    // The physical key is minted per row in TS (the single scheme). Every
+    // other column is carried as-is — including `created_by_plugin_id`, which
+    // is ownership rather than content: the `@own-created` contentAccess
+    // marker resolves against it, so a copy without it would hold a table
+    // that no longer belongs to the plugin that made it.
     const from = source.scope
     for (const table of await source.tables()) {
       await source.db`
         insert into data_tables (
           id, branch_id, name, slug, kind, route_base, singular_label,
           plural_label, primary_field_id, fields_json, system,
-          created_by_user_id, updated_by_user_id, created_at, updated_at
+          created_by_user_id, created_by_plugin_id, updated_by_user_id,
+          created_at, updated_at
         )
         select ${physicalId(to.branchId, table.id)}, ${to.branchId}, name, slug, kind, route_base,
                singular_label, plural_label, primary_field_id, fields_json, system,
-               created_by_user_id, updated_by_user_id, created_at, updated_at
+               created_by_user_id, created_by_plugin_id, updated_by_user_id,
+               created_at, updated_at
         from data_tables
         where id = ${physicalId(from.branchId, table.id)}
       `

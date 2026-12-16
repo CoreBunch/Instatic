@@ -10,6 +10,7 @@
  * these helpers.
  */
 import type { PageNode } from '@core/page-tree'
+import { normalizeHtmlAttributes, resolveHtmlTag } from '@core/htmlAttributes'
 
 type Nodes = Record<string, PageNode>
 
@@ -41,4 +42,46 @@ export function subtreeHasOutlet(nodes: Nodes, rootId: string): boolean {
   if (!root) return false
   if (root.moduleId === 'base.outlet') return true
   return root.children.some((childId) => subtreeHasOutlet(nodes, childId))
+}
+
+/**
+ * Whether a spliced outlet keeps its own element around the content it hosts.
+ *
+ * On a page route (and for an outer template on an entry route) the composer
+ * puts the matched content where the outlet was. An outlet the author left
+ * untouched simply disappears, so templates that wrap the outlet in their own
+ * `<main>` publish exactly as before. Once the author gives the outlet a class,
+ * an inline style or an HTML attribute, it is published as an element (its
+ * chosen tag) around the content, so what they styled is on the page.
+ */
+export function outletWrapsContent(outlet: PageNode): boolean {
+  return (outlet.classIds?.length ?? 0) > 0
+    || Object.keys(outlet.inlineStyles ?? {}).length > 0
+    || Object.keys(normalizeHtmlAttributes(outlet.props.htmlAttributes)).length > 0
+}
+
+/**
+ * The element a styled outlet becomes once content is spliced into it: a
+ * `base.container` with the outlet's id, tag, classes, inline styles and
+ * attributes, holding `children`. The outlet's own `html` binding and its
+ * `data-instatic-content-region` marker are left behind: they belong to the
+ * entry body the outlet renders on an entry route, not to spliced content.
+ */
+export function outletWrapperNode(outlet: PageNode, children: string[]): PageNode {
+  const { tag, customTag, htmlAttributes } = outlet.props
+  const wrapper: PageNode = {
+    id: outlet.id,
+    moduleId: 'base.container',
+    props: {
+      tag: resolveHtmlTag(tag, customTag),
+      customTag: '',
+      htmlAttributes: normalizeHtmlAttributes(htmlAttributes),
+    },
+    classIds: [...(outlet.classIds ?? [])],
+    breakpointOverrides: {},
+    ...(outlet.inlineStyles ? { inlineStyles: { ...outlet.inlineStyles } } : {}),
+    ...(outlet.parentId !== undefined ? { parentId: outlet.parentId } : {}),
+    children,
+  }
+  return wrapper
 }

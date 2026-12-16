@@ -6,13 +6,21 @@
  *   - The `cms.content.*` permission grant is enforced CENTRALLY in
  *     apiDispatch.ts (driven by `TARGET_PERMISSIONS`) before any handler runs,
  *     so every content target carries a `cms.content.*` permission in the map.
- *   - Every per-table handler (anything that takes a `tableSlug` arg) still
- *     calls `assertContentTableAccess` for the targeted slug + mode — the
- *     per-table check the central permission gate cannot express.
+ *   - Every handler still decides per table, with the mode NAMED, which the
+ *     central permission gate cannot express. One check,
+ *     `pluginHasContentTableAccess` (grant and mode), reached directly (answer
+ *     as if the table were not there, or leave it out of a list), through
+ *     `tableFor` (one refusal for a missing and a forbidden table) or, for
+ *     page trees, through `assertTreeReach`. An entry matches by slug or via the `@own-created`
+ *     marker (resolved against the table's `createdByPluginId`). There is no
+ *     mode-less "has any access" helper.
+ *   - `cms.content.tables.create` records the creating plugin on the table
+ *     row — the durable fact the `@own-created` marker resolves against.
  *
  * The matrix of (permission, mode) per handler is documented in the handler
  * header comment; this test enforces presence of the central pairing + the
- * per-table helper — finer-grained mode coverage is in the per-handler tests.
+ * per-table helper — finer-grained mode coverage is in the per-handler tests
+ * (`server/plugins/host/registry.test.ts`, `.../handlers/content.test.ts`).
  */
 
 import { describe, expect, it } from 'bun:test'
@@ -62,31 +70,52 @@ describe('plugin content handlers — access enforced', () => {
     }
   })
 
-  it('every per-table handler also calls assertContentTableAccess', async () => {
-    const source = await read('server/plugins/host/handlers/content.ts')
+  it('every content handler decides access per table, with the mode named', async () => {
+    const source = [
+      await read('server/plugins/host/handlers/content.ts'),
+      await read('server/plugins/host/handlers/contentTree.ts'),
+    ].join('\n')
     const handlers = extractContentHandlers(source)
+    expect(handlers.length).toBeGreaterThan(18)
+    // The mode-less helper is gone and stays gone.
+    expect(source).not.toContain('hasContentTableAccess(entry.manifest')
+    expect(await read('server/plugins/host/registry.ts')).not.toContain('export function hasContentTableAccess')
 
-    // Per-table handlers are everything whose first argv unpacks a
-    // tableSlug or operates on entries / tree of a specific table.
-    // Cross-table handlers (List on tables, search, republishAll) are
-    // intentionally allowlisted — their authorization model differs.
-    const crossTableAllowlist = new Set([
-      'handleContentTablesList',     // intersects with allowlist itself
-      'handleContentTablesCreate',   // gated by cms.content.tables.manage
-      'handleContentRepublishAll',   // operates on all published pages
-      'handleContentSearch',         // intersects with allowlist itself
-      'handleContentSnapshot',       // looks up table from rowId, then asserts
-      'handleContentTreeRead',       // looks up table from rowId, then asserts
-      'handleContentTreeMutate',     // looks up table from rowId, then asserts
-      'handleContentTreeReplace',    // looks up table from rowId, then asserts
+    // The two handlers with no table to decide for.
+    const noTable = new Set([
+      'handleContentTablesCreate',   // gated by cms.content.tables.manage; names a NEW table
+      'handleContentRepublishAll',   // re-renders published pages; audience decided per page
     ])
-
+    const MODE = `(?:\\[?'(?:read|write|publish|delete)')`
+    const decides = new RegExp(
+      `tableFor\\(\\w+, \\w+, \\w+, ${MODE}` +
+        `|pluginHasContentTableAccess\\(\\w+, \\w+, ${MODE}` +
+        `|assertTreeReach\\(\\w+, \\w+, \\w+, \\w+, ${MODE}`,
+    )
+    // One check, one place: the handlers do not carry a second one.
+    expect(source).not.toContain('assertContentTableAccess')
+    expect(await read('server/plugins/host/registry.ts')).not.toContain('export function assertContentTableAccess')
     for (const { name, body } of handlers) {
-      if (crossTableAllowlist.has(name)) continue
-      expect(
-        body.includes('assertContentTableAccess('),
-        `Per-table handler "${name}" must call assertContentTableAccess`,
-      ).toBe(true)
+      if (noTable.has(name)) continue
+      expect(decides.test(body), `Handler "${name}" must decide table access with a named mode`).toBe(true)
     }
+  })
+
+  it('tables.create records the creating plugin; the marker resolves against it', async () => {
+    // The `@own-created` contentAccess marker is only sound if BOTH halves
+    // hold: the create handler stamps the host-authenticated plugin id on
+    // the table row, and the registry matcher resolves the marker against
+    // that stored creator (never against the slug).
+    const source = await read('server/plugins/host/handlers/content.ts')
+    const create = extractContentHandlers(source).find((h) => h.name === 'handleContentTablesCreate')
+    expect(create, 'handleContentTablesCreate must exist').toBeDefined()
+    expect(
+      create?.body.includes('createdByPluginId: msg.pluginId'),
+      'handleContentTablesCreate must record the caller as createdByPluginId',
+    ).toBe(true)
+
+    const registry = await read('server/plugins/host/registry.ts')
+    expect(registry).toContain('OWN_CREATED_TABLES_MARKER')
+    expect(registry).toContain('table.createdByPluginId === manifest.id')
   })
 })
