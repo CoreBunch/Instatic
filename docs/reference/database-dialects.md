@@ -237,8 +237,11 @@ new generations. The command leaves drafts, versions and published output intact
 
    Prefer explicit IDs. Reset discards any state present only in the selected
    blobs, including undo tombstones. To clear **every branch**, use
-   `bun run collab:reset --all` with no other arguments. Missing blobs are
-   harmless, so you can repeat the command.
+   `bun run collab:reset --all` with no other arguments. The command prints
+   how many stored documents it removed and names every requested ID that had
+   none, so a mistyped ID is visible. Missing blobs are harmless, so you can
+   repeat the command. A SQLite URL must point at an existing database file;
+   the command never creates one.
 4. On failure, keep the app stopped until the reset succeeds. After success,
    restart, reopen the editor, verify the imported values and republish as needed.
 

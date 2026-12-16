@@ -1,4 +1,8 @@
-import { expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
+import { existsSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { MAIN_SITE_DOC_ID, metaMap, projectPageDoc, shellMap } from '@core/collab'
 import { createCollabRelay } from '../../../server/collab/relay'
 import { parseResetArgs, resetCollabDocuments } from '../../../server/collab/reset'
@@ -6,6 +10,8 @@ import {
   getCollabDocumentState,
   putCollabDocumentState,
 } from '../../../server/repositories/collabDocuments'
+import { createDbClient } from '../../../server/db'
+import { runMigrations } from '../../../server/db/runMigrations'
 import { createCapabilityTestHarness } from '../helpers/capabilityHarness'
 
 it('deduplicates exact IDs including logical IDs with colons', () => {
@@ -92,4 +98,70 @@ it('reseeds offline SQL edits with new generations only for the selected documen
   } finally {
     await harness.cleanup()
   }
+})
+
+it('reports which requested documents were stored', async () => {
+  const harness = await createCapabilityTestHarness()
+  const { db } = harness
+  try {
+    await putCollabDocumentState(db, 'site:main', new Uint8Array([1]), 'g1')
+    await putCollabDocumentState(db, 'page:main:a', new Uint8Array([1]), 'g2')
+    expect(await resetCollabDocuments(db, ['site:main', 'page:main:typo'])).toEqual({
+      removed: ['site:main'],
+      notStored: ['page:main:typo'],
+    })
+    expect(await resetCollabDocuments(db, 'all')).toEqual({ removed: ['page:main:a'], notStored: [] })
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+describe('collab:reset command', () => {
+  const entry = join(import.meta.dir, '../../../server/collab/reset.ts')
+
+  async function run(args: string[], databaseUrl: string | undefined) {
+    const env: Record<string, string | undefined> = { ...process.env, DATABASE_URL: databaseUrl }
+    if (databaseUrl === undefined) delete env['DATABASE_URL']
+    const proc = Bun.spawn(['bun', 'run', entry, ...args], { env, cwd: dirname(entry), stderr: 'pipe', stdout: 'pipe' })
+    const stderr = await new Response(proc.stderr).text()
+    return { code: await proc.exited, stderr }
+  }
+
+  it('removes only the named documents from the database it is pointed at', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'collab-reset-'))
+    const file = join(dir, 'site.db')
+    try {
+      const { db, migrations } = createDbClient(`sqlite:${file}`)
+      await runMigrations(db, migrations)
+      await putCollabDocumentState(db, 'site:main', new Uint8Array([1]), 'g1')
+      await putCollabDocumentState(db, 'page:main:a', new Uint8Array([1]), 'g2')
+      await db.close()
+
+      const result = await run(['page:main:a', 'page:main:typo'], `sqlite:${file}`)
+      expect(result.code).toBe(0)
+      expect(result.stderr).toContain('removed 1 stored document(s)')
+      expect(result.stderr).toContain('no stored document for page:main:typo')
+
+      const reopened = createDbClient(`sqlite:${file}`).db
+      expect((await reopened`select doc_id from collab_documents`).rows).toEqual([{ doc_id: 'site:main' }])
+      await reopened.close()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to run without a target, without a database, or against a missing SQLite file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'collab-reset-'))
+    const missing = join(dir, 'typo.db')
+    try {
+      expect((await run([], `sqlite:${missing}`)).code).toBe(1)
+      expect((await run(['--all'], undefined)).code).toBe(1)
+      const result = await run(['--all'], `sqlite:${missing}`)
+      expect(result.code).toBe(1)
+      expect(result.stderr).toContain('No SQLite database')
+      expect(existsSync(missing)).toBe(false)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })
