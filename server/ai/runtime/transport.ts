@@ -129,7 +129,7 @@ export function createBridge(
   }
 
   const bridge: AiBrowserBridge = {
-    callBrowser(toolName, input) {
+    callBrowser(toolName, input, callOptions) {
       if (destroyed) {
         return Promise.reject(new Error('AI chat stream ended before tool result arrived.'))
       }
@@ -156,7 +156,7 @@ export function createBridge(
           started = true
           timer = setTimeout(
             () => settle(new Error(`Browser tool "${toolName}" result timed out.`)),
-            timeoutMs,
+            callOptions?.timeoutMs ?? timeoutMs,
           )
           emit({ type: 'toolRequest', requestId, toolName, input })
         }
