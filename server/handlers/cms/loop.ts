@@ -212,8 +212,8 @@ export async function handleLoopRequest(
   // Media assets for the appended items, collected the way the publish-time
   // render collected them for page 1: from the loop body's props, from the
   // entry the route is rendering (a body can bind to `parentEntry`), and from
-  // the items themselves. Media bindings resolve through this map and image
-  // modules keep their srcset and alt text on every later page.
+  // the items themselves. Image modules keep their srcset, alt text and
+  // intrinsic size on every later page.
   const entryStack = composed?.entryStack ?? []
   const mediaAssets = await prefetchMediaAssets(containingPage, site, registry, ctx.db, {
     templateContext: { entryStack },
@@ -227,7 +227,6 @@ export async function handleLoopRequest(
     breakpointId: undefined,
     templateContext: {
       entryStack, page: buildPageFrame(containingPage), site: buildSiteFrame(site), route,
-      media: mediaAssets,
       ...(forVisitor ? { member: memberFrameFor(who, appRequest) } : {}),
     },
     loopData,
