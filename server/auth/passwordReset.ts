@@ -10,19 +10,16 @@
  * a captured email never reaches the person locked out), and there is an
  * origin the link can be trusted to use.
  *
- * Tokens (`user_password_resets`) follow the member tokens: 32 random bytes,
- * only their SHA-256 stored, single use, one hour. Asking again withdraws the
- * earlier link, and using one withdraws every other link of that account.
+ * The tokens live in `server/repositories/passwordResets.ts`.
  */
 import type { DbClient } from '../db/client'
 import { registerMailTemplate } from '@core/mail'
-import { queueMailInBackground } from '../mail/background'
+import { queueMailInBackground, trackBackgroundTask } from '../mail/background'
 import { getMailDefaults } from '../mail/defaults'
 import { mailLinkOrigin } from '../mail/linkOrigin'
 import { mailDeliveryMode } from '../mail/send'
-import { createSessionToken, hashSessionToken } from './tokens'
-
-export const PASSWORD_RESET_LIFETIME_MS = 60 * 60 * 1000
+import { createAuditEvent } from '../repositories/audit'
+import { issuePasswordResetToken, PASSWORD_RESET_LIFETIME_MS } from '../repositories/passwordResets'
 
 /** The admin page a reset link opens. */
 export const PASSWORD_RESET_PATH = '/admin/reset-password'
@@ -58,69 +55,44 @@ export async function passwordResetAvailable(db: DbClient, req: Request): Promis
   return mailDeliveryMode(await getMailDefaults(db)) === 'send'
 }
 
-const TOKEN_SHAPE = /^[A-Za-z0-9_-]{20,100}$/
-
-/** Issue a reset token for a user, withdrawing their earlier unused ones. */
-export async function issuePasswordResetToken(db: DbClient, userId: string, now = Date.now()): Promise<string> {
-  const token = createSessionToken()
-  const idHash = await hashSessionToken(token)
-  const createdAt = new Date(now).toISOString()
-  const expiresAt = new Date(now + PASSWORD_RESET_LIFETIME_MS).toISOString()
-  await db.transaction(async (tx) => {
-    await tx`update user_password_resets set used_at = ${createdAt} where user_id = ${userId} and used_at is null`
-    await tx`
-      insert into user_password_resets (id_hash, user_id, created_at, expires_at)
-      values (${idHash}, ${userId}, ${createdAt}, ${expiresAt})
-    `
-  })
-  return token
+interface ResetRequester {
+  ipAddress: string | null
+  userAgent: string | null
 }
 
 /**
- * Use up a token. Returns the user it belonged to, or null when it is
- * unknown, expired or already used. One conditional UPDATE: of two requests
- * racing on the same token, exactly one finds `used_at is null`.
+ * Issue a link for an account and email it, after the response. The request
+ * does not wait for any of this, so answering for an address that has an
+ * account takes no longer than answering for one that has none.
  */
-export async function consumePasswordResetToken(db: DbClient, token: string, now = Date.now()): Promise<string | null> {
-  if (!TOKEN_SHAPE.test(token)) return null
-  const idHash = await hashSessionToken(token)
-  const current = new Date(now).toISOString()
-  const { rows } = await db<{ user_id: string }>`
-    update user_password_resets set used_at = ${current}
-     where id_hash = ${idHash} and used_at is null and expires_at > ${current}
-    returning user_id
-  `
-  return rows[0]?.user_id ?? null
-}
-
-/** Is this token still usable? Read-only: for the page a link opens. */
-export async function passwordResetTokenIsLive(db: DbClient, token: string, now = Date.now()): Promise<boolean> {
-  if (!TOKEN_SHAPE.test(token)) return false
-  const idHash = await hashSessionToken(token)
-  const { rows } = await db<{ id_hash: string }>`
-    select id_hash from user_password_resets
-     where id_hash = ${idHash} and used_at is null and expires_at > ${new Date(now).toISOString()}
-  `
-  return rows.length > 0
-}
-
-/** Withdraw every unused reset link of a user. */
-export async function withdrawPasswordResetTokens(db: DbClient, userId: string, now = Date.now()): Promise<void> {
-  await db`
-    update user_password_resets set used_at = ${new Date(now).toISOString()}
-     where user_id = ${userId} and used_at is null
-  `
-}
-
-/** Email the link, without making the request wait (see `mail/background.ts`). */
-export function queuePasswordResetMail(db: DbClient, origin: string, to: string, token: string): void {
-  const url = new URL(PASSWORD_RESET_PATH, origin)
-  url.searchParams.set('token', token)
-  queueMailInBackground(db, {
-    key: PASSWORD_RESET_MAIL_KEY,
-    to,
-    variables: { link: url.toString(), 'user.email': to },
-    deliverBefore: Date.now() + PASSWORD_RESET_LIFETIME_MS,
-    logLabel: '[auth] password reset',
-  })
+export function startPasswordReset(
+  db: DbClient,
+  origin: string,
+  user: { id: string; email: string },
+  requester: ResetRequester,
+): void {
+  trackBackgroundTask(
+    (async () => {
+      const token = await issuePasswordResetToken(db, user.id)
+      const url = new URL(PASSWORD_RESET_PATH, origin)
+      url.searchParams.set('token', token)
+      queueMailInBackground(db, {
+        key: PASSWORD_RESET_MAIL_KEY,
+        to: user.email,
+        variables: { link: url.toString(), 'user.email': user.email },
+        deliverBefore: Date.now() + PASSWORD_RESET_LIFETIME_MS,
+        logLabel: '[auth] password reset',
+      })
+      await createAuditEvent(db, {
+        actorUserId: null,
+        action: 'password.reset.request',
+        targetType: 'user',
+        targetId: user.id,
+        metadata: { email: user.email },
+        ...requester,
+      })
+    })().catch((err: unknown) => {
+      console.error('[auth] password reset could not be started:', err)
+    }),
+  )
 }

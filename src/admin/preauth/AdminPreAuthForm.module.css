@@ -33,13 +33,6 @@
   }
 }
 
-/* The "Forgot password?" action sits under the submit button, centred. */
-.fieldAction {
-  display: flex;
-  justify-content: center;
-  margin-top: calc(var(--space-m) * -1);
-}
-
 /* A sentence that tells the person what happened or what to do next. */
 .note {
   margin: 0;

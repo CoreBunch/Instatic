@@ -393,6 +393,7 @@ All SQL lives in `server/repositories/`. Each file owns one resource:
 | `data/`                    | `data_tables` + `data_rows` (the universal store) |
 | `fonts.ts`                 | Font assets                                       |
 | `loginAttempts.ts`         | Failed-login records for lockout                  |
+| `passwordResets.ts`        | Admin password reset tokens                       |
 | `media.ts`                 | Media assets                                      |
 | `mediaFolders.ts`          | Folder tree for media                             |
 | `mediaMigration.ts`        | Migration of media between storage adapters      |

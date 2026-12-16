@@ -7,26 +7,25 @@
  *
  * All three are unauthenticated, so they are rate limited per address and
  * `request` answers the same whether or not the email has an account. The
- * token travels in the request body, never in an API URL. Tokens and the
- * email live in `server/auth/passwordReset.ts`.
+ * token travels in the request body, never in an API URL. The email lives in
+ * `server/auth/passwordReset.ts`, the tokens in
+ * `server/repositories/passwordResets.ts`.
  */
 import type { DbClient } from '../../db/client'
 import { Type } from '@core/utils/typeboxHelpers'
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT_MESSAGE } from '@core/utils/passwordPolicy'
-import {
-  consumePasswordResetToken,
-  issuePasswordResetToken,
-  passwordResetAvailable,
-  passwordResetTokenIsLive,
-  queuePasswordResetMail,
-  withdrawPasswordResetTokens,
-} from '../../auth/passwordReset'
+import { passwordResetAvailable, startPasswordReset } from '../../auth/passwordReset'
 import { passwordResetPerIpRateLimit, passwordResetRateLimit } from '../../auth/rateLimit'
 import { clientIp } from '../../auth/security'
 import { hashPassword } from '../../auth/tokens'
 import { badRequest, jsonResponse, readValidatedBody } from '../../http'
 import { mailLinkOrigin } from '../../mail/linkOrigin'
 import { createAuditEvent } from '../../repositories/audit'
+import {
+  consumePasswordResetToken,
+  passwordResetTokenIsLive,
+  withdrawPasswordResetTokens,
+} from '../../repositories/passwordResets'
 import { revokeAllOtherSessions } from '../../repositories/sessions'
 import { findUserByEmail, resetUserPassword } from '../../repositories/users'
 import { runRouteTable, type Route } from './routeTable'
@@ -56,24 +55,16 @@ async function handleRequest(req: Request, db: DbClient): Promise<Response> {
 
   const ipBlock = ipRateLimited(req)
   if (ipBlock) return ipBlock
-  const decision = passwordResetRateLimit.consume(`${clientIp(req) ?? 'unknown'}|${email}`)
+  // Counted per address typed, whoever asks and from wherever, so one inbox
+  // gets a few emails an hour at most. The limit says nothing about whether
+  // the address has an account: it applies to any address.
+  const decision = passwordResetRateLimit.consume(email)
   if (!decision.ok) return rateLimitedResponse(TOO_MANY, decision.retryAfterMs)
 
-  // The answer below is the same for every address. Only an active account
-  // gets a link; the email itself is queued without being awaited.
+  // The answer is the same for every address, and so is the work done before
+  // it: the link is issued and emailed after the response.
   const user = await findUserByEmail(db, email)
-  if (user && user.status === 'active') {
-    const token = await issuePasswordResetToken(db, user.id)
-    queuePasswordResetMail(db, origin, user.email, token)
-    await createAuditEvent(db, {
-      actorUserId: null,
-      action: 'password.reset.request',
-      targetType: 'user',
-      targetId: user.id,
-      metadata: { email },
-      ...requestAuditContext(req),
-    })
-  }
+  if (user && user.status === 'active') startPasswordReset(db, origin, user, requestAuditContext(req))
   return jsonResponse({ ok: true })
 }
 

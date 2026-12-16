@@ -211,9 +211,9 @@ export const mfaRateLimit = new RateLimiter({
 })
 
 /**
- * Password reset requests, per (ip, email): 3 an hour. Each accepted request
- * for a real account sends an email, so this is what keeps the form from
- * being used to flood someone's inbox.
+ * Password reset requests per email address typed, from any IP: 3 an hour.
+ * Each accepted request for a real account sends an email, so this is what
+ * keeps the form from being used to flood someone's inbox.
  */
 export const passwordResetRateLimit = new RateLimiter({
   limit: 3,

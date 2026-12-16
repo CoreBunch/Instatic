@@ -244,22 +244,21 @@ export function AdminPreAuthForm({
         </Button>
 
         {phase === 'login' && (
-          <div className={styles.fieldAction}>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!passwordResetAvailable}
-              tooltip={passwordResetAvailable ? undefined : RESET_UNAVAILABLE_REASON}
-              tooltipOpenOnFocus
-              onClick={() => {
-                setError(null)
-                onPhaseChange('forgot')
-              }}
-              data-testid="admin-forgot-password"
-            >
-              Forgot password?
-            </Button>
-          </div>
+          <Button
+            variant="ghost"
+            size="md"
+            fullWidth
+            disabled={!passwordResetAvailable}
+            tooltip={passwordResetAvailable ? undefined : RESET_UNAVAILABLE_REASON}
+            tooltipOpenOnFocus
+            onClick={() => {
+              setError(null)
+              onPhaseChange('forgot')
+            }}
+            data-testid="admin-forgot-password"
+          >
+            Forgot password?
+          </Button>
         )}
       </form>
     </PreAuthPanel>

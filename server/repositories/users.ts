@@ -1,3 +1,4 @@
+import { withdrawPasswordResetTokens } from './passwordResets'
 import { DIRECTORY_PAGE_SIZE, directoryPageOffset } from '@core/users/directoryPagination'
 import { createHash } from 'node:crypto'
 import { nanoid } from 'nanoid'
@@ -366,6 +367,11 @@ export async function updateUser(
       and deleted_at is null
       and not exists (select 1 from service_accounts sa where sa.id = users.id)
   `
+  // A reset link belongs to the account as it was: a new address, a new
+  // password or a suspension ends every link sent before it.
+  if (emailNormalized !== normalizeEmail(current.email) || input.passwordHash !== undefined || status !== current.status) {
+    await withdrawPasswordResetTokens(db, userId)
+  }
   return reloadPublicUser(db, userId, result.rowCount)
 }
 
@@ -403,6 +409,7 @@ export async function updateUserPasswordHash(
     where id = ${userId}
       and deleted_at is null
   `
+  await withdrawPasswordResetTokens(db, userId)
   return reloadPublicUser(db, userId, result.rowCount)
 }
 
@@ -541,6 +548,7 @@ export async function softDeleteUser(db: DbClient, userId: string): Promise<bool
       and deleted_at is null
       and not exists (select 1 from service_accounts sa where sa.id = users.id)
   `
+  if (result.rowCount > 0) await withdrawPasswordResetTokens(db, userId)
   return result.rowCount > 0
 }
 

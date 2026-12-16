@@ -62,10 +62,22 @@ export function queueMailInBackground(db: DbClient, input: BackgroundMailInput):
 }
 
 /**
+ * Keep work that runs after a response from being lost on shutdown: the
+ * flush below waits for it. The task must handle its own failure.
+ */
+export function trackBackgroundTask(task: Promise<void>): void {
+  pending.add(task)
+  void task.finally(() => {
+    pending.delete(task)
+  })
+}
+
+/**
  * Wait until every email handed over so far is in the queue. The server
  * calls this on shutdown, so a restart never drops an email between a
  * request and the queue; tests call it before they look.
  */
 export async function flushBackgroundMail(): Promise<void> {
-  await Promise.all([...pending])
+  // A tracked task may hand over an email of its own, so wait until nothing is left.
+  while (pending.size > 0) await Promise.all([...pending])
 }

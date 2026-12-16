@@ -5,7 +5,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { createCapabilityTestHarness, readJson, type CapabilityTestHarness } from '../helpers/capabilityHarness'
 import { passwordResetPerIpRateLimit, passwordResetRateLimit } from '../../../server/auth/rateLimit'
-import { PASSWORD_RESET_LIFETIME_MS, PASSWORD_RESET_MAIL_KEY, issuePasswordResetToken } from '../../../server/auth/passwordReset'
+import { PASSWORD_RESET_MAIL_KEY } from '../../../server/auth/passwordReset'
+import { PASSWORD_RESET_LIFETIME_MS, issuePasswordResetToken } from '../../../server/repositories/passwordResets'
+import { updateUser } from '../../../server/repositories/users'
 import { configurePublicOrigins, resetPublicOrigins, stampSocketIp } from '../../../server/auth/security'
 import { handleCmsRequest } from '../../../server/handlers/cms'
 import { flushBackgroundMail } from '../../../server/mail/background'
@@ -31,7 +33,8 @@ describe('admin password reset by email', () => {
     ownerEmail = rows[0].email
     configurePublicOrigins(['https://cms.example.com'])
     passwordResetPerIpRateLimit.reset(IP)
-    passwordResetRateLimit.reset(`${IP}|${ownerEmail}`)
+    passwordResetRateLimit.reset(ownerEmail)
+    passwordResetRateLimit.reset('nobody@example.com')
   })
 
   afterEach(async () => {
@@ -130,6 +133,7 @@ describe('admin password reset by email', () => {
     expect(await readJson<{ valid: boolean }>(await post('password-reset/check', { token: mail.token }))).toEqual({ valid: false })
     expect((await post('password-reset/confirm', { token: mail.token, password: 'yet-another-password' })).status).toBe(400)
 
+    await flushBackgroundMail()
     const actions = (await listAuditEvents(h.db)).map((event) => event.action)
     expect(actions).toContain('password.reset.request')
     expect(actions).toContain('password.reset')
@@ -151,11 +155,44 @@ describe('admin password reset by email', () => {
     expect(await deliveredResets()).toEqual([])
   })
 
-  it('keeps only the newest link alive', async () => {
+  it('keeps an earlier link usable when another is requested, and ends them all once one is used', async () => {
     const first = await issuePasswordResetToken(h.db, ownerId)
     const second = await issuePasswordResetToken(h.db, ownerId)
+    expect(await readJson<{ valid: boolean }>(await post('password-reset/check', { token: first }))).toEqual({ valid: true })
+    expect((await post('password-reset/confirm', { token: second, password: NEW_PASSWORD })).status).toBe(200)
     expect(await readJson<{ valid: boolean }>(await post('password-reset/check', { token: first }))).toEqual({ valid: false })
-    expect(await readJson<{ valid: boolean }>(await post('password-reset/check', { token: second }))).toEqual({ valid: true })
+  })
+
+  it('ends a link when the account changes its email, password or standing', async () => {
+    const live = async (token: string) =>
+      (await readJson<{ valid: boolean }>(await post('password-reset/check', { token }))).valid
+
+    const beforeEmail = await issuePasswordResetToken(h.db, ownerId)
+    await updateUser(h.db, ownerId, { email: 'moved@example.com' })
+    expect(await live(beforeEmail)).toBe(false)
+
+    const beforeSuspend = await issuePasswordResetToken(h.db, ownerId)
+    await updateUser(h.db, ownerId, { status: 'suspended' })
+    expect(await live(beforeSuspend)).toBe(false)
+
+    await updateUser(h.db, ownerId, { status: 'active' })
+    const beforeRename = await issuePasswordResetToken(h.db, ownerId)
+    await updateUser(h.db, ownerId, { displayName: 'Ada' })
+    expect(await live(beforeRename)).toBe(true)
+  })
+
+  it('counts requests per address across IPs', async () => {
+    await setUpEmail()
+    for (const ip of ['198.51.100.1', '198.51.100.2', '198.51.100.3']) {
+      const req = new Request('http://localhost/admin/api/cms/password-reset/request', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: ownerEmail }),
+      })
+      stampSocketIp(req, ip)
+      expect((await handleCmsRequest(req, h.db)).status).toBe(200)
+    }
+    expect((await post('password-reset/request', { email: ownerEmail })).status).toBe(429)
   })
 
   it('refuses an expired link and a password that is too short, without spending the link', async () => {

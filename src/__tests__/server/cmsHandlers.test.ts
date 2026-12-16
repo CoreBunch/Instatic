@@ -399,6 +399,10 @@ function makeFakeDb() {
       })
       return { rows: [], rowCount: 1 }
     }
+    // No reset links exist in this fake install, so withdrawing them changes nothing.
+    if (normalized.includes('update user_password_resets')) {
+      return { rows: [], rowCount: 0 }
+    }
     // No outgoing email is set up in this fake install.
     if (normalized.includes('from mail_settings')) {
       return { rows: [], rowCount: 0 }
