@@ -507,6 +507,15 @@ Editor surfaces are permission-split:
 | `api.editor.fragments.insert`, `.plan`, `.watchPreviewStyles`, `.applyTheme`, `.planTheme` | `editor.fragments` |
 | `api.cms.storage.collection(...)` from browser plugin code | `cms.storage` |
 
+`api.editor.store.transaction(mutate)` hands `mutate` a draft of the whole
+editor store and commits it the way the editor's own actions do: changes to
+`site` go through the collab write path (synced to collaborators and
+persisted by the relay) and undo as **one** step, however many edits the
+transaction makes — do a multi-node change in one transaction to get one
+⌘Z. Editor-state changes (selection, hover, …) apply live and are not
+undoable. Returns `false` when nothing changed or the collab connection
+refused the edit (the user sees why).
+
 #### Inserting site fragments and applying themes (`editor.fragments`)
 
 A Site command can set `showInSiteDock: true` to run directly from the dock. The dock accepts commands that take no arguments and are safe to run directly. An overlay with `showInLiveMode: true` can call `api.editor.canvas.requestLivePreview()` to display the current page. Invoke the returned release function on cleanup to restore the editor view.
