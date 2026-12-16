@@ -61,6 +61,21 @@ describe('cssToStyleRules: nested rules', () => {
     )
   })
 
+  it('stops multiplying selectors in a deep nest of long lists', () => {
+    const list = Array.from({ length: 10 }, (_, i) => `.c${i}`).join(', ')
+    const depth = 12
+    const css = `${`${list} { `.repeat(depth)}color: red;${' }'.repeat(depth)}`
+    const flat = flattenCssNesting(css)
+    expect(flat.length).toBeLessThan(20_000)
+    expect(flat).toContain(':is(')
+  })
+
+  it('gives up on runaway & repetition instead of growing without bound', () => {
+    const depth = 30
+    const css = `.a { ${'& & { '.repeat(depth)}color: red;${' }'.repeat(depth)} }`
+    expect(flattenCssNesting(css)).toBe(css)
+  })
+
   it('leaves a stylesheet without nesting untouched', () => {
     const flat = '.card { color: red; }\n.card:hover { color: blue; }'
     const { result, bySelector } = convert(flat)

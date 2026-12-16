@@ -24,8 +24,12 @@
  * each selector's own specificity and stays a plain class selector the
  * registry can bind, which is what an author who wrote the list expects.
  *
+ * Past 64 selectors the expansion stops and the lists are wrapped in `:is()`,
+ * so a deep nest of long lists cannot multiply without bound.
+ *
  * Text with no nested rule is returned unchanged, as is text whose braces do
- * not balance: the parser downstream reports that case.
+ * not balance (the parser downstream reports that case) or whose selectors
+ * grow past a sane length.
  */
 
 /** At-rules whose block holds rules, so nesting inside them is flattened too. */
@@ -40,7 +44,21 @@ interface Block {
 
 type Item = { kind: 'declaration'; text: string } | { kind: 'block'; block: Block } | { kind: 'statement'; text: string }
 
-class UnbalancedCss extends Error {}
+/**
+ * Expanding a nested list per parent multiplies the selector count at every
+ * level. Past this many selectors the parent list is wrapped in `:is()`
+ * instead, as the specification does, so the output grows linearly.
+ */
+const MAX_EXPANDED_SELECTORS = 64
+
+/** The same limit by size: every selector of a level repeats its whole parent list. */
+const MAX_EXPANDED_CHARS = 2000
+
+/** A resolved selector longer than this means runaway `&` repetition: give up. */
+const MAX_SELECTOR_LENGTH = 4000
+
+/** The text cannot be flattened safely; the caller keeps the original. */
+class FlattenAbort extends Error {}
 
 export function flattenCssNesting(cssText: string): string {
   if (!cssText.includes('{')) return cssText
@@ -49,7 +67,7 @@ export function flattenCssNesting(cssText: string): string {
   try {
     flat = flattenRuleList(stripComments(cssText), null, state)
   } catch (err) {
-    if (err instanceof UnbalancedCss) return cssText
+    if (err instanceof FlattenAbort) return cssText
     throw err
   }
   return state.nested ? flat : cssText
@@ -99,15 +117,34 @@ function flattenRuleList(text: string, parents: string[] | null, state: { nested
 function resolveSelectors(prelude: string, parents: string[] | null): string[] {
   const selectors = splitTopLevel(prelude, ',').map((s) => s.trim()).filter(Boolean)
   if (!parents) return selectors
+  const parentChars = parents.reduce((sum, parent) => sum + parent.length, 0)
+  const overLimit =
+    parents.length * selectors.length > MAX_EXPANDED_SELECTORS ||
+    parentChars * selectors.length > MAX_EXPANDED_CHARS
+  // Plain descendant selectors fold into one `:is()` of their own, so a level
+  // adds one selector, not one per pair. `&`, a leading combinator and a
+  // pseudo-element cannot sit inside `:is()`; those keep one selector each and
+  // rely on the length limit below.
+  if (overLimit && selectors.every(canSitInsideIs)) {
+    return [`:is(${parents.join(', ')}) :is(${selectors.join(', ')})`]
+  }
+  const parentRefs = overLimit ? [`:is(${parents.join(', ')})`] : parents
   const resolved: string[] = []
-  for (const parent of parents) {
+  for (const parent of parentRefs) {
     for (const selector of selectors) {
-      if (hasNestingSelector(selector)) resolved.push(replaceNestingSelector(selector, parent))
-      // A relative selector: `> .x` hangs off the parent, `.x` is a descendant.
-      else resolved.push(`${parent} ${selector}`)
+      const full = hasNestingSelector(selector)
+        ? replaceNestingSelector(selector, parent)
+        // A relative selector: `> .x` hangs off the parent, `.x` is a descendant.
+        : `${parent} ${selector}`
+      if (full.length > MAX_SELECTOR_LENGTH) throw new FlattenAbort()
+      resolved.push(full)
     }
   }
   return resolved
+}
+
+function canSitInsideIs(selector: string): boolean {
+  return !hasNestingSelector(selector) && !/^[>+~]/.test(selector) && !selector.includes('::')
 }
 
 function hasNestingSelector(selector: string): boolean {
@@ -165,7 +202,7 @@ function matchingBrace(text: string, open: number): number {
     if (text[i] === '{') depth++
     else if (text[i] === '}' && --depth === 0) return i
   }
-  throw new UnbalancedCss()
+  throw new FlattenAbort()
 }
 
 function splitTopLevel(text: string, separator: string): string[] {
