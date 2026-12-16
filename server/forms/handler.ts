@@ -1,5 +1,5 @@
 import { readFormSubmissionBody } from './body'
-import { prepareFormAttachments } from './attachments'
+import { assertUploadStorageHasRoom, FormUploadStorageFullError, prepareFormAttachments } from './attachments'
 import { FormAttachmentError } from '../media/attachmentValidation'
 import { insertRowAttachments } from '../repositories/rowAttachments'
 import { notifyRowWrite, serializeCollabAwareWrite } from '../repositories/rowWriteEvents'
@@ -34,6 +34,7 @@ import {
   publicFormChallengePerIpRateLimit,
   publicFormPerFormRateLimit,
   publicFormPerIpRateLimit,
+  publicFormUploadPerIpRateLimit,
 } from './rateLimit'
 import { MAIN_SCOPE } from '../branches/scope'
 
@@ -91,6 +92,11 @@ async function handleSubmit(req: Request, db: DbClient): Promise<Response> {
   const ipKey = clientIp(req) ?? 'unknown'
   const ipDecision = publicFormPerIpRateLimit.consume(ipKey)
   if (!ipDecision.ok) return rateLimited(ipDecision.retryAfterMs)
+  if (isMultipart(req)) {
+    // Before the body is read: an upload costs memory and storage, so it has its own, smaller allowance.
+    const uploadDecision = publicFormUploadPerIpRateLimit.consume(ipKey)
+    if (!uploadDecision.ok) return rateLimited(uploadDecision.retryAfterMs)
+  }
   let parsed
   try {
     parsed = await readFormSubmissionBody(req)
@@ -147,17 +153,25 @@ async function handleSubmit(req: Request, db: DbClient): Promise<Response> {
     return jsonResponse({ error: 'Invalid form values', errors: validation.errors }, { status: 400 })
   }
 
-  const row = await serializeCollabAwareWrite(async () => {
-    const created = await db.transaction(async (tx) => {
-      const row = await createDataRow(tx, MAIN_SCOPE, {
-        tableId: table.id, cells: validation.cells, slug: '',
-      }, null, null, { collabInternal: true })
-      await insertRowAttachments(tx, MAIN_SCOPE, row.id, attachments)
-      return row
+  let row
+  try {
+    row = await serializeCollabAwareWrite(async () => {
+      const created = await db.transaction(async (tx) => {
+        await assertUploadStorageHasRoom(tx, attachments)
+        const row = await createDataRow(tx, MAIN_SCOPE, {
+          tableId: table.id, cells: validation.cells, slug: '',
+        }, null, null, { collabInternal: true })
+        await insertRowAttachments(tx, MAIN_SCOPE, row.id, attachments)
+        return row
+      })
+      notifyRowWrite({ branchId: MAIN_SCOPE.branchId, tableId: table.id, rowIds: [created.id], kind: 'create' })
+      return created
     })
-    notifyRowWrite({ branchId: MAIN_SCOPE.branchId, tableId: table.id, rowIds: [created.id], kind: 'create' })
-    return created
-  })
+  } catch (err) {
+    if (!(err instanceof FormUploadStorageFullError)) throw err
+    console.warn('[forms] upload refused: form upload storage is full (INSTATIC_FORM_UPLOAD_STORAGE_MB)')
+    return jsonResponse({ error: 'This form cannot accept files right now.' }, { status: 507 })
+  }
   await emitContentEntryCreated(db, MAIN_SCOPE, row.id, { kind: 'system' })
   return jsonResponse({ ok: true, rowId: row.id })
 }
@@ -206,6 +220,10 @@ function publicFormOriginAllowed(req: Request): boolean {
   if (!originAllowed(req)) return false
   const fetchSite = req.headers.get('sec-fetch-site')
   return !fetchSite || fetchSite === 'same-origin' || fetchSite === 'none'
+}
+
+function isMultipart(req: Request): boolean {
+  return (req.headers.get('content-type') ?? '').split(';', 1)[0]?.trim().toLowerCase() === 'multipart/form-data'
 }
 
 function rateLimited(retryAfterMs: number): Response {

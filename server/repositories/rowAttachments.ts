@@ -29,6 +29,12 @@ export async function insertRowAttachments(db: DbClient, scope: BranchScope, row
   }
 }
 
+/** Bytes held by every stored attachment, across all rows and branches. */
+export async function totalAttachmentBytes(db: DbClient): Promise<number> {
+  const { rows } = await db<{ total: number | string | null }>`select sum(size_bytes) as total from data_attachments`
+  return Number(rows[0]?.total ?? 0)
+}
+
 export async function listRowAttachments(db: DbClient, scope: BranchScope, rowId: string): Promise<RowAttachment[]> {
   const { rows } = await db<Omit<AttachmentRecord, 'content_bytes'>>`
     select a.id, a.name, a.filename, a.mime_type, a.size_bytes from data_attachments a

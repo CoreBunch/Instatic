@@ -13,7 +13,7 @@ import { MAIN_SCOPE } from '../../../server/branches/scope'
 import { publishDraftSite } from '../../../server/publish/publishSite'
 import { handlePublicFormRequest } from '../../../server/forms/handler'
 import { issuePublicFormChallenge, resetPublicFormChallenges } from '../../../server/forms/challenge'
-import { publicFormPerIpRateLimit, publicFormPerFormRateLimit } from '../../../server/forms/rateLimit'
+import { publicFormPerIpRateLimit, publicFormPerFormRateLimit, publicFormUploadPerIpRateLimit } from '../../../server/forms/rateLimit'
 import { listRowAttachments, getRowAttachment } from '../../../server/repositories/rowAttachments'
 import { handleExportRoute } from '../../../server/handlers/cms/export'
 import { handleImportArchiveRoute } from '../../../server/handlers/cms/importArchive'
@@ -38,6 +38,8 @@ test('private form files survive submit, access checks and ZIP restore; failed s
     await createDataRow(h.db, MAIN_SCOPE, { id: page.id, tableId: 'pages', cells: pageToCells(page), slug: page.slug })
     await publishDraftSite(h.db, null)
     async function submit(file: File | null, email = 'visitor@example.test', name = 'attachment', values: Record<string, unknown> = {}, db = h.db) {
+      // This test is about storage and access, not the upload allowance (see formUploadAbuse.test.ts).
+      publicFormUploadPerIpRateLimit.reset('unknown')
       const challenge = issuePublicFormChallenge({ pageId: page.id, formId: 'files' })
       const body = new FormData()
       body.append('payload', JSON.stringify({ pageId: page.id, formId: 'files', token: challenge.token, challenge: challenge.challenge, values: { email, ...values } }))
@@ -120,6 +122,7 @@ test('private form files survive submit, access checks and ZIP restore; failed s
   } finally {
     publicFormPerIpRateLimit.reset('unknown')
     publicFormPerFormRateLimit.reset('unknown|files')
+    publicFormUploadPerIpRateLimit.reset('unknown')
     resetPublicFormChallenges()
     await h.cleanup()
   }

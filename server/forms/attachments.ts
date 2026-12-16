@@ -1,7 +1,33 @@
 import { nanoid } from 'nanoid'
 import type { PublishedFormSnapshot } from '@core/forms'
-import type { StoredRowAttachment } from '../repositories/rowAttachments'
+import type { DbClient } from '../db/client'
+import { totalAttachmentBytes, type StoredRowAttachment } from '../repositories/rowAttachments'
 import { validateAttachmentBytes, FormAttachmentError } from '../media/attachmentValidation'
+
+const DEFAULT_UPLOAD_STORAGE_MB = 1024
+
+/** A form upload that would take stored attachments past the storage limit. */
+export class FormUploadStorageFullError extends Error {}
+
+/**
+ * How many bytes of form uploads the database may hold. Uploads come from
+ * anonymous visitors and live in the database, so the total is capped: a full
+ * store refuses new files instead of filling the disk. `INSTATIC_FORM_UPLOAD_STORAGE_MB`
+ * changes the default of 1 GiB; `0` turns form uploads off.
+ */
+export function formUploadStorageLimitBytes(): number {
+  const raw = process.env.INSTATIC_FORM_UPLOAD_STORAGE_MB
+  const megabytes = raw === undefined || raw.trim() === '' ? DEFAULT_UPLOAD_STORAGE_MB : Number(raw)
+  if (!Number.isFinite(megabytes) || megabytes < 0) return DEFAULT_UPLOAD_STORAGE_MB * 1024 * 1024
+  return Math.floor(megabytes * 1024 * 1024)
+}
+
+/** Refuse `attachments` when storing them would pass the storage limit. Run inside the insert's transaction. */
+export async function assertUploadStorageHasRoom(db: DbClient, attachments: readonly StoredRowAttachment[]): Promise<void> {
+  if (!attachments.length) return
+  const incoming = attachments.reduce((sum, file) => sum + file.sizeBytes, 0)
+  if (await totalAttachmentBytes(db) + incoming > formUploadStorageLimitBytes()) throw new FormUploadStorageFullError()
+}
 
 export async function prepareFormAttachments(snapshot: PublishedFormSnapshot, files: Map<string, File[]>, values: Record<string, unknown>): Promise<StoredRowAttachment[]> {
   const attachments: StoredRowAttachment[] = []
