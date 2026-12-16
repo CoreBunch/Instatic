@@ -44,6 +44,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   // session. Its protection is the emailed single-use token, per-address
   // rate limits, and an answer that never says whether an email has an account.
   ['passwordReset.ts', 'Unauthenticated by design: emailed token + rate limits are the gate.'],
+  // Accepting an admin invitation is for someone who has no account yet. Its
+  // protection is the single-use token from the invitation link and a per-IP
+  // rate limit. Issuing an invitation (`userInvitations.ts`) is gated.
+  ['userInvitationAccept.ts', 'Unauthenticated by design: invitation token + rate limit are the gate.'],
   // Dispatcher / index — composes the per-resource handlers and runs
   // the CSRF Origin check. Per-handler files apply the actual auth gates.
   ['index.ts', 'Top-level dispatcher; per-handler files own the auth gates.'],

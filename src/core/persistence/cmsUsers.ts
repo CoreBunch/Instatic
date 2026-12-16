@@ -34,7 +34,9 @@ const CmsAuditEventSchema = Type.Object({
 export type CmsAuditEvent = Static<typeof CmsAuditEventSchema>
 
 const DirectoryUser = Type.Composite([CmsCurrentUserSchema, Type.Object({ invitationPending: Type.Boolean() })])
-const UsersEnvelope = Type.Object({ users: Type.Array(DirectoryUser), ...directoryPageFields, inviteByEmail: Type.Boolean() })
+const UsersEnvelope = Type.Object({ users: Type.Array(DirectoryUser), ...directoryPageFields,
+  invitations: Type.Object({ link: Type.Boolean(), email: Type.Boolean() }),
+})
 const UserEnvelope = Type.Object({ user: Type.Optional(CmsCurrentUserSchema) }, { additionalProperties: true })
 const RolesEnvelope = Type.Object({ roles: Type.Optional(Type.Array(CmsRoleSchema)) }, { additionalProperties: true })
 const RoleEnvelope = Type.Object({ role: Type.Optional(CmsRoleSchema) }, { additionalProperties: true })

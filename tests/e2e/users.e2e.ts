@@ -55,8 +55,9 @@ test.describe('users and roles', () => {
       const recipient = await context.newPage()
       await recipient.goto(link)
       await recipient.getByLabel('Choose a password').fill(password)
+      await recipient.getByLabel('Repeat the password').fill(password)
       await recipient.getByRole('button', { name: 'Accept invitation' }).click()
-      await expect(recipient.getByRole('heading', { name: 'Invitation accepted' })).toBeVisible()
+      await expect(recipient.getByTestId('admin-invitation-done')).toBeVisible()
       await loginAs(recipient, email, password)
     } finally { await context.close() }
     await page.reload()

@@ -16,8 +16,7 @@
  */
 import type { DbClient } from '../../db/client'
 import { handleInviteUser } from './userInvitations'
-import { getMailDefaults } from '../../mail/defaults'
-import { readyToSend } from '../../mail/send'
+import { userInvitationAvailability } from '../../auth/userInvitations'
 import { hashPassword } from '../../auth/tokens'
 import {
   capabilitiesUserCannotGrant,
@@ -101,8 +100,12 @@ function rejectsShortPassword(password: string | undefined): Response | null {
 
 async function handleListUsers(req: Request, db: DbClient): Promise<Response> {
   const query = new URL(req.url).searchParams
-  const directory = await listUsers(db, query.get('q') ?? '', Number(query.get('offset')))
-  return jsonResponse({ ...directory, inviteByEmail: readyToSend(await getMailDefaults(db)) })
+  const [directory, invitations] = await Promise.all([
+    listUsers(db, query.get('q') ?? '', Number(query.get('offset'))),
+    userInvitationAvailability(db, req),
+  ])
+  // The directory offers "Invite user" only in the ways that can work here.
+  return jsonResponse({ ...directory, invitations })
 }
 
 async function handleCreateUser(

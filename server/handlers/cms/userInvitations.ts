@@ -1,25 +1,35 @@
-import { ADMIN_INVITE_TEMPLATE_KEY } from '@core/mail'
+/**
+ * Inviting an admin user.
+ *
+ *   POST /admin/api/cms/users/invite — invite an address to a role
+ *
+ * Mounted in the users route table, so `users.manage` is already checked.
+ * The same step-up and role ceiling as creating a user apply. The page the
+ * link opens is served by `userInvitationAccept.ts`.
+ */
 import { isValidEmail } from '@core/utils/email'
-import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT_MESSAGE } from '@core/utils/passwordPolicy'
 import { Type } from '@core/utils/typeboxHelpers'
 import { rejectsRoleAssignment, requireStepUp } from '../../auth/authz'
-import { accountLinkOrigin } from '../../auth/security'
-import { createSessionToken, hashSessionToken, hashPassword } from '../../auth/tokens'
+import { createSessionToken, hashPassword } from '../../auth/tokens'
+import { USER_INVITATION_MAIL_KEY, userInvitationAvailability, userInvitationLink } from '../../auth/userInvitations'
 import type { DbClient } from '../../db/client'
 import { badRequest, jsonResponse, readValidatedBody } from '../../http'
 import { queueTemplateMail } from '../../mail/delivery'
+import { mailLinkOrigin } from '../../mail/linkOrigin'
 import { MailNotConfiguredError } from '../../mail/send'
 import { createAuditEvent } from '../../repositories/audit'
-import { activateInvitedUser, invitationIsCurrent, storeUserInvitation } from '../../repositories/userInvitations'
+import { createUserInvitationToken, storeUserInvitation } from '../../repositories/userInvitations'
 import type { AuthUser } from '../../repositories/users'
 import type { RouteParams } from './routeTable'
 import { mutationErrorResponse, requestAuditContext } from './shared'
 
 export const UserInviteBodySchema = Type.Object({
-  email: Type.String(),
-  roleId: Type.String(),
+  email: Type.String({ maxLength: 320 }),
+  roleId: Type.String({ maxLength: 200 }),
   delivery: Type.Union([Type.Literal('email'), Type.Literal('link')]),
 }, { additionalProperties: false })
+
+const EMAIL_NOT_AVAILABLE = 'This site cannot email invitations right now. Create an invitation link instead.'
 
 export async function handleInviteUser(req: Request, db: DbClient, _params: RouteParams, actor: AuthUser): Promise<Response> {
   const stepUp = await requireStepUp(req, db, actor)
@@ -28,18 +38,20 @@ export async function handleInviteUser(req: Request, db: DbClient, _params: Rout
   if (!body || !isValidEmail(body.email.trim())) return badRequest('Enter a valid email address')
   const roleError = await rejectsRoleAssignment(db, actor, body.roleId)
   if (roleError) return roleError
-  const origin = accountLinkOrigin(req)
+  const origin = mailLinkOrigin(req)
   if (!origin) return jsonResponse({ error: 'Set PUBLIC_ORIGIN on the server to create invitation links.' }, { status: 409 })
 
   const email = body.email.trim()
-  const token = createSessionToken()
-  const link = new URL('/admin/invitation', origin)
-  link.hash = `invite=${token}`
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-  const tokenHash = await hashSessionToken(token)
-  // Login always verifies a valid password hash, including for suspended users.
-  const passwordHash = await hashPassword(createSessionToken())
   const { roleId, delivery } = body
+  if (delivery === 'email' && !(await userInvitationAvailability(db, req)).email) {
+    return jsonResponse({ error: EMAIL_NOT_AVAILABLE }, { status: 409 })
+  }
+
+  const { token, tokenHash, expiresAt } = await createUserInvitationToken()
+  const link = userInvitationLink(origin, token)
+  // Sign-in always verifies a password hash, also for a suspended account,
+  // so the pending row holds the hash of a password nobody knows.
+  const passwordHash = await hashPassword(createSessionToken())
   async function issue(tx: DbClient) {
     const id = await storeUserInvitation(tx, { email, roleId, tokenHash, passwordHash, expiresAt })
     await createAuditEvent(tx, {
@@ -50,42 +62,17 @@ export async function handleInviteUser(req: Request, db: DbClient, _params: Rout
   try {
     if (delivery === 'link') {
       await db.transaction(issue)
-      return jsonResponse({ link: link.href }, { status: 201, headers: { 'cache-control': 'no-store' } })
+      return jsonResponse({ link }, { status: 201, headers: { 'cache-control': 'no-store' } })
     }
+    // The invitation and its email are stored in one transaction: a pending
+    // user never exists without the email that carries their link.
     const outcome = await queueTemplateMail(db, {
-      key: ADMIN_INVITE_TEMPLATE_KEY, to: email, variables: { link: link.href }, deliverBefore: expiresAt.getTime(),
+      key: USER_INVITATION_MAIL_KEY, to: email, variables: { link }, deliverBefore: expiresAt.getTime(),
     }, { onQueued: issue })
-    if (outcome === 'disabled') return jsonResponse({ error: 'The admin invitation email is disabled. Create an invitation link instead.' }, { status: 409 })
+    if (outcome !== 'queued') return jsonResponse({ error: EMAIL_NOT_AVAILABLE }, { status: 409 })
     return jsonResponse({ queued: true }, { status: 201 })
   } catch (err) {
-    if (err instanceof MailNotConfiguredError) {
-      return jsonResponse({ error: 'Outgoing email is not set up. Create an invitation link instead.' }, { status: 409 })
-    }
+    if (err instanceof MailNotConfiguredError) return jsonResponse({ error: EMAIL_NOT_AVAILABLE }, { status: 409 })
     return mutationErrorResponse(err)
   }
-}
-
-const AcceptInvitationSchema = Type.Object({
-  token: Type.String({ pattern: '^[A-Za-z0-9_-]{43}$' }),
-  password: Type.String({ maxLength: 1024 }),
-})
-
-export async function handleAcceptInvitation(req: Request, db: DbClient): Promise<Response> {
-  const body = await readValidatedBody(req, AcceptInvitationSchema)
-  const invalid = () => jsonResponse({ error: 'This invitation has expired or is no longer valid. Ask for a new invitation.' }, { status: 400 })
-  if (!body) return invalid()
-  const password = body.password.trim()
-  if (password.length < MIN_PASSWORD_LENGTH) return jsonResponse({ error: PASSWORD_TOO_SHORT_MESSAGE }, { status: 400 })
-  const tokenHash = await hashSessionToken(body.token)
-  if (!await invitationIsCurrent(db, tokenHash)) return invalid()
-  const passwordHash = await hashPassword(password)
-  return db.transaction(async (tx) => {
-    const user = await activateInvitedUser(tx, tokenHash, passwordHash)
-    if (!user) return invalid()
-    await createAuditEvent(tx, {
-      actorUserId: user.id, action: 'user.invite.accept', targetType: 'user', targetId: user.id,
-      metadata: {}, ...requestAuditContext(req),
-    })
-    return jsonResponse({ email: user.email }, { headers: { 'cache-control': 'no-store' } })
-  })
 }

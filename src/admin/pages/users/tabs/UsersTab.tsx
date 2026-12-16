@@ -180,6 +180,14 @@ export function UsersTab({ data, canManageUsers, inviting, onOpenInvite, onClose
   const list = useDirectoryPage(query, (offset, signal) => listCmsUsers({ offset, search: query, signal }), 'Could not load users')
   const users = list.data?.users ?? []
   const selected = users.find((user) => user.id === selectedId)
+  const invitations = list.data?.invitations
+  // Only a site that does not know its own address cannot make a link at all.
+  const inviteBlocked = !invitations
+    ? 'Loading'
+    : !invitations.link
+      ? 'The site does not know its public address yet, so it cannot make invitation links. Set PUBLIC_ORIGIN on the server.'
+      : undefined
+  const canReinviteSelected = inviteRoles.some((role) => role.id === selected?.role.id)
   const accounts = users.map((user) => ({
     id: user.id,
     name: userDisplayLabel(user),
@@ -296,7 +304,8 @@ export function UsersTab({ data, canManageUsers, inviting, onOpenInvite, onClose
         <h1 id="all-users-title">Admin users</h1>
         {canManageUsers && (
           <div className={styles.groupActions}>
-            <Button type="button" variant="secondary" size="md" onClick={() => openInvite()}>Invite user</Button>
+            <Button type="button" variant="secondary" size="md" disabled={inviteBlocked !== undefined}
+              tooltip={invitations ? inviteBlocked : undefined} onClick={() => openInvite()}>Invite user</Button>
             <Button type="button" variant="primary" size="md" onClick={openCreate}>
               <PlusIcon size={14} aria-hidden="true" />
               <span>Create User</span>
@@ -331,7 +340,10 @@ export function UsersTab({ data, canManageUsers, inviting, onOpenInvite, onClose
             {isOwnerUser(selected) ? <p className={styles.secondaryText}>Owner account</p> : canManageUsers && (
               <div className={directory.actions} role="group" aria-label="User actions">
                 {selected.invitationPending ? (
-                  <Button variant="secondary" size="md" disabled={busy || !inviteRoles.some((role) => role.id === selected.role.id)}
+                  <Button variant="secondary" size="md"
+                    disabled={busy || inviteBlocked !== undefined || !canReinviteSelected}
+                    tooltip={(invitations ? inviteBlocked : undefined)
+                      ?? (canReinviteSelected ? undefined : 'Your role cannot assign this user’s role')}
                     onClick={() => openInvite(selected.email, selected.role.id)}>Invite again</Button>
                 ) : (
                   <>
@@ -355,9 +367,9 @@ export function UsersTab({ data, canManageUsers, inviting, onOpenInvite, onClose
         )}
       </AccountDirectory>
 
-      {inviting && (
-        <InviteAccountDialog title="Invite user" initialEmail={inviteEmail} busy={busy} canInvite={Boolean(roleId && list.data)}
-          mailAvailable={Boolean(list.data?.inviteByEmail)} onClose={closeInvite} onInvite={invite}>
+      {inviting && invitations?.link !== false && (
+        <InviteAccountDialog title="Invite user" initialEmail={inviteEmail} busy={busy} canInvite={Boolean(roleId) && inviteBlocked === undefined}
+          mailAvailable={Boolean(invitations?.email)} onClose={closeInvite} onInvite={invite}>
           <div className={dialogStyles.field}>
             <label className={dialogStyles.label} htmlFor={roleFieldId}>Role</label>
             <Select id={roleFieldId} value={roleId} disabled={busy}
