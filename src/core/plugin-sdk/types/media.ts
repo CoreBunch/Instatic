@@ -265,6 +265,14 @@ export interface MediaStorageAdapter {
   /** Hard-delete. Idempotent — MUST swallow "already gone". */
   delete: (storagePath: string) => Promise<void>
   /**
+   * Optional. Move stored bytes to another path, replacing whatever is there,
+   * so readers see either the old file or the new one and never a partial
+   * write. The host uses it when a user replaces an asset's file: the new
+   * bytes are written to a fresh path first, then moved over the old one so
+   * the asset keeps its URL. Without it, a replaced asset gets a new URL.
+   */
+  move?: (input: { from: string; to: string }) => Promise<void>
+  /**
    * Pre-flight connectivity check called from the admin "Test connection"
    * button BEFORE election. Returns a structured diagnosis the host renders
    * inline — never throws.

@@ -30,7 +30,16 @@ import { isoDate, nowIso } from '@core/utils/isoDate'
  */
 export type InstalledPluginResult =
   | { kind: 'ok'; plugin: InstalledPlugin }
-  | { kind: 'broken'; id: string; name: string; version: string; rawManifest: unknown; reason: string }
+  | {
+      kind: 'broken'
+      id: string
+      name: string
+      version: string
+      rawManifest: unknown
+      /** What the owner granted, read without the manifest. */
+      grantedPermissions: string[]
+      reason: string
+    }
 
 interface InstalledPluginRow {
   id: string
@@ -90,12 +99,14 @@ function mapInstalledPlugin(row: InstalledPluginRow): InstalledPluginResult {
       },
     }
   } catch (err) {
+    const granted = readManifestJson(row.granted_permissions_json)
     return {
       kind: 'broken',
       id: row.id,
       name: row.name,
       version: row.version,
       rawManifest,
+      grantedPermissions: Array.isArray(granted) ? granted.filter((entry): entry is string => typeof entry === 'string') : [],
       reason: err instanceof Error ? err.message : 'Invalid plugin manifest',
     }
   }
@@ -154,6 +165,11 @@ export async function listInstalledPlugins(db: DbClient): Promise<InstalledPlugi
     order by installed_at desc
   `
   return rows.map(mapInstalledPlugin)
+}
+
+/** The id of every installed plugin, enabled or not, readable manifest or not. */
+export async function listInstalledPluginIds(db: DbClient): Promise<string[]> {
+  return (await listInstalledPlugins(db)).map((result) => (result.kind === 'ok' ? result.plugin.id : result.id))
 }
 
 export async function getInstalledPlugin(db: DbClient, id: string): Promise<InstalledPluginResult | null> {

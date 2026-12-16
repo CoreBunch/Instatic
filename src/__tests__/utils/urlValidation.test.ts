@@ -95,13 +95,25 @@ describe('isValidUrl', () => {
     it('rejects plain text without protocol', () => {
       expect(isValidUrl('not a url')).toBe(false)
     })
+  })
 
-    it('rejects relative paths', () => {
-      expect(isValidUrl('/relative/path')).toBe(false)
+  describe('relative links and data tokens (#237)', () => {
+    it('accepts every relative form the publisher keeps', () => {
+      for (const url of ['/relative/path', '/about', '#top', '?page=2', './a', '../a', 'a.html', '//example.com']) {
+        expect([url, isValidUrl(url)]).toEqual([url, true])
+        expect([url, isSafeUrl(url)]).toEqual([url, true])
+      }
     })
 
-    it('rejects protocol-relative URLs', () => {
-      expect(isValidUrl('//example.com')).toBe(false)
+    it('accepts data tokens alone, in a path, and in an absolute URL', () => {
+      expect(isValidUrl('{currentEntry.website}')).toBe(true)
+      expect(isValidUrl('/kunden/{currentEntry.slug}')).toBe(true)
+      expect(isValidUrl('https://example.com/{currentEntry.slug}')).toBe(true)
+    })
+
+    it('still rejects prose and unsafe schemes hidden behind a token', () => {
+      expect(isValidUrl('see the about page')).toBe(false)
+      expect(isValidUrl('javascript:{currentEntry.slug}')).toBe(false)
     })
   })
 })

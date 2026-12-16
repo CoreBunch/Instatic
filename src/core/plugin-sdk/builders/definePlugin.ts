@@ -26,6 +26,7 @@
 import { PLUGIN_API_VERSION } from '../types'
 import type {
   PluginAdminPage,
+  PluginAppScope,
   PluginFrontendDeclarations,
   PluginMailDeclarations,
   PluginManifest,
@@ -50,6 +51,8 @@ export interface DefinePluginConfig {
   /** SPDX license identifier. */
   license?: string
   /** Marketing / repo URLs. */
+  /** Raw Ed25519 public key for signed package updates, encoded as base64. */
+  updatePublicKey?: string
   homepage?: string
   repository?: string
   /** Discovery keywords. */
@@ -89,6 +92,21 @@ export interface DefinePluginConfig {
    * the host fails closed at runtime for tables/modes not listed here.
    */
   contentAccess?: ContentAccessEntry[]
+
+  /**
+   * What an app a site member signed in to may be allowed to do through
+   * this plugin. Each entry becomes the app scope `plugin:<id>:<name>`; the
+   * member reads `description` before allowing the app. A member route lets
+   * apps in by naming one: `routes.member.get(path, { app: { scope } }, handler)`.
+   * Requires the `members.read` permission.
+   */
+  appScopes?: PluginAppScope[]
+
+  /**
+   * The plugin adds a section to a member's data export with
+   * `api.cms.members.exportProvider`. Requires `members.read`.
+   */
+  memberDataExport?: boolean
 
   /**
    * Admin pages registered by the plugin (markdown / map / resource / app).
@@ -157,6 +175,13 @@ export function definePlugin(config: DefinePluginConfig): PluginDefinition {
       )
     }
   }
+  for (const page of config.pack?.pages ?? []) {
+    if (!page.id.startsWith(`${config.id}/`) && !page.id.startsWith(`${config.id}.`)) {
+      throw new Error(
+        `[plugin-sdk] Pack page id "${page.id}" must be namespaced under the plugin id "${config.id}".`,
+      )
+    }
+  }
   for (const vc of config.pack?.visualComponents ?? []) {
     if (!vc.id.startsWith(`${config.id}/`)) {
       throw new Error(
@@ -195,9 +220,14 @@ export function definePlugin(config: DefinePluginConfig): PluginDefinition {
     ...(config.contentAccess
       ? { contentAccess: config.contentAccess.map((entry) => ({ ...entry, modes: [...entry.modes] })) }
       : {}),
+    ...(config.appScopes
+      ? { appScopes: config.appScopes.map((scope) => ({ name: scope.name, description: scope.description })) }
+      : {}),
+    ...(config.memberDataExport ? { memberDataExport: true } : {}),
     ...(config.settings !== undefined ? { settings: config.settings } : {}),
     ...(config.author !== undefined ? { author: config.author } : {}),
     ...(config.license !== undefined ? { license: config.license } : {}),
+    ...(config.updatePublicKey ? { updatePublicKey: config.updatePublicKey } : {}),
     ...(config.homepage !== undefined ? { homepage: config.homepage } : {}),
     ...(config.repository !== undefined ? { repository: config.repository } : {}),
     ...(config.keywords ? { keywords: [...config.keywords] } : {}),

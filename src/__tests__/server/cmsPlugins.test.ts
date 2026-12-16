@@ -208,6 +208,7 @@ function makeFakeDb() {
     // queued email and limit counters. No plugin in these tests declares or sends email.
     if (
       normalized.includes('from mail_templates') ||
+      normalized.includes('from disabled_mail_templates') ||
       normalized.includes('from mail_queue') ||
       normalized.includes('delete from mail_counters')
     ) {
@@ -250,6 +251,11 @@ function makeFakeDb() {
     // Post-activation schedule ghost sweep (disableSchedulesNotReclaimedSince)
     // — these tests register no schedules, so the sweep matches nothing.
     if (normalized.includes('update plugin_schedules')) {
+      return { rows: [], rowCount: 0 }
+    }
+    // Uninstall withdraws the plugin's app scopes (withdrawPluginAppScopes).
+    // No app is registered and no member signed in here, so both lists are empty.
+    if (normalized.includes('from member_app_grants') || normalized.includes('from member_apps')) {
       return { rows: [], rowCount: 0 }
     }
     throw new Error(`Unhandled SQL: ${sql}`)
@@ -517,6 +523,14 @@ describe('CMS plugin handlers', () => {
     const unchanged = await putSettings({ apiKey: '***', mode: 'slow' })
     expect(unchanged.status).toBe(200)
     expect(storedSettings()).toEqual({ mode: 'slow' })
+    expect(ciphertextBefore.equals(Buffer.from(secretRow()!.ciphertext as Uint8Array))).toBe(true)
+
+    const partial = await putSettings({ mode: 'fast' })
+    expect(partial.status).toBe(200)
+    expect(await partial.json()).toEqual({
+      settings: { apiKey: '***', mode: 'fast' },
+      secretsNeedingReentry: [],
+    })
     expect(ciphertextBefore.equals(Buffer.from(secretRow()!.ciphertext as Uint8Array))).toBe(true)
 
     // A deliberate new value rotates the encrypted row…
@@ -1687,7 +1701,11 @@ describe('CMS plugin handlers', () => {
       // What the server does at boot: load every installed plugin and
       // register the recovery handler for this database.
       const { activateInstalledServerPlugins } = await import('../../../server/plugins/runtime')
+      db.plugins[0].lifecycle_status = 'error'
+      db.plugins[0].last_error = 'Previous boot failed'
       await activateInstalledServerPlugins(db, uploadsDir)
+      expect(db.plugins[0].lifecycle_status).toBe('active')
+      expect(db.plugins[0].last_error).toBeNull()
       expect(findPluginRouteAccess(id, 'GET', '/ping')).not.toBeNull()
 
       // The worker crashes; on the way back up, activate registers its route

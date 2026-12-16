@@ -39,6 +39,7 @@
  * bindable and demotes the rest to ambient fragments, as for cross-file repeats.
  */
 
+import { flattenCssNesting } from './cssNesting'
 import type { StyleRuleKind, Condition, ConditionDef } from '@core/page-tree'
 import {
   classKindSelector,
@@ -57,18 +58,19 @@ import {
 import { parseStyleDeclarations } from './cssDeclarationReader'
 import { extractUrlPayloads, parseFontFaceRule } from './fontFaceParser'
 import type {
-  ImportWarning,
   BreakpointHint,
   AssetRef,
   NewStyleRule,
   ParsedFontFace,
 } from './types'
+import type { ImportWarning } from './warnings'
 
 // ---------------------------------------------------------------------------
 // Public interface
 // ---------------------------------------------------------------------------
 
 interface CssToStyleRulesOptions {
+  sheetConstructor?: typeof CSSStyleSheet
   /**
    * Site viewport contexts used to match `@media` queries.
    * Defaults to `[]` (all @media queries are treated as unmatched).
@@ -224,7 +226,7 @@ export function cssToStyleRules(
   const conditionsById = new Map<string, ConditionDef>()
 
   // ── Acquire the CSS engine ──────────────────────────────────────────────
-  const SheetCtor = getSheetConstructor()
+  const SheetCtor = options?.sheetConstructor ?? getSheetConstructor()
   if (!SheetCtor) {
     warnings.push({
       kind: 'invalid-rule',
@@ -242,7 +244,8 @@ export function cssToStyleRules(
     // custom properties first — every engine preserves custom properties
     // verbatim, where shorthand-with-var handling is lossy and
     // engine-divergent. `parseDeclarations` decodes them back.
-    sheet.replaceSync(encodeSubstitutionDeclarations(cssText))
+    // The rule model is flat, so nested rules are flattened first (#656).
+    sheet.replaceSync(encodeSubstitutionDeclarations(flattenCssNesting(cssText)))
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     warnings.push({
@@ -669,10 +672,12 @@ function processConditionInner(
 
     for (const selector of selectorsForStorage(selectorList)) {
       // Find or create the rule for this selector
-      let idx: number
-      if (selectorToLastIndex.has(selector)) {
-        idx = selectorToLastIndex.get(selector)!
-      } else {
+      let idx = selectorToLastIndex.get(selector)
+      // Registry conditions have a canonical editor order. Keep a new source
+      // condition at its own position instead of merging it into a bag that
+      // could emit in a different order (e.g. overlapping max-width queries).
+      const previousContexts = idx === undefined ? [] : Object.keys(rules[idx].contextStyles)
+      if (idx === undefined || (previousContexts.length && !previousContexts.includes(contextId))) {
         const classified = classifySelector(selector)
         idx = rules.length
         rules.push({

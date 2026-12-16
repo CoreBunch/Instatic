@@ -4,7 +4,7 @@ import { DEFAULT_MEMBER_SETTINGS, type CurrentMember } from '@core/members'
 import { configurePublicOrigins, resetPublicOrigins, stampSocketIp } from '../../../server/auth/security'
 import { handleMemberRequest, safeRedirectPath } from '../../../server/members/handlers'
 import { resetMemberLimits } from '../../../server/members/limits'
-import { flushMemberMail } from '../../../server/members/mail'
+import { flushBackgroundMail } from '../../../server/mail/background'
 import {
   createMember,
   findMemberByEmail,
@@ -138,14 +138,14 @@ describe('site members', () => {
   })
 
   afterEach(async () => {
-    await flushMemberMail()
+    await flushBackgroundMail()
     resetPublicOrigins()
     await t.cleanup()
   })
 
   /** The newest captured email of a kind, and the token in its link. */
   async function lastMail(kind: string, to?: string): Promise<{ body: string; token: string } | null> {
-    await flushMemberMail()
+    await flushBackgroundMail()
     const { rows } = await t.db<{ body_text: string; to_address: string }>`
       select body_text, to_address from mail_outbox
        where kind = ${`member.${kind}`}
@@ -158,7 +158,7 @@ describe('site members', () => {
   }
 
   async function mailCount(kind: string): Promise<number> {
-    await flushMemberMail()
+    await flushBackgroundMail()
     const { rows } = await t.db<{ n: number }>`
       select count(*) as n from mail_outbox where kind = ${`member.${kind}`}
     `
@@ -833,7 +833,7 @@ describe('site members', () => {
       const all = await listMembersForAdmin(t.db)
       expect(all.counts).toEqual({ all: 4, active: 2, pending: 1, suspended: 1 })
       expect(all.matching).toBe(4)
-      expect(all.nextOffset).toBeNull()
+      expect(all.offset).toBe(0)
       // One member holding a tag from two sources is one member.
       expect(all.tags).toEqual([{ tag: 'pro', count: 1 }])
 
@@ -856,10 +856,13 @@ describe('site members', () => {
       for (let index = 0; index < 55; index += 1) await make(`m${String(index).padStart(2, '0')}@example.com`, '')
       const first = await listMembersForAdmin(t.db)
       expect(first.members).toHaveLength(50)
-      expect(first.nextOffset).toBe(50)
-      const second = await listMembersForAdmin(t.db, { offset: first.nextOffset ?? 0 })
+      expect(first.offset).toBe(0)
+      const second = await listMembersForAdmin(t.db, { offset: 50 })
       expect(second.members).toHaveLength(5)
-      expect(second.nextOffset).toBeNull()
+      expect(second.offset).toBe(50)
+      const pastEnd = await listMembersForAdmin(t.db, { offset: 100 })
+      expect(pastEnd.members).toEqual(second.members)
+      expect(pastEnd.offset).toBe(50)
       const seen = new Set([...first.members, ...second.members].map((m) => m.id))
       expect(seen.size).toBe(55)
     })

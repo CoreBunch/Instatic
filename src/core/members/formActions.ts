@@ -6,12 +6,19 @@
  * `action` is the path under `/_instatic/members/`.
  */
 
+import { PAIR_FORM_ACTION } from './appPairing'
+
 export interface MemberFormField {
   /** The field's `name`, as the endpoint reads it. */
   name: string
   label: string
-  inputType: 'email' | 'password' | 'text'
+  inputType: 'email' | 'password' | 'text' | 'hidden'
   autocomplete: string
+  /**
+   * A value the form sends without asking: the field is hidden and filled
+   * from where the form sits (a token such as `{currentEntry.id}`).
+   */
+  value?: string
 }
 
 /** How the editor's action picker groups the actions. */
@@ -216,6 +223,13 @@ export const MEMBER_FORM_ACTIONS: readonly MemberFormAction[] = [
     successMessage: 'Your account is deleted.',
   },
   {
+    action: PAIR_FORM_ACTION,
+    label: 'Connect an app by code',
+    group: 'emailLink',
+    description: 'Ask for an email, show the matching code and let the member approve or decline the request.',
+    fields: [], linkParam: null, signedIn: false, submitLabel: 'Connect app', successMessage: '',
+  },
+  {
     action: 'apps/approve',
     label: 'Approve an app',
     group: 'account',
@@ -226,6 +240,17 @@ export const MEMBER_FORM_ACTIONS: readonly MemberFormAction[] = [
     submitLabel: 'Allow',
     successMessage: 'The app is signed in. You can close this page.',
     choice: { name: 'decision', submitValue: 'allow', other: { label: 'Cancel', value: 'deny' } },
+  },
+  {
+    action: 'apps/disconnect',
+    label: 'Disconnect an app',
+    group: 'account',
+    description: 'For a list of the member\'s connected apps: signs that app out of the member\'s account. Put the form inside the list, one per app.',
+    fields: [{ name: 'connection', label: 'The app to disconnect', inputType: 'hidden', autocomplete: 'off', value: '{currentEntry.id}' }],
+    linkParam: null,
+    signedIn: true,
+    submitLabel: 'Disconnect',
+    successMessage: 'The app is disconnected.',
   },
 ]
 
@@ -243,6 +268,7 @@ export const MEMBER_PAGE_FORM_ACTIONS = {
   invite: ['invite/accept'],
   emailChange: ['email/confirm'],
   appSignIn: ['apps/approve'],
+  appPair: [PAIR_FORM_ACTION],
 } as const satisfies Record<string, readonly string[]>
 
 export const DEFAULT_MEMBER_FORM_ACTION = 'login'

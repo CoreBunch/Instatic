@@ -17,6 +17,7 @@
  * different permissions for the same target.
  */
 
+import { hookRegistrationRefusal } from '../../../protocol/hookRules'
 import { TARGET_PERMISSIONS } from '../../../protocol/targets'
 
 // ------- the api object plugins receive -------
@@ -70,7 +71,7 @@ globalThis.__buildApi = function buildApi() {
   //       declare cms.routes.public in its permissions so the operator
   //       sees the warning at install time.
   function makeRoute(method: string) {
-    return function (path: unknown, capability: unknown, handler: unknown) {
+    return function (path: unknown, capability: unknown, handler: unknown, documentation?: unknown) {
       assertTargetPermission('cms.routes.register')
       if (typeof handler !== 'function') throw new TypeError('Route handler must be a function')
       const routeKey = method + ':' + normalizePath(path)
@@ -80,11 +81,12 @@ globalThis.__buildApi = function buildApi() {
         path: normalizePath(path),
         access: { kind: 'capability', capability: capability },
         routeKey: routeKey,
+        ...(documentation === undefined ? {} : { documentation }),
       }])
     }
   }
   function registerAuthenticated(method: string) {
-    return function (path: unknown, handler: unknown) {
+    return function (path: unknown, handler: unknown, documentation?: unknown) {
       assertTargetPermission('cms.routes.register')
       if (typeof handler !== 'function') throw new TypeError('Route handler must be a function')
       const routeKey = method + ':' + normalizePath(path)
@@ -94,11 +96,12 @@ globalThis.__buildApi = function buildApi() {
         path: normalizePath(path),
         access: { kind: 'authenticated' },
         routeKey: routeKey,
+        ...(documentation === undefined ? {} : { documentation }),
       }])
     }
   }
   function registerPublic(method: string) {
-    return function (path: unknown, handler: unknown) {
+    return function (path: unknown, handler: unknown, documentation?: unknown) {
       assertTargetPermission('cms.routes.register')
       // Conditional extra grant — not expressible in the static map.
       assertPermission('cms.routes.public')
@@ -110,22 +113,34 @@ globalThis.__buildApi = function buildApi() {
         path: normalizePath(path),
         access: { kind: 'public' },
         routeKey: routeKey,
+        ...(documentation === undefined ? {} : { documentation }),
       }])
     }
   }
   // api.cms.routes.member.get(path, handler)
   // api.cms.routes.member.get(path, { tag: 'pro' }, handler)
+  // api.cms.routes.member.get(path, { app: { scope: 'read' } }, handler)
   //     Only a signed-in site member reaches the handler (optionally one
-  //     holding the tag). Served on the public plugin mount.
+  //     holding the tag). Served on the public plugin mount. With `app`,
+  //     an app the member signed in to may call it too, when its sign-in
+  //     carries that scope (declared in the manifest's `appScopes`).
   function registerMember(method: string) {
     return function (path: unknown, optionsOrHandler: unknown, maybeHandler?: unknown) {
       assertTargetPermission('cms.routes.register')
       assertPermission('members.read')
       const handler = typeof optionsOrHandler === 'function' ? optionsOrHandler : maybeHandler
       if (typeof handler !== 'function') throw new TypeError('Route handler must be a function')
-      const options = typeof optionsOrHandler === 'function' || !optionsOrHandler ? {} : optionsOrHandler as { tag?: unknown }
-      const access: { kind: 'member'; tag?: string } = { kind: 'member' }
+      const options = typeof optionsOrHandler === 'function' || !optionsOrHandler
+        ? {}
+        : optionsOrHandler as { tag?: unknown; app?: { scope?: unknown } | null }
+      const access: { kind: 'member'; tag?: string; appScope?: string } = { kind: 'member' }
       if (options.tag !== undefined && options.tag !== null) access.tag = String(options.tag)
+      if (options.app !== undefined && options.app !== null) {
+        if (typeof options.app !== 'object' || typeof options.app.scope !== 'string') {
+          throw new TypeError('A member route opened to apps needs `app: { scope: "<name>" }`')
+        }
+        access.appScope = options.app.scope
+      }
       const routeKey = method + ':' + normalizePath(path)
       globalThis.__plugin_handlers.routes[routeKey] = handler as BootstrapFn
       return call('cms.routes.register', [{
@@ -137,18 +152,29 @@ globalThis.__buildApi = function buildApi() {
     }
   }
 
+  // What each host event and filter needs is one table (hookRules.ts), shared
+  // with the host. The host is the authority and also checks the plugin's
+  // contentAccess entries; throwing here makes the refusal immediate, so a
+  // registration nobody awaited still fails loudly.
+  function assertMayRegisterHook(kind: 'event' | 'filter', name: string) {
+    const refusal = hookRegistrationRefusal(kind, name, meta.grantedPermissions)
+    if (refusal) throw new Error('Plugin "' + meta.id + '" cannot register for "' + name + '": ' + refusal)
+  }
+
   function on(event: unknown, listener: unknown) {
     assertTargetPermission('cms.hooks.on')
-    // Member events name members: hearing them needs the right to read members.
-    // (The host enforces the same rule; this makes the denial immediate.)
-    if (String(event).indexOf('member.') === 0) assertPermission('members.read')
+    assertMayRegisterHook('event', String(event))
     if (typeof listener !== 'function') throw new TypeError('Hook listener must be a function')
     const listenerId = __nextId('listener')
     globalThis.__plugin_handlers.listeners[listenerId] = listener as BootstrapFn
     return call('cms.hooks.on', [{ event: String(event), listenerId: listenerId }])
   }
+  // One member export provider per plugin, refused here before any host call.
+  let exportProviderRegistered = false
+
   function filter(name: unknown, handler: unknown) {
     assertTargetPermission('cms.hooks.filter')
+    assertMayRegisterHook('filter', String(name))
     if (typeof handler !== 'function') throw new TypeError('Hook filter must be a function')
     const filterId = __nextId('filter')
     globalThis.__plugin_handlers.filters[filterId] = handler as BootstrapFn
@@ -178,6 +204,7 @@ globalThis.__buildApi = function buildApi() {
       filterSchema: source.filterSchema || {},
       orderByOptions: source.orderByOptions || [],
       fields: source.fields || [],
+      defaultDirection: source.defaultDirection === 'desc' || source.defaultDirection === 'asc' ? source.defaultDirection : undefined,
       requestDependent: source.requestDependent === true ? true : undefined,
       perVisitor: source.perVisitor === true ? true : undefined,
     }
@@ -445,7 +472,7 @@ globalThis.__buildApi = function buildApi() {
       // recipient. `{ member }` needs mail.send; `{ address }` needs
       // mail.send.external.
       mail: {
-        // api.cms.mail.send({ template, to, variables?, reference? }) → 'queued' | 'captured'
+        // The host returns the delivery decision for this template.
         send: function (input: unknown) {
           const mail = (input && typeof input === 'object' ? input : {}) as {
             template?: unknown
@@ -470,6 +497,13 @@ globalThis.__buildApi = function buildApi() {
           throw new TypeError('mail.send needs `to: { member: id }` or `to: { address }`')
         },
       },
+      // The plugin's own sliding-window counters. No permission needed.
+      rateLimit: {
+        // api.cms.rateLimit.take(key, limit, windowMs) → { ok, remaining, retryAfterMs, reason }
+        take: function (key: unknown, limit: unknown, windowMs: unknown) {
+          return call('cms.rateLimit.take', [String(key), limit, windowMs])
+        },
+      },
       // Facts about the site. No permission needed.
       site: {
         // api.cms.site.publicUrl() → 'https://example.com' | null
@@ -491,6 +525,41 @@ globalThis.__buildApi = function buildApi() {
         invite: function (input: unknown) {
           assertTargetPermission('cms.members.invite')
           return call('cms.members.invite', [input])
+        },
+        // api.cms.members.ensure({ email, tags? }) → { member, created, confirmed }; sends nothing
+        ensure: function (input: unknown) {
+          assertTargetPermission('cms.members.ensure')
+          // The answer is the member's record.
+          assertPermission('members.read')
+          return call('cms.members.ensure', [input])
+        },
+        // api.cms.members.emailStatus() → { canEmail, reasons }
+        emailStatus: function () {
+          assertTargetPermission('cms.members.emailStatus')
+          return call('cms.members.emailStatus', [])
+        },
+        // api.cms.members.exportProvider(async (memberId) => ({ title, data }))
+        // The plugin's section of a member's data export. One per plugin; it
+        // runs through the filter dispatcher, never hooked to a filter name.
+        exportProvider: function (handler: unknown) {
+          assertTargetPermission('cms.members.exportProvider')
+          if (typeof handler !== 'function') throw new TypeError('A member export provider must be a function')
+          if (!globalThis.__plugin_meta.memberDataExport) {
+            throw new Error('Declare "memberDataExport": true in plugin.json to offer a member export provider')
+          }
+          if (exportProviderRegistered) throw new Error('This plugin already registered its member export provider')
+          exportProviderRegistered = true
+          const provide = handler as BootstrapFn
+          const filterId = __nextId('member-export')
+          globalThis.__plugin_handlers.filters[filterId] = function (_value: unknown, context: unknown) {
+            return provide((context as { memberId: string }).memberId)
+          }
+          return call('cms.members.exportProvider', [{ filterId: filterId }])
+        },
+        // api.cms.members.deletedSince(cursor, { limit }) → { ids, nextCursor }
+        deletedSince: function (cursor: unknown, options?: unknown) {
+          assertTargetPermission('cms.members.deletedSince')
+          return call('cms.members.deletedSince', [cursor === undefined ? null : cursor, options || {}])
         },
         tags: {
           // The tag's source is this plugin; `revoke` withdraws only this plugin's grant.
@@ -556,10 +625,6 @@ globalThis.__buildApi = function buildApi() {
             publish: function (entryId: unknown, options: unknown) {
               assertTargetPermission('cms.content.entries.publish')
               return call('cms.content.entries.publish', [s, String(entryId), options || {}])
-            },
-            moveToTable: function (entryId: unknown, targetSlug: unknown) {
-              assertTargetPermission('cms.content.entries.moveTable')
-              return call('cms.content.entries.moveTable', [s, String(entryId), String(targetSlug)])
             },
             createMany: function (inputs: unknown) {
               assertTargetPermission('cms.content.entries.createMany')

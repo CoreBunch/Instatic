@@ -79,7 +79,6 @@ const EXPECTED_TARGET_PERMISSIONS: Record<string, string> = {
   'cms.content.entries.update': 'cms.content.write',
   'cms.content.entries.delete': 'cms.content.delete',
   'cms.content.entries.publish': 'cms.content.publish',
-  'cms.content.entries.moveTable': 'cms.content.write',
   'cms.content.entries.createMany': 'cms.content.write',
   'cms.content.entries.updateMany': 'cms.content.write',
   'cms.content.entries.deleteMany': 'cms.content.delete',
@@ -91,6 +90,10 @@ const EXPECTED_TARGET_PERMISSIONS: Record<string, string> = {
   'cms.content.republishAll': 'cms.content.publish',
   'cms.members.get': 'members.read',
   'cms.members.invite': 'members.write',
+  'cms.members.ensure': 'members.write',
+  'cms.members.emailStatus': 'members.write',
+  'cms.members.exportProvider': 'members.read',
+  'cms.members.deletedSince': 'members.read',
   'cms.members.tags.grant': 'members.tags',
   'cms.members.tags.revoke': 'members.tags',
   'cms.mail.send': 'mail.send',
@@ -104,6 +107,7 @@ const UNGATED_TARGETS = [
   'crypto.digest',
   'crypto.signHmac',
   'cms.site.publicUrl',
+  'cms.rateLimit.take',
 ]
 
 describe('plugin RPC target registry', () => {

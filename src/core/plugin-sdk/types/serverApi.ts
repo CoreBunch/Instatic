@@ -26,6 +26,7 @@ import type { PluginMigrationContext } from './lifecycle'
 import type { PluginPermission } from './permissions'
 import type { ServerPluginMailApi, ServerPluginSiteApi } from './mail'
 import type { MemberRouteOptions, ServerPluginMembersApi } from './members'
+import type { PluginRouteDocumentation } from '../../plugins/routeDocumentation'
 import type { ServerPluginRouteHandler } from './routes'
 import type { ServerPluginScheduleApi } from './schedule'
 import type { ServerPluginSettingsApi } from './settings'
@@ -38,6 +39,21 @@ import type { ServerPluginSettingsApi } from './settings'
 interface MemberRouteRegistrar {
   (path: string, handler: ServerPluginRouteHandler): void
   (path: string, options: MemberRouteOptions, handler: ServerPluginRouteHandler): void
+}
+
+/** What `api.cms.rateLimit.take` answers. */
+export interface PluginRateLimitResult {
+  ok: boolean
+  /** Takes left in the window after this one (0 when refused). */
+  remaining: number
+  /** When refused, ms until a take for this key would be allowed; 0 otherwise. */
+  retryAfterMs: number
+  /**
+   * `limit`: refused, the key used up its limit. `capacity`: allowed, but the
+   * plugin's counters were full and forgot their least recently used key.
+   * Absent otherwise.
+   */
+  reason?: 'limit' | 'capacity'
 }
 
 export interface ServerPluginApi {
@@ -86,21 +102,21 @@ export interface ServerPluginApi {
      *       and frontend tracker ingest endpoints.
      */
     routes: {
-      get: (path: string, capability: string, handler: ServerPluginRouteHandler) => void
-      post: (path: string, capability: string, handler: ServerPluginRouteHandler) => void
-      patch: (path: string, capability: string, handler: ServerPluginRouteHandler) => void
-      delete: (path: string, capability: string, handler: ServerPluginRouteHandler) => void
+      get: (path: string, capability: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
+      post: (path: string, capability: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
+      patch: (path: string, capability: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
+      delete: (path: string, capability: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
       authenticated: {
-        get: (path: string, handler: ServerPluginRouteHandler) => void
-        post: (path: string, handler: ServerPluginRouteHandler) => void
-        patch: (path: string, handler: ServerPluginRouteHandler) => void
-        delete: (path: string, handler: ServerPluginRouteHandler) => void
+        get: (path: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
+        post: (path: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
+        patch: (path: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
+        delete: (path: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
       }
       public: {
-        get: (path: string, handler: ServerPluginRouteHandler) => void
-        post: (path: string, handler: ServerPluginRouteHandler) => void
-        patch: (path: string, handler: ServerPluginRouteHandler) => void
-        delete: (path: string, handler: ServerPluginRouteHandler) => void
+        get: (path: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
+        post: (path: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
+        patch: (path: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
+        delete: (path: string, handler: ServerPluginRouteHandler, documentation?: PluginRouteDocumentation) => void
       }
       /**
        * Routes only a signed-in site member reaches (optionally one holding
@@ -121,6 +137,26 @@ export interface ServerPluginApi {
     mail: ServerPluginMailApi
     /** Facts about the site a plugin needs to build links. No permission needed. */
     site: ServerPluginSiteApi
+    /**
+     * Sliding-window counters for the plugin's own keys: a throttle, not a
+     * lockout. `take` records one use of `key` and says whether it fits:
+     * about `limit` uses in any `windowMs` (a two-bucket sliding-window
+     * counter: at most `2 × limit − 1` in any true window, and it can refuse
+     * for up to `windowMs ÷ limit` while the true count is low). A refused
+     * take is not counted. In memory only: a plugin reload, a worker respawn
+     * or a server restart drops every counter, and about 10,000 fresh keys in
+     * one pair push any counter out, so a defence that must hold belongs in
+     * the plugin's own records. `limit` is 1 to 10,000; `windowMs` is one
+     * second to one day; at most 16 different pairs (a 17th throws). Each
+     * pair holds 10,000 keys; a new key in a full pair forgets the least
+     * recently used counter that still has room, and a used-up one only when
+     * none has (`reason: 'capacity'`), an order, not a guarantee. Key by
+     * `ctx.ipKey`, an account or an API key, never by a value the caller
+     * types alone. No permission needed.
+     */
+    rateLimit: {
+      take: (key: string, limit: number, windowMs: number) => Promise<PluginRateLimitResult>
+    }
     loops: {
       /**
        * Register a loop entity source. Source ID must be `<pluginId>.<name>`.
@@ -132,7 +168,7 @@ export interface ServerPluginApi {
      * Read / replace the plugin's persisted settings. The schema declared
      * via `definePlugin({ settings: [...] })` is the source of truth; the
      * host populates defaults at install time and validates updates at the
-     * boundary. Emits the `settings.changed` event when values change.
+     * boundary. A save emits `settings.changed` to this plugin only.
      */
     settings: ServerPluginSettingsApi
     storage: {
@@ -212,7 +248,6 @@ export interface ServerPluginApi {
         update: (entryId: string, patch: UpdateContentEntryInput) => Promise<ContentEntry>
         delete: (entryId: string) => Promise<void>
         publish: (entryId: string, options?: { scheduledFor?: string }) => Promise<ContentEntry>
-        moveToTable: (entryId: string, targetTableSlug: string) => Promise<ContentEntry>
         createMany: (
           inputs: ReadonlyArray<CreateContentEntryInput>,
         ) => Promise<ReadonlyArray<ContentEntry>>

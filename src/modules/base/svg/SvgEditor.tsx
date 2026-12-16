@@ -10,12 +10,15 @@
  */
 import React from 'react'
 import type { ModuleComponentProps } from '@core/module-engine'
+import { useCanvasHiddenAttribute } from '@modules/base/shared/useCanvasHtmlAttributes'
+import { escapeHtml } from '@core/publisher'
 import { sanitizeSvg } from '@core/sanitize'
 import { CanvasModulePlaceholder } from '@ui/components/CanvasModulePlaceholder'
 import { cn } from '@ui/cn'
 import { ImageSolidIcon } from 'pixel-art-icons/icons/image-solid'
 import type { SvgStoredProps } from './props'
 import { parseSvgCanvasRoot } from './svgCanvasRoot'
+import { withSvgRootAttributes } from './rootAttributes'
 
 export const SvgEditor: React.FC<ModuleComponentProps<SvgStoredProps>> = ({
   props,
@@ -23,7 +26,15 @@ export const SvgEditor: React.FC<ModuleComponentProps<SvgStoredProps>> = ({
   nodeWrapperProps,
 }) => {
   const markup = sanitizeSvg(props.svg)
-  const svgRoot = markup ? parseSvgCanvasRoot(markup) : null
+  // Build the root from the same string the publisher emits, so the label,
+  // the authored attributes and their precedence match the published page.
+  const svgRoot = markup
+    ? parseSvgCanvasRoot(
+        withSvgRootAttributes(markup, escapeHtml(String(props.title ?? '')), props.htmlAttributes),
+      )
+    : null
+
+  const hidden = useCanvasHiddenAttribute(svgRoot?.attributes.hidden)
 
   if (!svgRoot) {
     return (
@@ -36,7 +47,6 @@ export const SvgEditor: React.FC<ModuleComponentProps<SvgStoredProps>> = ({
     )
   }
 
-  const label = String(props.title ?? '').trim()
   const { style: nodeStyle, ...editorRootProps } = nodeWrapperProps ?? {}
   const mergedStyle = svgRoot.style || nodeStyle
     ? { ...svgRoot.style, ...nodeStyle }
@@ -44,10 +54,10 @@ export const SvgEditor: React.FC<ModuleComponentProps<SvgStoredProps>> = ({
 
   return React.createElement('svg', {
     ...svgRoot.attributes,
+    ...hidden,
     ...editorRootProps,
     className: cn(mcClassName, svgRoot.className) || undefined,
     style: mergedStyle,
-    ...(label ? { role: 'img', 'aria-label': label } : {}),
     dangerouslySetInnerHTML: { __html: svgRoot.innerHtml },
   })
 }

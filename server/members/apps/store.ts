@@ -4,10 +4,12 @@
  * codes and tokens that come out of an approval.
  *
  * A token or a code is only ever returned while the member behind its grant
- * is active, so suspending or deleting a member ends app access on the next
- * request without touching these tables.
+ * is active, so suspending a member ends app access on the next request
+ * without touching these tables. Deleting a member removes their grants,
+ * codes and tokens outright (`anonymizeMember`).
  */
 import { nanoid } from 'nanoid'
+import { parsePluginAppScope } from '@core/members'
 import { nowIso } from '@core/utils/isoDate'
 import type { DbClient } from '../../db/client'
 import type {
@@ -17,9 +19,13 @@ import type {
   StoredRefreshToken,
 } from '../../oauth/grants'
 import { generateOpaqueToken, hashOpaqueToken } from '../../oauth/secrets'
-import { normalizeMemberAppScope } from './protocol'
+import {
+  MEMBER_APP_ACCESS_TOKEN_PREFIX,
+  MEMBER_APP_REFRESH_TOKEN_PREFIX,
+  normalizeMemberAppScope,
+} from './protocol'
 
-const REQUEST_TTL_MS = 10 * 60 * 1000
+export const REQUEST_TTL_MS = 10 * 60 * 1000
 const AUTHORIZATION_CODE_TTL_MS = 5 * 60 * 1000
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 60
 /** How long an approval lasts before the member has to sign the app in again. */
@@ -133,6 +139,10 @@ export interface MemberAppRequest {
   scope: string
   resource: string
   state: string | null
+  /** Thumbprint of the device key the sign-in is bound to; null for an app that keeps none. */
+  deviceKey: string | null
+  /** What the app calls the device it runs on. The app's word, shown as such. */
+  deviceName: string | null
 }
 
 /** Store a checked authorization request and return the id the approval page is opened with. */
@@ -144,12 +154,14 @@ export async function createMemberAppRequest(
   const id = generateOpaqueToken('imem_rq_')
   await db`
     insert into member_app_requests (
-      id_hash, app_id, browser_hash, redirect_uri, code_challenge, scope, resource, state, created_at, expires_at
+      id_hash, app_id, browser_hash, redirect_uri, code_challenge, scope, resource, state,
+      device_jkt, device_name, created_at, expires_at
     )
     values (
       ${await hashOpaqueToken(id)}, ${input.appId}, ${await hashOpaqueToken(input.browserMarker)},
       ${input.redirectUri}, ${input.codeChallenge},
-      ${input.scope}, ${input.resource}, ${input.state}, ${now.toISOString()},
+      ${input.scope}, ${input.resource}, ${input.state},
+      ${input.deviceKey}, ${input.deviceName}, ${now.toISOString()},
       ${new Date(now.getTime() + REQUEST_TTL_MS).toISOString()}
     )
   `
@@ -164,6 +176,8 @@ interface MemberAppRequestRow {
   scope: string
   resource: string
   state: string | null
+  device_jkt: string | null
+  device_name: string | null
 }
 
 /** A request that is still waiting for its answer, or null. */
@@ -173,7 +187,8 @@ export async function findPendingMemberAppRequest(
   now: Date = new Date(),
 ): Promise<MemberAppRequest | null> {
   const { rows } = await db<MemberAppRequestRow>`
-    select r.app_id, a.name as app_name, r.redirect_uri, r.code_challenge, r.scope, r.resource, r.state
+    select r.app_id, a.name as app_name, r.redirect_uri, r.code_challenge, r.scope, r.resource, r.state,
+           r.device_jkt, r.device_name
       from member_app_requests r
       join member_apps a on a.id = r.app_id
      where r.id_hash = ${await hashOpaqueToken(requestId)}
@@ -192,6 +207,8 @@ export async function findPendingMemberAppRequest(
         scope: row.scope,
         resource: row.resource,
         state: row.state,
+        deviceKey: row.device_jkt,
+        deviceName: row.device_name,
       }
     : null
 }
@@ -215,31 +232,39 @@ export async function decideMemberAppRequest(
     const decided = await tx`
       update member_app_requests set decided_at = ${now.toISOString()}
        where id_hash = ${idHash} and decided_at is null and browser_hash = ${browserHash}
+         and not exists (select 1 from member_app_pairs where request_hash = ${idHash})
     `
     if (decided.rowCount !== 1) return null
     if (!input.approve) return { request, code: null }
 
-    const grantId = nanoid()
-    await tx`
-      insert into member_app_grants (id, member_id, app_id, scope, created_at, expires_at)
-      values (
-        ${grantId}, ${input.memberId}, ${request.appId}, ${request.scope}, ${now.toISOString()},
-        ${new Date(now.getTime() + GRANT_TTL_MS).toISOString()}
-      )
-    `
     const code = generateOpaqueToken('imem_ac_')
-    await tx`
-      insert into member_app_codes (
-        code_hash, grant_id, app_id, redirect_uri, code_challenge, scope, resource, expires_at
-      )
-      values (
-        ${await hashOpaqueToken(code)}, ${grantId}, ${request.appId}, ${request.redirectUri},
-        ${request.codeChallenge}, ${request.scope}, ${request.resource},
-        ${new Date(now.getTime() + AUTHORIZATION_CODE_TTL_MS).toISOString()}
-      )
-    `
+    await issueAppCode(tx, request, input.memberId, await hashOpaqueToken(code), now)
     return { request, code }
   })
+}
+
+export async function issueAppCode(
+  tx: DbClient, request: MemberAppRequest, memberId: string, codeHash: string, now: Date,
+): Promise<void> {
+  const grantId = nanoid()
+  await tx`
+    insert into member_app_grants (id, member_id, app_id, scope, device_jkt, device_name, created_at, expires_at)
+    values (
+      ${grantId}, ${memberId}, ${request.appId}, ${request.scope},
+      ${request.deviceKey}, ${request.deviceName}, ${now.toISOString()},
+      ${new Date(now.getTime() + GRANT_TTL_MS).toISOString()}
+    )
+  `
+  await tx`
+    insert into member_app_codes (
+      code_hash, grant_id, app_id, redirect_uri, code_challenge, scope, resource, expires_at
+    )
+    values (
+      ${codeHash}, ${grantId}, ${request.appId}, ${request.redirectUri},
+      ${request.codeChallenge}, ${request.scope}, ${request.resource},
+      ${new Date(now.getTime() + AUTHORIZATION_CODE_TTL_MS).toISOString()}
+    )
+  `
 }
 
 // ─── Grants and tokens ─────────────────────────────────────────────────────
@@ -276,8 +301,54 @@ export async function findMemberAppAccess(
   return row ? { grantId: row.grant_id, memberId: row.member_id, appId: row.app_id, scope: row.scope } : null
 }
 
-export async function touchMemberAppGrant(db: DbClient, grantId: string): Promise<void> {
-  await db`update member_app_grants set last_used_at = ${nowIso()} where id = ${grantId}`
+/** Note that the grant was used. At most one write a minute, however often an app calls. */
+export async function touchMemberAppGrant(db: DbClient, grantId: string, now: Date = new Date()): Promise<void> {
+  await db`
+    update member_app_grants set last_used_at = ${now.toISOString()}
+     where id = ${grantId}
+       and (last_used_at is null or last_used_at < ${new Date(now.getTime() - 60_000).toISOString()})
+  `
+}
+
+/**
+ * What a plugin's scopes meant is gone: the plugin was removed, or an update
+ * dropped or reworded some of them. Sign-ins that carry one of them are
+ * ended and the scopes are taken off the registered apps, so nothing that
+ * was allowed in the old words carries over to a different package under the
+ * same id, or to a new version that means something else by the same name.
+ *
+ * `names` narrows it to those scopes of the plugin; without it, all of them.
+ * Runs on the client it is given and opens no transaction of its own: pass
+ * the transaction that removes or replaces the plugin row, so no ordering
+ * leaves the row changed and the grants standing.
+ */
+export async function withdrawPluginAppScopes(
+  tx: DbClient,
+  pluginId: string,
+  names?: readonly string[],
+): Promise<void> {
+  const withdrawn = (scope: string) => {
+    const parsed = parsePluginAppScope(scope)
+    return parsed !== null && parsed.pluginId === pluginId && (names === undefined || names.includes(parsed.name))
+  }
+  const iso = nowIso()
+  const { rows: grants } = await tx<{ id: string; scope: string }>`
+    select id, scope from member_app_grants where revoked_at is null
+  `
+  for (const grant of grants) {
+    if (grant.scope.split(' ').some(withdrawn)) await revokeGrantRows(tx, grant.id, iso)
+  }
+  const { rows: apps } = await tx<{ id: string; scopes_json: string[] }>`
+    select id, scopes_json from member_apps where deleted_at is null
+  `
+  for (const app of apps) {
+    const scopes = Array.isArray(app.scopes_json) ? app.scopes_json : []
+    if (!scopes.some(withdrawn)) continue
+    await tx`
+      update member_apps set scopes_json = ${JSON.stringify(scopes.filter((scope) => !withdrawn(scope)))}
+       where id = ${app.id}
+    `
+  }
 }
 
 async function revokeGrantRows(tx: DbClient, grantId: string, iso: string): Promise<void> {
@@ -287,16 +358,52 @@ async function revokeGrantRows(tx: DbClient, grantId: string, iso: string): Prom
 
 /**
  * The app signs out: revoke the grant a token belongs to. Works with an
- * access or a refresh token, and only for the app that holds it.
+ * access or a refresh token, and only for the app that holds it. A grant
+ * bound to a device key is ended only by that key (`proofThumbprint`), so a
+ * copied token cannot be used to sign the real device out.
  */
-export async function revokeMemberAppGrantByToken(db: DbClient, token: string, appId: string): Promise<void> {
-  const { rows } = await db<{ grant_id: string }>`
-    select grant_id from member_app_tokens
-     where token_hash = ${await hashOpaqueToken(token)} and app_id = ${appId}
+export async function revokeMemberAppGrantByToken(
+  db: DbClient,
+  token: string,
+  appId: string,
+  proofThumbprint: string | null,
+): Promise<void> {
+  const { rows } = await db<{ grant_id: string; device_jkt: string | null }>`
+    select t.grant_id, g.device_jkt
+      from member_app_tokens t
+      join member_app_grants g on g.id = t.grant_id
+     where t.token_hash = ${await hashOpaqueToken(token)} and t.app_id = ${appId}
      limit 1
   `
-  const grantId = rows[0]?.grant_id
-  if (grantId) await db.transaction((tx) => revokeGrantRows(tx, grantId, nowIso()))
+  const grant = rows[0]
+  if (!grant || (grant.device_jkt !== null && grant.device_jkt !== proofThumbprint)) return
+  await db.transaction((tx) => revokeGrantRows(tx, grant.grant_id, nowIso()))
+}
+
+/**
+ * Disconnect one app from one member: revoke that approval and its tokens.
+ * Returns the app's name, or null when the approval is not this member's or
+ * is already over.
+ */
+export async function revokeMemberAppGrant(
+  db: DbClient,
+  memberId: string,
+  grantId: string,
+): Promise<{ appName: string } | null> {
+  const iso = nowIso()
+  return db.transaction(async (tx) => {
+    const { rows } = await tx<{ name: string }>`
+      select a.name
+        from member_app_grants g
+        join member_apps a on a.id = g.app_id
+       where g.id = ${grantId} and g.member_id = ${memberId}
+         and g.revoked_at is null and g.expires_at > ${iso}
+       limit 1
+    `
+    if (!rows[0]) return null
+    await revokeGrantRows(tx, grantId, iso)
+    return { appName: rows[0].name }
+  })
 }
 
 /** Sign a member out of every app, e.g. after a password reset. */
@@ -314,6 +421,27 @@ export async function revokeAllMemberAppGrants(db: DbClient, memberId: string): 
 
 // ─── The realm ─────────────────────────────────────────────────────────────
 
+/**
+ * One sign-in per device: the member's earlier sign-ins of the same app on
+ * the same device key are ended.
+ *
+ * This runs at the exchange, not at the approval, because only the exchange
+ * has seen a proof from the key. Anyone can put a key's thumbprint on a
+ * sign-in address; that must not be enough to sign the real device out.
+ */
+async function replaceEarlierSignInOnDevice(tx: DbClient, grantId: string, iso: string): Promise<void> {
+  const { rows } = await tx<{ id: string }>`
+    select earlier.id
+      from member_app_grants g
+      join member_app_grants earlier
+        on earlier.member_id = g.member_id and earlier.app_id = g.app_id and earlier.device_jkt = g.device_jkt
+     where g.id = ${grantId}
+       and g.device_jkt is not null
+       and earlier.id <> g.id and earlier.revoked_at is null
+  `
+  for (const grant of rows) await revokeGrantRows(tx, grant.id, iso)
+}
+
 interface CodeRow {
   grant_id: string
   app_id: string
@@ -325,6 +453,7 @@ interface CodeRow {
   consumed_at: string | null
   grant_expires_at: string | null
   grant_revoked_at: string | null
+  device_jkt: string | null
 }
 
 interface RefreshRow {
@@ -337,6 +466,7 @@ interface RefreshRow {
   revoked_at: string | null
   grant_expires_at: string | null
   grant_revoked_at: string | null
+  device_jkt: string | null
 }
 
 function memberAppGrantStore(tx: DbClient): GrantStore {
@@ -345,7 +475,7 @@ function memberAppGrantStore(tx: DbClient): GrantStore {
       const { rows } = await tx<CodeRow>`
         select c.grant_id, c.app_id, c.redirect_uri, c.code_challenge, c.scope, c.resource,
                c.expires_at, c.consumed_at,
-               g.expires_at as grant_expires_at, g.revoked_at as grant_revoked_at
+               g.expires_at as grant_expires_at, g.revoked_at as grant_revoked_at, g.device_jkt
           from member_app_codes c
           join member_app_grants g on g.id = c.grant_id
           join members m on m.id = g.member_id
@@ -368,6 +498,7 @@ function memberAppGrantStore(tx: DbClient): GrantStore {
             consumedAt: row.consumed_at,
             grantExpiresAt: row.grant_expires_at,
             grantRevokedAt: row.grant_revoked_at,
+            keyThumbprint: row.device_jkt,
           }
         : null
     },
@@ -380,10 +511,20 @@ function memberAppGrantStore(tx: DbClient): GrantStore {
       return consumed.rowCount === 1
     },
 
+    async keyShownAtExchange(grantId, keyThumbprint, now) {
+      // A sign-in approved without a device key takes the key it is first
+      // used with; one approved for a key was already checked against it.
+      await tx`
+        update member_app_grants set device_jkt = ${keyThumbprint}
+         where id = ${grantId} and device_jkt is null
+      `
+      await replaceEarlierSignInOnDevice(tx, grantId, now.toISOString())
+    },
+
     async findRefreshToken(tokenHash): Promise<StoredRefreshToken | null> {
       const { rows } = await tx<RefreshRow>`
         select t.id, t.grant_id, t.app_id, t.scope, t.resource, t.expires_at, t.revoked_at,
-               g.expires_at as grant_expires_at, g.revoked_at as grant_revoked_at
+               g.expires_at as grant_expires_at, g.revoked_at as grant_revoked_at, g.device_jkt
           from member_app_tokens t
           join member_app_grants g on g.id = t.grant_id
           join members m on m.id = g.member_id
@@ -403,6 +544,7 @@ function memberAppGrantStore(tx: DbClient): GrantStore {
             revokedAt: row.revoked_at,
             grantExpiresAt: row.grant_expires_at,
             grantRevokedAt: row.grant_revoked_at,
+            keyThumbprint: row.device_jkt,
           }
         : null
     },
@@ -416,6 +558,14 @@ function memberAppGrantStore(tx: DbClient): GrantStore {
     },
 
     revokeGrant: (grantId, now) => revokeGrantRows(tx, grantId, now.toISOString()),
+
+    async revokeGrantTokens(grantId, now) {
+      const revoked = await tx`
+        update member_app_tokens set revoked_at = ${now.toISOString()}
+         where grant_id = ${grantId} and revoked_at is null
+      `
+      return revoked.rowCount > 0
+    },
 
     async insertToken(token) {
       await tx`
@@ -434,8 +584,8 @@ function memberAppGrantStore(tx: DbClient): GrantStore {
 /** The authorization server apps sign a site member in with. */
 export const memberAppRealm: OAuthRealm = {
   logName: 'members:apps',
-  accessTokenPrefix: 'imem_at_',
-  refreshTokenPrefix: 'imem_rt_',
+  accessTokenPrefix: MEMBER_APP_ACCESS_TOKEN_PREFIX,
+  refreshTokenPrefix: MEMBER_APP_REFRESH_TOKEN_PREFIX,
   accessTokenTtlSeconds: ACCESS_TOKEN_TTL_SECONDS,
   normalizeScope: normalizeMemberAppScope,
   store: memberAppGrantStore,

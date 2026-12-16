@@ -142,6 +142,15 @@ export interface SerializedMember {
   profile: Record<string, string | boolean>
 }
 
+/** The app calling a member route for a member who signed in to it. */
+export interface SerializedApp {
+  /** The app's client id. */
+  id: string
+  name: string
+  /** The scope name the route is open under, as the manifest declares it. */
+  scope: string
+}
+
 export interface RunRouteRequest {
   kind: 'run-route'
   correlationId: string
@@ -151,6 +160,15 @@ export interface RunRouteRequest {
   user: SerializedUser | null
   /** The signed-in site member, on a member route or for a plugin that may read members. */
   member: SerializedMember | null
+  /** Set when an app, not the member's browser, is calling for `member`. */
+  app: SerializedApp | null
+  /**
+   * The caller's IP address as core's `clientIp` resolves it (trusted proxies
+   * applied), or null. Always null for a plugin not granted `visitors.ip`.
+   */
+  ip: string | null
+  /** `ip` as a per-visitor key: IPv4 as it is, IPv6 as its /64. */
+  ipKey: string | null
   body: Record<string, unknown>
 }
 
@@ -173,7 +191,7 @@ export interface RunHookFilterRequest {
   /**
    * Extra context fields forwarded from `hookBus.applyFilter`. Plugin
    * handlers receive these merged into `{ pluginId, ...context }`.
-   * For `publish.html` / `publish.headers` this carries
+   * For `publish.html` this carries
    * `{ siteId, pageId, slug }`.
    */
   context?: Record<string, unknown>

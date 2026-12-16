@@ -29,6 +29,7 @@
  *   POST email/confirm     token
  *   POST profile           profile fields                        (signed in)
  *   POST delete            currentPassword                       (signed in)
+ *   POST apps/disconnect   connection                (signed in; ends one app's sign-in)
  *   POST apps/approve      request, decision          (signed in; answers an app's
  *                          sign-in request: decision is `allow` or `deny`, and a post
  *                          without one is refused, never taken as yes)
@@ -47,20 +48,22 @@
 import type { DbClient } from '../db/client'
 import type { MemberErrorCode } from '@core/members'
 import { Type, safeParseValue } from '@core/utils/typeboxHelpers'
-import { clientIp, isSiteOrigin, originAllowed } from '../auth/security'
+import { clientIp, isCrossSiteFetch, isSiteOrigin, originAllowed } from '../auth/security'
 import { jsonResponse, readTextBodyWithLimit, RequestBodyTooLargeError, setCookieHeader } from '../http'
-import { answerAppSignIn } from './apps/approval'
+import { answerAppSignIn, disconnectApp } from './apps/approval'
 import { handleMemberOAuthRequest } from './apps/handler'
+import { exportMemberDataWithPlugins } from '../plugins/host/memberExport'
 import { MEMBER_OAUTH_PATH_PREFIX } from './apps/protocol'
-import { memberLinkOrigin, memberMailAvailable } from './mail'
-import { findMemberById, toCurrentMember } from './repository'
+import { memberLimits } from './limits'
+import { memberMailAvailable } from './mail'
+import { mailLinkOrigin } from '../mail/linkOrigin'
+import { toCurrentMember } from './repository'
 import {
   changePassword,
   confirmEmail,
   confirmEmailChange,
   confirmSignInLink,
   deleteAccount,
-  exportMemberData,
   logIn,
   logOut,
   requestEmailChange,
@@ -71,15 +74,13 @@ import {
   updateProfile,
   type MemberActionContext,
   type MemberOutcome,
-  type SignedInMember,
 } from './service'
 import {
   clearMemberSessionCookie,
   clearSignupNonceCookie,
-  findMemberSession,
+  resolveSignedInMember,
   memberSessionCookie,
   readAppRequestMarker,
-  readMemberSessionToken,
   readSignupNonce,
   signupNonceCookie,
 } from './sessions'
@@ -133,18 +134,7 @@ async function readFields(req: Request): Promise<Fields | null> {
 export function originOk(req: Request): boolean {
   if (!req.headers.get('origin')) return false
   if (!originAllowed(req)) return false
-  const fetchSite = req.headers.get('sec-fetch-site')
-  return !fetchSite || fetchSite === 'same-origin' || fetchSite === 'none'
-}
-
-/** The signed-in member behind this request, or null. */
-export async function resolveSignedInMember(db: DbClient, req: Request): Promise<SignedInMember | null> {
-  const token = readMemberSessionToken(req)
-  if (!token) return null
-  const session = await findMemberSession(db, token)
-  if (!session) return null
-  const member = await findMemberById(db, session.memberId)
-  return member ? { member, session } : null
+  return !isCrossSiteFetch(req)
 }
 
 // ─── Redirect targets ──────────────────────────────────────────────────────
@@ -303,14 +293,14 @@ async function buildContext(db: DbClient, req: Request): Promise<MemberActionCon
     db,
     ipAddress: clientIp(req),
     userAgent: req.headers.get('user-agent'),
-    linkOrigin: memberLinkOrigin(req),
+    linkOrigin: mailLinkOrigin(req),
     mailAvailable: await memberMailAvailable(db, req),
   }
 }
 
 /** Fields that are part of the protocol, not of a member's profile. */
 const RESERVED_FIELDS = new Set([
-  'email', 'password', 'token', 'request', 'decision', 'currentPassword', 'newPassword', '_success', '_error',
+  'email', 'password', 'token', 'request', 'decision', 'connection', 'currentPassword', 'newPassword', '_success', '_error',
 ])
 
 function profileFieldsOf(fields: Fields): Fields {
@@ -360,7 +350,7 @@ async function runAction(
   }
 
   // Everything below needs a signed-in member.
-  if (!['password/change', 'email/change', 'profile', 'delete', 'apps/approve'].includes(action)) {
+  if (!['password/change', 'email/change', 'profile', 'delete', 'apps/approve', 'apps/disconnect'].includes(action)) {
     return null
   }
   const current = await resolveSignedInMember(db, req)
@@ -381,6 +371,8 @@ async function runAction(
       return respond(req, fields, await answerAppSignIn(ctx, current, {
         requestId: field('request'), browserMarker: readAppRequestMarker(req), decision: field('decision'),
       }))
+    case 'apps/disconnect':
+      return respond(req, fields, await disconnectApp(ctx, current, { connection: field('connection') }))
     default:
       return respond(req, fields, await deleteAccount(ctx, current, {
         currentPassword: fields.currentPassword,
@@ -407,9 +399,18 @@ export async function handleMemberRequest(req: Request, db: DbClient, url: URL):
       )
     }
     if (action === 'export') {
+      // A link on another site must not start an export (it asks every plugin).
+      if (isCrossSiteFetch(req)) return jsonResponse({ error: 'Forbidden' }, { status: 403, headers: NO_STORE })
       const current = await resolveSignedInMember(db, req)
       if (!current) return jsonResponse({ error: 'Sign in first.' }, { status: 401, headers: NO_STORE })
-      return jsonResponse(await exportMemberData(db, current.member), {
+      const allowed = memberLimits.exportPerMember.consume(current.member.id)
+      if (!allowed.ok) {
+        return jsonResponse(
+          { error: 'You downloaded your data a few times already. Try again later.' },
+          { status: 429, headers: { ...NO_STORE, 'retry-after': String(Math.ceil(allowed.retryAfterMs / 1000)) } },
+        )
+      }
+      return jsonResponse(await exportMemberDataWithPlugins(db, current.member), {
         headers: { ...NO_STORE, 'content-disposition': 'attachment; filename="my-account-data.json"' },
       })
     }

@@ -3,7 +3,7 @@
  * are the people with an account on the published site.
  */
 import { Type } from '@sinclair/typebox'
-import { apiRequest } from '@core/http'
+import { apiBlobRequest, apiRequest } from '@core/http'
 import {
   MemberAppListResponseSchema,
   MemberAppSchema,
@@ -14,6 +14,7 @@ import {
   type CreateMemberAppBody,
   type MemberAdminStatus,
   type MemberApp,
+  type MemberAppListResponse,
   type MemberDetail,
   type MemberListItem,
   type MemberListResponse,
@@ -30,7 +31,7 @@ export interface CmsMemberListQuery {
   search: string
   status: MemberAdminStatus | null
   tag: string | null
-  /** Where the next page starts, from the previous page's `nextOffset`. */
+  /** Zero-based offset of the requested page. */
   offset?: number
 }
 
@@ -100,6 +101,16 @@ export function signOutCmsMember(id: string): Promise<MemberDetail> {
   return changeMember(id, '/sign-out', 'POST', undefined, 'The member could not be signed out')
 }
 
+/** Everything the site holds about the member, plugins' sections included, as a JSON file. */
+export function downloadCmsMemberData(id: string): Promise<Blob> {
+  return apiBlobRequest(memberPath(id, '/export'), { fallbackMessage: "The member's data could not be downloaded" })
+}
+
+/** Signs the member out of one app; `grantId` is the connected app's `id`. */
+export function disconnectCmsMemberApp(id: string, grantId: string): Promise<MemberDetail> {
+  return changeMember(id, `/apps/${encodeURIComponent(grantId)}`, 'DELETE', undefined, 'The app could not be disconnected')
+}
+
 export function grantCmsMemberTag(id: string, tag: string, expiresAt: string | null): Promise<MemberDetail> {
   return changeMember(id, '/tags', 'POST', { tag, expiresAt }, 'The tag could not be added')
 }
@@ -133,13 +144,13 @@ export async function saveCmsMemberSettings(settings: MemberSettings): Promise<M
 
 const APPS_PATH = `${MEMBERS_PATH}/apps`
 
-export async function listCmsMemberApps(signal?: AbortSignal): Promise<MemberApp[]> {
-  const body = await apiRequest(APPS_PATH, {
+/** The registered apps, and what an app can be given on this site right now. */
+export async function listCmsMemberApps(signal?: AbortSignal): Promise<MemberAppListResponse> {
+  return apiRequest(APPS_PATH, {
     schema: MemberAppListResponseSchema,
     signal,
     fallbackMessage: 'Could not load the apps',
   })
-  return body.apps
 }
 
 export async function createCmsMemberApp(body: CreateMemberAppBody): Promise<MemberApp> {

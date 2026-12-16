@@ -40,6 +40,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   // only the two fields already rendered on every published page (site
   // name + favicon URL).
   ['setup.ts', 'Public bootstrap + site identity — gates aren\'t applicable.'],
+  // Password reset is for someone who cannot sign in, so it cannot ask for a
+  // session. Its protection is the emailed single-use token, per-address
+  // rate limits, and an answer that never says whether an email has an account.
+  ['passwordReset.ts', 'Unauthenticated by design: emailed token + rate limits are the gate.'],
   // Dispatcher / index — composes the per-resource handlers and runs
   // the CSRF Origin check. Per-handler files apply the actual auth gates.
   ['index.ts', 'Top-level dispatcher; per-handler files own the auth gates.'],

@@ -53,12 +53,14 @@ import {
 } from './staticArtefact'
 import { buildPublishedSiteCssBundle } from './siteCssBundle'
 import { bakePublishedDataRowArtefacts } from './bakeDataRows'
+import { loadAccessIndex, pageAudience } from './accessGate'
 import { bumpPublishVersion, getPublishVersion, withPublishLock } from './publishState'
 import { runPublishFlush } from './publishFlush'
 import { sweepStalePluginVersionAssets } from './stalePluginAssets'
 import { MAIN_SCOPE } from '../branches/scope'
+import { unavailableLoopSourceWarnings, type PublishWarnings } from './loopSourceWarnings'
 
-interface PublishResult {
+interface PublishResult extends PublishWarnings {
   publishedPages: number
 }
 
@@ -98,7 +100,7 @@ export async function publishDraftSite(
     const site = await getDraftSiteDocument(db, MAIN_SCOPE)
     if (!site) throw new Error('draft site not found')
     const result = await publishSiteDocumentLocked(db, site, adminUserId, uploadsDir)
-    return { publishedPages: result.publishedPages }
+    return { publishedPages: result.publishedPages, ...unavailableLoopSourceWarnings(site) }
   })
 }
 
@@ -171,10 +173,7 @@ async function publishSiteDocumentLocked(
     )
     snapshots.push(snapshot)
     pageWrites.push({
-      pageId: page.id,
-      title: page.title,
-      slug: page.slug,
-      ...(page.access && page.access.level !== 'public' ? { access: page.access } : {}),
+      page,
       versionId,
       versionNumber,
       runtimeAssets: snapshot.runtimeAssets ?? null,
@@ -238,6 +237,7 @@ async function publishSiteDocumentLocked(
           if (!assetsByPath.has(publicPath)) assetsByPath.set(publicPath, encoder.encode(file.content))
         }
       }
+      const accessIndex = await loadAccessIndex(db)
       for (const snapshot of snapshots) {
         const page = snapshot.site.pages.find((p) => p.id === snapshot.pageRowId)
         if (!page || isTemplatePage(page)) continue // template pages only ever wrap; never baked at their own slug
@@ -264,7 +264,7 @@ async function publishSiteDocumentLocked(
             publishVersion: nextPublishVersion,
           })
           if (rendered) {
-            const html = await applyPublishedHtmlPipeline(rendered, db)
+            const html = await applyPublishedHtmlPipeline(rendered, db, 'public')
             await writeArtefact(slotDir, NOT_FOUND_ARTEFACT_URL_PATH, html)
             collectCssFiles(rendered.cssBundle)
           }
@@ -293,8 +293,10 @@ async function publishSiteDocumentLocked(
           // A protected page's HTML never goes to disk: the slot is served
           // without asking who is asking, and can be copied as a static
           // export. Its CSS is not secret and is still collected above.
-          if (page.access && page.access.level !== 'public') continue
-          const html = await applyPublishedHtmlPipeline(rendered, db)
+          // Protected by ANY rule the public router applies to its address:
+          // its own, or a protected table whose route base it sits under.
+          if (pageAudience(accessIndex, page) !== 'public') continue
+          const html = await applyPublishedHtmlPipeline(rendered, db, 'public')
           await writeArtefact(slotDir, urlPath, html)
         } catch (err) {
           console.error('[publish:site] failed to bake artefact for', urlPath, '(falls through to live renderer):', err)
@@ -348,7 +350,7 @@ export async function publishPageRowLocked(
 ): Promise<{ row: DataRow; version: DataRowVersion }> {
   const site = await getPagePublishDocument(db, row)
   const { pageWrites } = await publishSiteDocumentLocked(db, site, publisherUserId, uploadsDir, row.id)
-  const write = pageWrites.find((page) => page.pageId === row.id)
+  const write = pageWrites.find((write) => write.page.id === row.id)
   const publishedRow = await getDataRow(db, MAIN_SCOPE, row.id)
   if (!write || !publishedRow?.publishedAt) throw new Error('page could not be re-read after publish')
   return {

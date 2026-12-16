@@ -2,8 +2,8 @@
  * Shapes of the members admin API (`/admin/api/cms/members`): what the
  * Site members tab lists, shows and sends.
  */
+import { directoryPageFields } from '@core/users/directoryPagination'
 import { Type, type Static } from '@core/utils/typeboxHelpers'
-import { MEMBER_APP_SCOPES } from './appScopes'
 import {
   MEMBER_EMAIL_MAX_LENGTH,
   MEMBER_TAG_PATTERN,
@@ -40,10 +40,7 @@ export type MemberListItem = Static<typeof MemberListItemSchema>
 
 export const MemberListResponseSchema = Type.Object({
   members: Type.Array(MemberListItemSchema),
-  /** How many members match the search and filters. */
-  matching: Type.Integer(),
-  /** Pass as `offset` to read the next page. Null on the last one. */
-  nextOffset: Type.Union([Type.Integer(), Type.Null()]),
+  ...directoryPageFields,
   /** Every member, whatever the filters. */
   counts: Type.Object({
     all: Type.Integer(),
@@ -67,6 +64,18 @@ export const MemberTagGrantSchema = Type.Object({
 })
 export type MemberTagGrant = Static<typeof MemberTagGrantSchema>
 
+/** An app the member is signed in to: one approval that is still live. */
+export const MemberConnectedAppSchema = Type.Object({
+  /** The approval; what a disconnect names. */
+  id: Type.String(),
+  name: Type.String(),
+  device: Type.String(),
+  connectedAt: Type.String(),
+  /** Null until the app first uses its sign-in. */
+  lastUsedAt: Type.Union([Type.String(), Type.Null()]),
+})
+export type MemberConnectedApp = Static<typeof MemberConnectedAppSchema>
+
 export const MemberDetailSchema = Type.Object({
   member: MemberListItemSchema,
   emailVerified: Type.Boolean(),
@@ -81,6 +90,8 @@ export const MemberDetailSchema = Type.Object({
       userAgent: Type.Union([Type.String(), Type.Null()]),
     }),
   ),
+  /** Apps the member is signed in to, newest first. */
+  connectedApps: Type.Array(MemberConnectedAppSchema),
   /** The newest activity, newest first. */
   events: Type.Array(
     Type.Object({
@@ -170,7 +181,17 @@ export const MemberInviteResponseSchema = Type.Object({
 
 // ─── Sign-in for apps ──────────────────────────────────────────────────────
 
-const MemberAppScopeSchema = Type.Union(MEMBER_APP_SCOPES.map((scope) => Type.Literal(scope)))
+/** A scope by name: a built-in one, or `plugin:<pluginId>:<name>`. The server checks it is on offer. */
+const MemberAppScopeSchema = Type.String({ minLength: 1, maxLength: 200 })
+
+/** A scope an owner can give an app, with the words a member reads for it. */
+export const MemberAppScopeOptionSchema = Type.Object({
+  scope: Type.String(),
+  text: Type.String(),
+  /** The plugin that declares it; absent for a built-in scope. */
+  plugin: Type.Optional(Type.Object({ id: Type.String(), name: Type.String() })),
+})
+export type MemberAppScopeOption = Static<typeof MemberAppScopeOptionSchema>
 
 /** An app the site owner registered, which may ask a member to sign in. */
 export const MemberAppSchema = Type.Object({
@@ -184,14 +205,24 @@ export const MemberAppSchema = Type.Object({
 })
 export type MemberApp = Static<typeof MemberAppSchema>
 
-export const MemberAppListResponseSchema = Type.Object({ apps: Type.Array(MemberAppSchema) })
+export const MemberAppListResponseSchema = Type.Object({
+  apps: Type.Array(MemberAppSchema),
+  /** What an app can be given on this site right now: the built-in scopes and those of active plugins. */
+  availableScopes: Type.Array(MemberAppScopeOptionSchema),
+})
+export type MemberAppListResponse = Static<typeof MemberAppListResponseSchema>
 
 export const CreateMemberAppBodySchema = Type.Object(
   {
     name: Type.String({ minLength: 1, maxLength: 80 }),
     redirectUris: Type.Array(Type.String({ minLength: 1, maxLength: 2000 }), { minItems: 1, maxItems: 10 }),
-    scopes: Type.Array(MemberAppScopeSchema, { minItems: 1, maxItems: 4 }),
+    scopes: Type.Array(MemberAppScopeSchema, { minItems: 1, maxItems: 30 }),
   },
   { additionalProperties: false },
 )
 export type CreateMemberAppBody = Static<typeof CreateMemberAppBodySchema>
+
+/** The file name of one member's data download, the same on the server and in the admin. */
+export function memberDataFilename(memberId: string): string {
+  return `member-${memberId}-data.json`
+}

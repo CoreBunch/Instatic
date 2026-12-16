@@ -15,6 +15,8 @@ const AuditActionSchema = Type.Union([
   Type.Literal('user.delete'),
   Type.Literal('user.suspend'),
   Type.Literal('password.change'),
+  Type.Literal('password.reset.request'),
+  Type.Literal('password.reset'),
   Type.Literal('role.create'),
   Type.Literal('role.update'),
   Type.Literal('role.delete'),
@@ -63,15 +65,20 @@ const AuditActionSchema = Type.Union([
   Type.Literal('mail.template.reset'),
   // Site members — see docs/features/members.md.
   Type.Literal('member.invite'),
+  // A plugin gave an address an account (`api.cms.members.ensure`); metadata names the plugin.
+  Type.Literal('member.create'),
   Type.Literal('member.suspend'),
   Type.Literal('member.unsuspend'),
   Type.Literal('member.signout'),
+  // An administrator downloaded a member's data (GET /members/:id/export).
+  Type.Literal('member.export'),
   Type.Literal('member.delete'),
   Type.Literal('member.tag.grant'),
   Type.Literal('member.tag.revoke'),
   Type.Literal('member.settings.update'),
   Type.Literal('member.app.create'),
   Type.Literal('member.app.delete'),
+  Type.Literal('member.app.disconnect'),
   // AI runtime — see `docs/plans/2026-05-26-ai-runtime-rewrite.md` § Audit.
   Type.Literal('ai.credential.created'),
   Type.Literal('ai.credential.updated'),
@@ -82,6 +89,10 @@ const AuditActionSchema = Type.Union([
   Type.Literal('ai.chat.started'),
   Type.Literal('ai.chat.completed'),
   Type.Literal('ai.chat.failed'),
+  Type.Literal('service_account.created'),
+  Type.Literal('service_account.authorized'),
+  Type.Literal('service_account.renewed'),
+  Type.Literal('service_account.revoked'),
   Type.Literal('ai.mcp_connector.created'),
   Type.Literal('ai.mcp_connector.revoked'),
 ])

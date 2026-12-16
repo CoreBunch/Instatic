@@ -57,7 +57,6 @@ import {
   handleContentEntriesGet,
   handleContentEntriesGetBySlug,
   handleContentEntriesList,
-  handleContentEntriesMoveTable,
   handleContentEntriesPublish,
   handleContentEntriesUpdate,
   handleContentEntriesUpdateMany,
@@ -67,12 +66,19 @@ import {
   handleContentTablesCreate,
   handleContentTablesGet,
   handleContentTablesList,
+} from './handlers/content'
+import {
   handleContentTreeMutate,
   handleContentTreeRead,
   handleContentTreeReplace,
-} from './handlers/content'
+} from './handlers/contentTree'
 import { handleMailSend, handleMailSendExternal, handleSitePublicUrl } from './handlers/mail'
+import { handleRateLimitTake } from './handlers/rateLimit'
 import {
+  handleMembersDeletedSince,
+  handleMembersEmailStatus,
+  handleMembersEnsure,
+  handleMembersExportProvider,
   handleMembersGet,
   handleMembersInvite,
   handleMembersTagsGrant,
@@ -134,7 +140,6 @@ const apiHandlers = {
   'cms.content.entries.update': handleContentEntriesUpdate,
   'cms.content.entries.delete': handleContentEntriesDelete,
   'cms.content.entries.publish': handleContentEntriesPublish,
-  'cms.content.entries.moveTable': handleContentEntriesMoveTable,
   'cms.content.entries.createMany': handleContentEntriesCreateMany,
   'cms.content.entries.updateMany': handleContentEntriesUpdateMany,
   'cms.content.entries.deleteMany': handleContentEntriesDeleteMany,
@@ -146,11 +151,16 @@ const apiHandlers = {
   'cms.content.republishAll': handleContentRepublishAll,
   'cms.members.get': handleMembersGet,
   'cms.members.invite': handleMembersInvite,
+  'cms.members.ensure': handleMembersEnsure,
+  'cms.members.emailStatus': handleMembersEmailStatus,
+  'cms.members.exportProvider': handleMembersExportProvider,
+  'cms.members.deletedSince': handleMembersDeletedSince,
   'cms.members.tags.grant': handleMembersTagsGrant,
   'cms.members.tags.revoke': handleMembersTagsRevoke,
   'cms.mail.send': handleMailSend,
   'cms.mail.sendExternal': handleMailSendExternal,
   'cms.site.publicUrl': handleSitePublicUrl,
+  'cms.rateLimit.take': handleRateLimitTake,
 } satisfies HostApiHandlerTable
 
 export async function dispatchApiCall(msg: ValidatedApiCall): Promise<void> {

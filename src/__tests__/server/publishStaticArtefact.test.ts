@@ -489,6 +489,34 @@ describe('publicRouter — Layer A disk fast-path', () => {
     expect(snapshotLookupCalled).toBe(false)
   })
 
+  it('serves the baked artefact for the trailing-slash form of a page URL', async () => {
+    const { prepareInactiveSlot, writeArtefact, swapSlot } = await import('../../../server/publish/staticArtefact')
+    const { slot, slotDir } = await prepareInactiveSlot(uploadsDir)
+    await writeArtefact(slotDir, '/about', '<html><body><h1>Baked about page</h1></body></html>')
+    await writeArtefact(slotDir, '/', '<html><body><h1>Baked home page</h1></body></html>')
+    await swapSlot(uploadsDir, slot)
+
+    // The bake writes `/about` to `about.html`; `/about/` is the same page
+    // (WordPress-style links) and must hit that file, not a live render.
+    expect(await readArtefact(uploadsDir, '/about/')).toContain('Baked about page')
+    expect(await readArtefact(uploadsDir, '/about')).toContain('Baked about page')
+    expect(await readArtefact(uploadsDir, '/')).toContain('Baked home page')
+
+    let snapshotLookupCalled = false
+    const db = createFakeDb(async (sql: string): Promise<DbResult> => {
+      const s = sql.toLowerCase()
+      if (s.includes('site_snapshots')) snapshotLookupCalled = true
+      if (s.includes('count(*) as count from site')) return { rows: [{ count: 1 }], rowCount: 1 }
+      if (s.includes('from users') && s.includes('role_id')) return { rows: [{ count: 1 }], rowCount: 1 }
+      return { rows: [], rowCount: 0 }
+    })
+    const res = await handleServerRequest(new Request('http://localhost/about/'), { db, uploadsDir })
+
+    expect(res.status).toBe(200)
+    expect(await res.text()).toContain('Baked about page')
+    expect(snapshotLookupCalled).toBe(false)
+  })
+
   it('serves a static page (HTML + CSS + JS) entirely from disk with ZERO database queries', async () => {
     // Pre-bake a full static page: HTML that links a CSS bundle and a JS chunk,
     // plus those two assets baked into the slot — exactly what a full publish

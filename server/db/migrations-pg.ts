@@ -1834,4 +1834,137 @@ export const pgMigrations: Migration[] = [
         on member_app_tokens (grant_id);
     `,
   },
+  {
+    id: '039_member_app_devices',
+    sql: `
+      -- The device an app runs on: the thumbprint of a key the app keeps and
+      -- proves it holds on every refresh, and the name the app gave it.
+      alter table member_app_requests add column if not exists device_jkt text;
+      alter table member_app_requests add column if not exists device_name text;
+      alter table member_app_grants add column if not exists device_jkt text;
+      alter table member_app_grants add column if not exists device_name text;
+    `,
+  },
+  {
+    // Site Import reuses media the library already holds instead of
+    // uploading a second copy on every re-import. The hash is the SHA-256 of
+    // the bytes the server received for the upload (before SVG sanitising),
+    // so the importer can compare it with the file it is about to send.
+    // Rows uploaded before this migration have none and are never matched.
+    id: '040_media_content_hash',
+    sql: `
+      alter table media_assets add column if not exists content_hash text;
+
+      create index if not exists media_assets_content_hash_idx
+        on media_assets (content_hash);
+    `,
+  },
+  {
+    id: '041_service_accounts',
+    sql: `
+      create table service_accounts (
+        id text primary key references users(id),
+        owner_id text not null references users(id),
+        label text not null,
+        capabilities_json jsonb not null,
+        expires_at text not null,
+        revoked_at text,
+        token_hash text unique,
+        code_hash text unique,
+        code_challenge text,
+        code_expires_at text
+      );
+      create index service_accounts_owner_idx on service_accounts(owner_id);
+    `,
+  },
+  {
+    id: '042_service_account_step_up',
+    sql: `
+      alter table service_accounts add column pending_step_up_expires_at text;
+      alter table service_accounts add column token_step_up_expires_at text;
+    `,
+  },
+  {
+    id: '043_service_account_activity',
+    sql: `
+      create table service_account_activity (
+        id text primary key,
+        account_id text not null references service_accounts(id) on delete cascade,
+        title text not null,
+        scope text,
+        http_status integer not null,
+        occurred_at text not null
+      );
+      create index service_account_activity_account_idx on service_account_activity(account_id, occurred_at desc, id);
+    `,
+  },
+  {
+    id: '044_service_account_capability_arrays',
+    sql: `
+      update service_accounts
+         set capabilities_json = (capabilities_json #>> '{}')::jsonb
+       where jsonb_typeof(capabilities_json) = 'string';
+    `,
+  },
+  {
+    id: '045_member_app_pairing',
+    sql: `
+      create table if not exists member_app_pairs (
+        request_hash text primary key references member_app_requests(id_hash) on delete cascade,
+        device_hash text unique not null,
+        display_code text not null,
+        email_hash text,
+        email_member_id text references members(id) on delete cascade,
+        email_address text,
+        decision text
+      );
+    `,
+  },
+  {
+    id: '046_disabled_mail_templates',
+    sql: `
+      create table disabled_mail_templates (
+        template_key text primary key
+      );
+    `,
+  },
+  {
+    // Each full publish prunes the site snapshots no active page version
+    // references. Deleting one sets `site_snapshot_id` to null on the older
+    // version rows that pointed at it (`on delete set null`); without this
+    // index every deleted snapshot scanned the whole versions table.
+    id: '047_data_row_versions_site_snapshot_idx',
+    sql: `
+      create index if not exists data_row_versions_site_snapshot_idx
+        on data_row_versions (site_snapshot_id);
+    `,
+  },
+  {
+    id: '048_page_trees',
+    sql: `
+      create table if not exists page_trees (
+        hash text primary key,
+        tree_json jsonb not null,
+        created_at timestamptz not null default now()
+      );
+
+      alter table data_row_versions
+        add column if not exists page_tree_hash text references page_trees(hash);
+    `,
+  },
+  {
+    id: '049_user_password_resets',
+    sql: `
+      create table if not exists user_password_resets (
+        id_hash text primary key,
+        user_id text not null references users(id) on delete cascade,
+        created_at timestamptz not null default now(),
+        expires_at timestamptz not null,
+        used_at timestamptz
+      );
+
+      create index if not exists user_password_resets_user_idx
+        on user_password_resets (user_id);
+    `,
+  },
 ]

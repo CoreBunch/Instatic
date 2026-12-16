@@ -41,8 +41,9 @@ import { publishDataRow, retractDataRowArtefacts } from '../../../publish/publis
 import { runPublishFlush } from '../../../publish/publishFlush'
 import { findUserById } from '../../../repositories/users'
 import { slugForTable } from '@core/data/cells'
+import { replacePageCells } from '@core/data/pageFromRow'
 import { userHasCapability } from '../../../auth/authz'
-import { keepPageAccess } from '../../../writePolicy/pageAccessCell'
+import { keepPageStructuralCells } from '../../../writePolicy/pageStructuralCells'
 import { badRequest, jsonResponse, readValidatedBody } from '../../../http'
 import { bumpPublishVersionSerialized } from '../../../publish/publishState'
 import type { CmsHandlerOptions } from '../shared'
@@ -195,8 +196,8 @@ async function handleRowItemPatch(
   const table = await getDataTable(db, scope, currentRow.tableId)
   if (!table) return rowNotFound()
 
-  // A page's access rule stays as stored unless this user may change it.
-  const rawCells = keepPageAccess(
+  // A page's access rule and head settings stay as stored unless this user may change them.
+  const rawCells = keepPageStructuralCells(
     currentRow,
     body.cells ?? currentRow.cells,
     userHasCapability(user, 'site.structure.edit'),
@@ -205,12 +206,13 @@ async function handleRowItemPatch(
   // plugins can validate / normalize / auto-fill cells — the same shared
   // helper the plugin `cms.content.*` surface applies.
   const filtered = await applyContentEntryCellsFilter(rawCells, {
-    tableSlug: table.slug,
+    scope,
+    table,
     entryId: rowId,
     actor: { kind: 'user', userId: user.id },
   })
   // Checked again after the filters: a plugin filter is not a way around the rule either.
-  const cells = keepPageAccess(currentRow, filtered, userHasCapability(user, 'site.structure.edit'))
+  const cells = keepPageStructuralCells(currentRow, filtered, userHasCapability(user, 'site.structure.edit'))
   const slug = slugForTable(table, cells)
 
   const row = await saveDataRowDraft(db, scope, rowId, { cells, slug }, user.id)
@@ -429,6 +431,7 @@ async function handleRowTable(
   db: DbClient,
   params: RouteParams,
   scope: BranchScope,
+  options: CmsHandlerOptions,
 ): Promise<Response> {
   const rowId = params.id
   // Cross-collection move = structurally distinct from cell-level editing.
@@ -445,8 +448,28 @@ async function handleRowTable(
   const currentRow = await loadRowForAccess(db, scope, rowId, user, canEditDataRow)
   if (currentRow instanceof Response) return currentRow
 
+  const fromTable = await getDataTable(db, scope, currentRow.tableId)
   const result = await updateDataRowTable(db, scope, rowId, body.tableId, user.id)
   if (result.ok) {
+    // The entry now lives at its new table's address. Its baked page at the
+    // old one, and the baked pages that list either table, are stale: Layer A
+    // reads the disk slot with no DB awareness. A published entry stays
+    // published and is rendered live at the new address until the next
+    // publish bakes it there.
+    if (options.uploadsDir && isMainScope(scope) && result.row.tableId !== currentRow.tableId) {
+      const wasPublished = currentRow.status === 'published'
+      const retractions = [
+        // Where it was: its own page under the old route base, and that table's listings.
+        { row: currentRow, options: { wasPublished, ...(fromTable ? { bakedUnderRouteBase: fromTable.routeBase } : {}) } },
+        // Where it is now: the new table's listings.
+        { row: result.row, options: { wasPublished } },
+      ]
+      for (const { row, options: retract } of retractions) {
+        await retractDataRowArtefacts(db, options.uploadsDir, row, retract).catch((err) => {
+          console.error('[publish:row] failed to remove artefact for moved row', rowId, err)
+        })
+      }
+    }
     await recordRowAuditEvent(db, user, req, 'data.row.move', result.row)
     return jsonResponse({ row: result.row })
   }
@@ -486,7 +509,7 @@ async function handleRowVersionsList(
   if (user instanceof Response) return user
   const row = await loadRowForAccess(db, scope, params.id, user, canReadDataRow)
   if (row instanceof Response) return row
-  return jsonResponse({ versions: await listDataRowVersions(db, row.id) })
+  return jsonResponse({ versions: await listDataRowVersions(db, row.id, row.tableId) })
 }
 
 /**
@@ -505,22 +528,31 @@ async function handleRowVersionRestore(
   if (user instanceof Response) return user
   const current = await loadRowForAccess(db, scope, params.id, user, canEditDataRow)
   if (current instanceof Response) return current
-  const version = await getDataRowVersion(db, current.id, params.versionId)
+  const version = await getDataRowVersion(db, current.id, current.tableId, params.versionId)
   if (!version) return jsonResponse({ error: 'Version not found' }, { status: 404 })
+  if (!version.cells) {
+    return jsonResponse(
+      { error: `Version ${version.versionNumber} can no longer be restored: its content is no longer stored` },
+      { status: 409 },
+    )
+  }
   const table = await getDataTable(db, scope, current.tableId)
   if (!table) return rowNotFound()
 
   // The restored cells go through the same pipeline as a draft save: the
   // `content.entry.cells` filter, then the slug derived from the cells —
   // the version's stored slug may since have been taken by another row.
-  const restored = await applyContentEntryCellsFilter(version.cells, {
-    tableSlug: table.slug,
+  // A page version holds what the Page owns; custom fields stay as they are now.
+  const versionCells = current.tableId === 'pages' ? replacePageCells(current.cells, version.cells) : version.cells
+  const restored = await applyContentEntryCellsFilter(versionCells, {
+    scope,
+    table,
     entryId: current.id,
     actor: { kind: 'user', userId: user.id },
   })
-  // Restoring brings back a page's content, never who may open it: the
-  // access rule stays as it is now, whatever the old version carried.
-  const cells = keepPageAccess(current, restored)
+  // Restoring brings back a page's content, never who may open it or its
+  // head settings: both stay as they are now, whatever the old version carried.
+  const cells = keepPageStructuralCells(current, restored)
   const slug = slugForTable(table, cells)
   if (slug) {
     const holder = await getDataRowBySlug(db, scope, table.id, slug)
@@ -554,7 +586,7 @@ async function handleRowVersionRestore(
 
 const ROW_ITEM = `${CMS_API_PREFIX}/data/rows/(?<id>[^/]+)`
 
-const DATA_ROW_ROUTES: readonly Route<[BranchScope, CmsHandlerOptions]>[] = [
+export const DATA_ROW_ROUTES: readonly Route<[BranchScope, CmsHandlerOptions]>[] = [
   { method: 'GET', pattern: `${CMS_API_PREFIX}/data/authors`, handler: handleListAuthors },
   { method: 'POST', pattern: new RegExp(`^${ROW_ITEM}/publish$`), handler: handleRowPublish },
   { method: 'POST', pattern: new RegExp(`^${ROW_ITEM}/schedule$`), handler: handleRowSchedulePost },

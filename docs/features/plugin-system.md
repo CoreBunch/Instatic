@@ -9,7 +9,7 @@ A plugin is a zip package containing a `plugin.json` manifest and one or more bu
 ## TL;DR
 
 - **Package shape:** the CLI reads `instatic-plugin.config.ts` and emits a zip containing `plugin.json` plus entrypoint bundles (`server/index.js`, `editor/index.js`, admin app bundles, `modules/index.js`, `frontend/*.js`, optional `pack/site.json`).
-- **Runtime:** each server plugin has a Bun `Worker` (`server/plugins/pluginWorker.ts`) that owns one QuickJS VM (`server/plugins/quickjs/vm.ts`). Canvas module packs run in a separate QuickJS VM on the server (`server/plugins/modulePackVm.ts`) and as ESM in the browser editor. No host APIs leak into QuickJS.
+- **Runtime:** each server plugin has a Bun `Worker` (`server/plugins/pluginWorker.ts`) that owns one QuickJS VM (`server/plugins/quickjs/vm.ts`). The standalone server build bundles the worker as a second entrypoint. After a successful boot activation, the host clears a previous lifecycle error. Canvas module packs run in a separate QuickJS VM on the server (`server/plugins/modulePackVm.ts`) and as ESM in the browser editor. No host APIs leak into QuickJS.
 - **SDK:** every API call goes through `api` — `api.plugin.*` for metadata + logging, `api.cms.*` for routes, storage, hooks, loops, settings, schedule, content, and media; `api.editor.*` for editor extensions; `api.dashboard.*` for dashboard widgets.
 - **Lifecycle:** `install` → `activate` → (optionally `deactivate` / `migrate`) → `uninstall`. Each hook is async-capable and isolated; if one throws, the host rolls back and parks the plugin in `error`.
 - **Permissions:** declared in `instatic-plugin.config.ts` / `plugin.json`, approved by the site owner at install time, enforced by the SDK at runtime. Outbound network also requires a `networkAllowedHosts` allowlist.
@@ -194,6 +194,10 @@ Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the
     "*.cdn.weather.example.com"
   ],
 
+  "appScopes": [
+    { "name": "read", "description": "See your saved forecasts" }
+  ],
+
   "pack": { "path": "pack/site.json" }
 }
 ```
@@ -218,6 +222,8 @@ Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the
 - `mail.templates[]` requires `mail.send` or `mail.send.external`; template keys and variable names are unique, and a template may not declare a `site.*` variable.
 - Public routes require both `cms.routes` and `cms.routes.public`.
 - Server `fetch()` requires `network.outbound` and a matching `networkAllowedHosts[]` entry.
+- `memberDataExport: true` requires `members.read` (see "Site members" → `exportProvider`).
+- `appScopes[]` requires `members.read`, and each `name` (lowercase kebab-case) is declared once. A `description` must say something once cleaned for display (not only spaces), contain no control or invisible formatting characters, and not repeat the text of a built-in app scope. `definePlugin({ appScopes })` writes the field; `instatic-plugin lint` additionally reports a server source that opens a route under a scope `appScopes` does not declare (`{ app: { scope: 'x' } }` written as a string literal).
 - Any `cms.content.*` permission requires a non-empty `contentAccess[]`, and every mode an entry declares requires its permission (`CONTENT_ACCESS_MODE_PERMISSIONS` in `src/core/plugin-sdk/contentSchemas.ts` is the one mode-to-permission table both checks read). `instatic-plugin lint` additionally warns when a `cms.content.*` permission is requested but no entry declares its mode, since the host fails closed per table and mode and every call under it would be rejected.
 
 ---
@@ -327,7 +333,7 @@ That trust level is gated by one permission: **`editor.code`** (risk: dangerous)
 - `adminPages[].content.assetPath` is pinned to the plugin's own `/uploads/plugins/{id}/{version}` subtree so a manifest can't point the dynamic import at foreign code.
 - The install review dialog (always shown — even for zero-permission plugins) calls out `editor.code` with a dedicated unsandboxed-code warning.
 
-Inside the admin window, plugin React surfaces (panels, app pages, canvas overlays) mount under a `PluginContext` carrying the granted permission set; permission-gated host hooks enforce against it — `useEditorStore` from `@instatic/host-hooks` requires `editor.store.read` and exposes no write accessor (writes go through `api.editor.store.transaction`, which requires `editor.store.write`).
+Inside the admin window, plugin React surfaces (panels, app pages, canvas overlays, and dashboard widgets) mount under a `PluginContext` carrying the granted permission set; permission-gated host hooks enforce against it — `useEditorStore` from `@instatic/host-hooks` requires `editor.store.read` and exposes no write accessor (writes go through `api.editor.store.transaction`, which requires `editor.store.write`). Dashboard widgets receive the same context in the grid, Customize mode, and the Block Library preview.
 
 ### What's available inside
 
@@ -462,6 +468,8 @@ api.plugin.assetUrl(p)     // '/uploads/plugins/<id>/<version>/<path>'
 
 `entrypoints.editor` and app-kind admin pages run in the admin window, not in QuickJS. They use the browser-side API from `src/core/plugin-sdk/types/editorApi.ts`.
 
+Panels, overlays and admin pages use `@instatic/host-ui` (`src/admin/plugin-host-ui/index.ts`) to render shared editor primitives, including `SegmentedControl`, `TagPill`, `Kbd`, and `ShortcutKeys`. Add new exports to the index, `src/admin/pluginRuntimeBootstrap.ts`, and `public/runtime/host-ui.js` together. `plugin-host-ui-runtime-parity.test.ts` checks all three surfaces.
+
 ```js
 export function activate(api) {
   api.editor.commands.register({
@@ -497,7 +505,77 @@ Editor surfaces are permission-split:
 | `api.editor.canvas.registerOverlay` | `editor.canvas` |
 | `api.editor.store.read` | `editor.store.read` |
 | `api.editor.store.transaction` | `editor.store.write` |
+| `api.editor.fragments.insert`, `.plan`, `.watchPreviewStyles`, `.applyTheme`, `.planTheme` | `editor.fragments` |
 | `api.cms.storage.collection(...)` from browser plugin code | `cms.storage` |
+
+`api.editor.store.transaction(mutate)` hands `mutate` a draft of the whole
+editor store and commits it the way the editor's own actions do: changes to
+`site` go through the collab write path (synced to collaborators and
+persisted by the relay) and undo as **one** step, however many edits the
+transaction makes — do a multi-node change in one transaction to get one
+⌘Z. Editor-state changes (selection, hover, …) apply live and are not
+undoable. Returns `false` when nothing changed or the collab connection
+refused the edit (the user sees why).
+
+#### Inserting site fragments and applying themes (`editor.fragments`)
+
+A Site command can set `showInSiteDock: true` to run directly from the dock. The dock accepts commands that take no arguments and are safe to run directly. An overlay with `showInLiveMode: true` can call `api.editor.canvas.requestLivePreview()` to display the current page. Invoke the returned release function on cleanup to restore the editor view.
+
+For drag and drop, call `canvasDropAt(clientX, clientY)` with editor-window coordinates. It returns null outside a breakpoint, or a drop target with a viewport-relative preview rectangle and a position (before, inside, or after). Resolve again on release and call the returned target’s `insert(input)` to use that location even if the selection changes during the import.
+
+`api.editor.fragments` inserts a [site fragment](fragments.md) into the document open in the site editor, through the same flow as Spotlight **Insert fragment from file…**: the plan runs against the open document, the site's own classes, components, tokens and tables win, media and table writes go through the step-up prompt, and the whole insert is one undo step with the inserted root selected. Types (`FragmentInsertInput`, `FragmentInsertOutcome`, `FragmentPlanOutcome`, `FragmentInsertReport`, `FragmentMedia`, `FragmentInsertPlacement`) come from the SDK (`src/core/plugin-sdk/types/fragments.ts`).
+
+```js
+export function activate(api) {
+  api.editor.commands.register({
+    id: 'acme.sections.insert-hero',
+    label: 'Insert hero section',
+    run: async () => {
+      const fragment = await fetch(api.plugin.assetUrl('hero/fragment.json')).then((r) => r.json())
+      const preview = await api.editor.fragments.plan({ fragment })   // dry run: { ok, report }
+      if (!preview.ok) return
+      const outcome = await api.editor.fragments.insert({
+        fragment,
+        placement: 'after-selection',             // or 'inside-selection', 'end'
+        readMediaBytes: async (media) => {
+          const res = await fetch(api.plugin.assetUrl(`hero/${media.src}`))
+          return res.ok ? new Uint8Array(await res.arrayBuffer()) : null
+        },
+      })
+      if (!outcome.ok) console.warn(outcome.stage, outcome.message)
+    },
+  })
+}
+```
+
+- `placement`: `after-selection` (default) puts it after the selected element, or at the end of the document when nothing is selected; `inside-selection` puts it inside the selected container, like a paste; `end` appends it to the document. A page fragment adds its own page.
+- `colorSources` (on `plan` and `insert`) fills a colour the fragment adds from one of the site's own: `{ 'bg-alt': 'bg-surface' }` gives the new `bg-alt` token the site's `bg-surface` light value, dark value and dark-mode flag, so a section's band follows the site's palette. Colours the site already has are never touched; the report lists what was filled in `colors.filled`.
+- `readMediaBytes` is called only for media the plan adds that the media library does not already hold (matching SHA-256 content hash). Returning null stops the insert with `stage: 'media'` before the document changes.
+- `insert` resolves `{ ok: true, report, insertedRootIds, pageId? }` or `{ ok: false, stage, message }` with `stage` one of `unavailable` (no editable document open), `plan`, `media`, `tables`, `commit`, `cancelled`. It rejects only for a malformed input, including a fragment `parseSiteFragment` refuses; `plan` resolves `{ ok: false, message }` for that.
+- `watchPreviewStyles(onChange)` sends the site’s shared class CSS, fonts, framework tokens, and exact selector bindings for a fragment preview. It includes saved styles that no canvas node uses yet and omits node-owned module rules. The callback receives `null` when the site editor is unavailable. Call the returned function to stop listening.
+- The editor shows its usual result toast; pass `silent: true` to show your own. `signal` and `onProgress` behave as in `commitFragmentPlan`.
+- The site editor binds the host while it is open for a user who can edit the draft site (`useBindPluginFragmentsApi`); `src/core/plugins/runtime.ts` checks the permission and the input shape, `src/admin/modals/InsertFragment/pluginFragmentsHost.ts` runs the insert.
+
+The same permission applies a [site theme](fragments.md#themes): a site's colours, font tokens, type and spacing scales and root custom properties, without its content. Unlike an insert, a theme **replaces** the site's values (by colour slug, font token variable and scale name; missing ones are added) and never touches nodes, classes, pages, components or tables. Types: `ThemeApplyInput`, `ThemeApplyOutcome`, `ThemePlanOutcome`, `ThemeApplyReport`.
+
+```js
+const theme = await fetch(api.plugin.assetUrl('ember/theme.json')).then((r) => r.json())
+const preview = await api.editor.fragments.planTheme({ theme })   // { ok, report }: before -> after per value
+if (preview.ok) {
+  const outcome = await api.editor.fragments.applyTheme({
+    theme,
+    readMediaBytes: async (media) => {                              // custom font files the library lacks
+      const res = await fetch(api.plugin.assetUrl(`ember/${media.src}`))
+      return res.ok ? new Uint8Array(await res.arrayBuffer()) : null
+    },
+  })
+  if (!outcome.ok) console.warn(outcome.stage, outcome.message)
+}
+```
+
+- The report lists `colors`, `fonts`, `scales` and `customProperties` as `changed` (with `before` and `after`), `added` and `kept` (a value already equal to the site's), plus `fonts.familiesToInstall`, `fonts.familiesReused` and `media`.
+- `applyTheme` resolves `{ ok: true, report }` or `{ ok: false, stage, message }` with `stage` one of `unavailable` (the site editor is not open), `plan`, `media` (an upload failed; the site is untouched), `commit`, `cancelled`. It rejects only for a malformed input, including a theme `parseSiteTheme` refuses; `planTheme` resolves `{ ok: false, message }` for that.
+- One undo step reverts the whole theme. The editor toasts "Theme applied" unless `silent: true`; `signal` and `onProgress` (phases `media`, `fonts`, `commit`) behave as for `insert`.
 
 Dashboard widgets are registered from the same unsandboxed browser entrypoint through `api.dashboard.widgets.register(...)` and require `dashboard.widgets.register`:
 
@@ -531,7 +609,7 @@ export function activate(api) {
 }
 ```
 
-Widget ids must be namespaced under the plugin id (`<pluginId>.<rest>`). The component should compose the host `Widget` primitive so plugin tiles use the same card chrome, drag handle, menu, loading state, and tint behavior as first-party widgets.
+Widget ids must be namespaced under the plugin id (`<pluginId>.<rest>`). The component should compose the host `Widget` primitive so plugin tiles use the same card chrome, drag handle, menu, loading state, and tint behavior as first-party widgets. It may use `usePluginContext`, `usePluginSettings`, `usePluginRoutes`, and the other `@instatic/host-hooks`; the host supplies the registering plugin's context at every widget mount.
 
 ### CMS routes — requires `cms.routes` (public routes also require `cms.routes.public`)
 
@@ -544,11 +622,39 @@ api.cms.routes.authenticated.get('/me', handler)               // any logged-in 
 api.cms.routes.public.post('/subscribe', handler)              // anonymous — also requires cms.routes.public
 ```
 
-Routes mount under `/admin/api/cms/plugins/<id>/runtime/*`. The host enforces the admin session check + the declared capability before invoking the handler. Handlers receive `{ req, body, user }`. The `user` is `null` for public routes.
+Routes mount under `/admin/api/cms/plugins/<id>/runtime/*`. The host enforces the admin session check + the declared capability before invoking the handler. Handlers receive `{ req, body, user, member, app, ip, ipKey }`. The `user` is `null` for public routes.
+
+**`ctx.ip`** is the caller's IP address (`string | null`) on every kind of route: admin, public and member, on both mounts, for a plugin granted **`visitors.ip`**. Without that permission `ctx.ip` and `ctx.ipKey` are `null`: `runRouteInWorker` checks `grantedPermissions` (never the declared list) and does not put the address in the message to the plugin's worker at all. An upgrade that adds the permission is reviewed and approved like any other added permission. It is core's `clientIp(req)` (`server/auth/security.ts`) written in one spelling per address by `canonicalIp` (IPv4 dotted, an IPv4-mapped IPv6 address as IPv4, IPv6 lowercased and compressed per RFC 5952), read in `runRouteInWorker` (`server/plugins/host/rpc.ts`). `clientIp` is the socket peer, or, when that peer is in `TRUSTED_PROXY_CIDRS`, the nearest `X-Forwarded-For` entry that is not a trusted proxy. A forwarded header from any other peer is ignored. `null` means the server could not tell. What a plugin must know:
+
+- Behind a proxy the site does not list as trusted, `ip` is the proxy's address, the same for every visitor, so a per-visitor limit becomes one limit for everyone. Trusting a proxy that is not yours lets any client pick its own address.
+- It is personal data, which is why it sits behind a permission the owner approves. The expected purpose is abuse prevention (rate limits, blocking one noisy source), which a site can base on its legitimate interest. Do not persist it; `api.cms.rateLimit.take` keeps it in memory for the window and no longer. A plugin that must store it hashes it first (with a secret of its own) and deletes it after a stated retention period, and says both in its own docs. Do not send it to a third party, except to an anti-abuse verification service the plugin uses for the same purpose (such as a bot check's server-side verification), which the plugin names in its own docs so the site can list it in its privacy policy.
+- No request header that carries an address reaches plugin code, with or without `visitors.ip`: `serializeRouteRequest` removes every name in `CLIENT_ADDRESS_HEADERS` (`server/plugins/host/routeIo.ts`): core's own peer stamp `x-bun-socket-ip`, `x-forwarded-for` (the one `clientIp` reads behind a trusted proxy), `forwarded`, `x-real-ip`, `cf-connecting-ip`, `true-client-ip`, `x-client-ip`, `fastly-client-ip`, `x-cluster-client-ip`, `x-envoy-external-address`, and the platform headers `x-original-forwarded-for`, `cf-connecting-ipv6`, `cf-pseudo-ipv4`, `fly-client-ip`, `do-connecting-ip`, `x-azure-clientip`, `x-azure-socketip`, `x-appengine-user-ip`, `x-vercel-forwarded-for`, `x-nf-client-connection-ip`. So on its routes `ctx.ip` is the only way a plugin learns an address, and the permission decides whether it does. A proxy that sends the address under another name must be added to that list. This covers plugin routes only: a plugin granted `frontend.assets` that loads a script or image from its own server into published pages sees visitors' addresses there, which is why that permission is rated High.
+
+**`ctx.ipKey`** is `ctx.ip` as the key for one visitor (`visitorIpKey` in `server/auth/security.ts`): an IPv4 address as it is, an IPv6 address as its /64 (`2001:db8:1:2::/64`), since one household or phone network gets a whole /64 and can rotate through it. An address in the well-known NAT64 prefix `64:ff9b::/96` is keyed on the IPv4 address it carries, like an IPv4-mapped one. Null when `ctx.ip` is. Use it, not `ctx.ip`, for per-visitor limits.
+
+Capability-gated, authenticated and public route registrations accept a final `{ summary, input }` argument after the handler. Describe the query parameters, request body and a sample payload in `input`, or say that the request has no input. The service-account CLI reads these fields from the active route registration. Access comes from the registered route policy. Member-only routes run on the public member mount and are excluded from CMS discovery.
+
+**`api.cms.rateLimit.take(key, limit, windowMs)`** → `{ ok, remaining, retryAfterMs, reason? }`: a counter for the plugin's own keys allowing about `limit` uses per sliding `windowMs`. A refused take is not counted. No permission: the counters are the plugin's own, in a `PluginRateLimitStore` (`server/plugins/host/pluginRateLimit.ts`) held on the plugin's host record. They live in memory only, so a plugin reload, an upgrade, a crash and respawn of its worker, or a server restart starts every window again.
+
+- **A throttle, not a lockout.** What it guarantees: bounded memory and constant time per take, and at most `2 × limit − 1` takes in any true sliding window for a counter that stays in memory. A counter does not always stay. A plugin reload, an upgrade, a worker crash and respawn or a server restart drops every counter; about 10,000 fresh keys in one pool push any counter out (one IPv6 /48 rotated through as `ctx.ipKey` is enough); and a server clock stepped back starts a counter's window again. A defence that must hold, such as against guessing one account's password, is persisted in the plugin's own records, the way core's admin sign-in backs its in-memory limiters with a lockout stored in the database.
+- **How it counts.** Each (key, limit, window) is a two-bucket sliding-window counter: this fixed window's count plus the previous one's, weighted by how much of it the sliding window still covers. A few numbers per key whatever the limit, so memory is O(keys). The estimate admits at most `2 × limit − 1` takes in any true sliding window of `windowMs`, and can refuse for up to `windowMs ÷ limit` while the true count is low. `retryAfterMs` is the wait until the estimate leaves room.
+- **Capacity.** Each (limit, window) pair is its own pool of 10,000 keys, and a plugin may use at most 16 pairs (a 17th throws: pairs come from plugin code, not from visitors). Each pool keeps two least-recently-used lists, counters with room and saturated ones (refused, or at the limit). A new key in a full pool evicts the oldest counter with room, and a saturated one only when no counter has room, so a counter at its limit is the last to go. That is an ordering, not a guarantee: with `limit` 1 every counter is saturated and eviction is plain least-recently-used, and a caller who stops one take short of the limit stays among the counters with room. One pair's flood never touches another pair. The take that evicted answers `reason: 'capacity'` (it is judged normally); a refusal answers `reason: 'limit'`. Every step is constant time: the lists are linked and the map is only read by key.
+- **Expiry.** Each take drops up to two counters whose windows have both passed from the head of each list of its pair. In one pair every counter has the same window and a list is ordered by last use, so the first live head means the rest of that list is live.
+- **Bounds.** `key` 1 to 200 characters, `limit` 1 to 10,000, `windowMs` 1 second to 1 day.
+- **Memory.** A pool with short keys (an `ipKey`) holds about 1.8 MiB at 10,000 counters. The worst case for one plugin, 16 full pools of 200-character keys, is about 57 MiB, held only while the plugin keeps all 16 pairs full. The caps stay at 10,000 keys per pool and 200 characters per key: a smaller pool is easier to flush, and a plugin that keys by a long value can hash it first.
+- **What to key on.** `ctx.ipKey` for a visitor (needs `visitors.ip`; the counters themselves need no permission), or an account or API key the host has already checked. Never a value the caller types alone (an email in the body, a header): a caller who chooses the key gets a fresh counter for every value.
+
+```js
+api.cms.routes.public.post('/checkout', async (ctx) => {
+  const slot = await api.cms.rateLimit.take(`checkout:${ctx.ipKey ?? 'unknown'}`, 10, 60_000)
+  if (!slot.ok) return { __response: true, status: 429, headers: { 'retry-after': String(Math.ceil(slot.retryAfterMs / 1000)) }, body: 'Slow down' }
+  // ...
+})
+```
 
 Request bodies are **byte-safe end to end**. The host reads the incoming body once as raw bytes and carries it to the sandbox tagged `utf8` (text verbatim) or `base64` (binary), so `req.text()` / `req.json()` decode correctly (including multibyte UTF-8) and `req.arrayBuffer()` returns the exact payload bytes. Pre-parsed `body` fields cover `application/json`, `application/x-www-form-urlencoded` (repeated keys become arrays), and `multipart/form-data` — text fields arrive as strings, file fields as uploaded-file facades (`{ name, type, size, arrayBuffer(), text() }`) whose bytes are uncorrupted, so plugins can accept image/PDF uploads. (De)serialization lives in `server/plugins/host/routeIo.ts`; the wire codec in `server/plugins/protocol/bodyEncoding.ts`.
 
-Route handlers never receive Instatic's own cookies. The host removes every `instatic_` cookie (admin session, member session, branch preview) from `req.headers.cookie` before the request reaches the sandbox (`server/sessionCookies.ts`); who the caller is arrives as `ctx.user`. Other cookies pass through.
+Route handlers never receive Instatic's own cookies. The host removes every `instatic_` cookie (admin session, member session, branch preview) from `req.headers.cookie` before the request reaches the sandbox (`server/sessionCookies.ts`); who the caller is arrives as `ctx.user`. Other cookies pass through. An `Authorization` header that names a member app token is removed the same way (see "Apps" below); any other value passes through.
 
 Custom responses (status, headers, non-JSON bodies) use the raw-response escape hatch: return `{ __response: true, status, headers, body }` instead of a plain object. `body` accepts a string (sent as UTF-8 text) or an `ArrayBuffer` / TypedArray / `DataView` (sent byte-exactly — serve images, zips, PDFs directly); anything else throws a `TypeError`.
 
@@ -571,15 +677,81 @@ api.cms.routes.public.get('/price', (ctx) => priceFor(ctx.member))
 - A signed-out visitor gets 401 from a member route. A member-route write (POST, PATCH, DELETE) must name this site's origin, as the member endpoints require; a public-route write may omit it (webhooks) but may not name another site.
 - A response for a member is sent `Cache-Control: private, no-store` unless the handler sets its own.
 
+**Apps.** A site member can sign in to an app the owner registered (a desktop app, say; see [members](members.md) → "Sign-in for apps"). By default a member route answers only the member's browser. A plugin lets apps in route by route:
+
+```json
+"appScopes": [{ "name": "read", "description": "See your purchases and plan" }]
+```
+
+```js
+// The member's browser, or an app whose sign-in carries plugin:<pluginId>:read.
+api.cms.routes.member.get('/orders', { app: { scope: 'read' } }, (ctx) => {
+  // ctx.app is { id, name, scope } for an app, null for the browser.
+  return listOrders(ctx.member.id)
+})
+// No `app`: an app's token gets 403 here, whatever it carries.
+api.cms.routes.member.post('/cancel', (ctx) => cancel(ctx.member.id))
+```
+
+- Each `appScopes` entry becomes the scope `plugin:<pluginId>:<name>`. The owner sees the list at install, picks from it when registering an app, and the member reads `description` on the approval page before allowing the app.
+- A route can only name a scope the manifest declares; anything else fails activation (and `instatic-plugin lint` reports it before upload).
+- A `description` is what the member agrees to, so `parsePluginManifest` holds it to that: no control or invisible formatting characters, not blank after the cleaning the approval page applies (`plainLine`), and not the words of a built-in scope (`readsAsBuiltInAppScope`, compared without letter case, alone or inside a longer text). On the approval page and in the Apps dialog a plugin scope reads `Through the plugin “<name>”: <description>` (`pluginAppScopeText` in `@core/members`). Core's words come first and the plugin's name sits between quotation marks core chose: double quotation marks of every kind are stripped from the name so it cannot close the quote, and a name that is blank after cleaning or repeats a built-in scope's text is replaced by the plugin id (the install is not refused). So neither the name nor the description can make one plugin scope read as a built-in entry or as several entries.
+- An update keeps an approval only while the scope still reads the same. `storePluginManifest` (`server/handlers/cms/plugins/install.ts`) compares the installed manifest's `appScopes` with the new one (`diffPluginAppScopes`) and, in the transaction that replaces the plugin row, withdraws every scope that was removed or whose `description` changed: the sign-ins that carried it end and the scope comes off the registered apps, so the owner gives it back and the member is asked again in the new words. Unchanged scopes keep their approvals. This also holds for a reinstall of the same version and a JSON install over an existing row; a failed upgrade that rolls back does not restore what was withdrawn. The update's review screen marks each scope New, Reworded, Unchanged or Removed, warns that members will be asked again, and does not say "No new permissions in this update" when the scopes differ. The `plugin.update` audit event lists `withdrawnAppScopes`.
+- Uninstalling the plugin ends every app sign-in that carried one of its scopes and takes those scopes off the registered apps (`withdrawPluginAppScopes`), in the same transaction that deletes the plugin row, so no failure later in the removal leaves an approval behind. A fresh install withdraws whatever is still recorded for its id as well, so a package installed later under the same id inherits nothing.
+- The app calls with `Authorization: Bearer <access token>`. The host checks the token, the member behind it and the scope, then hands the handler `ctx.member` and `ctx.app`. The token is removed from `req.headers`, as the session cookie is, and not only there: `serializeRouteRequest` (`server/plugins/host/routeIo.ts`) drops the `Authorization` header from every request handed to plugin code whenever its value names a member app token (`imem_at_` or `imem_rt_`, in any letter case, anywhere in the value), under any scheme (`Bearer`, `DPoP`, `Token`, none) and on every kind of route, so an app that sends its token to everything on the mount does not hand it to a handler. A plugin's own secrets (a webhook signature, a proxy's Basic credentials) do not look like one and pass through. A request with a `Bearer` header (the scheme in any letter case) is treated as the app's even when a session cookie rides along; any other `Authorization` scheme is ignored when deciding who is calling and the cookie decides.
+- An app call needs no `Origin` (no cookie is acting). A `tag` on the route still applies, through the member.
+- 401 means the token is not live; 403 means the route is closed to apps, the sign-in lacks the scope, or the member lacks the tag.
+- Keep writes closed unless an app really needs them: open read routes under one scope and leave anything that changes the account to the browser.
+
 ```js
 const member = await api.cms.members.get({ email })            // or { id }; null when there is none
 await api.cms.members.invite({ email, tags: ['pro'] })         // members.write (+ members.tags for tags)
+const { member, created, confirmed } = await api.cms.members.ensure({ email, tags: ['customer'] })  // members.write + members.read (+ members.tags)
+const { canEmail, reasons } = await api.cms.members.emailStatus()  // members.write
+api.cms.members.exportProvider(async (memberId) => ({ title: 'Orders', data: await ordersOf(memberId) }))  // members.read + "memberDataExport": true
+const { ids, nextCursor } = await api.cms.members.deletedSince(cursor, { limit: 100 })  // members.read
 await api.cms.members.tags.grant(member.id, 'pro', { expiresAt })  // members.tags
 await api.cms.members.tags.revoke(member.id, 'pro')            // only this plugin's own grant
 ```
 
 - A tag a plugin grants is recorded with the plugin id as its source. `revoke` withdraws that grant only: a tag an administrator or another plugin gave stays. Tags starting with `instatic:` cannot be granted.
 - `invite` sends the site's invitation email. It rejects when the address already has an account, and when the site has no configured public address or no outgoing email (there is no request to take a link address from).
+- `ensure` gives an address an account without sending anything, for a plugin that must not depend on email (a shop creating the buyer's account from a payment webhook). It returns the member for that address (matched trimmed and in any letter case, as members are) or creates one, and says which (`created`) and whether the address is proven (`confirmed`). Implemented by `ensureMember` in `server/members/admin.ts`:
+  - **Atomic.** The partial unique index on `members.email_normalized` decides between overlapping inserts; the loser returns the winner's row, so concurrent calls get one member and exactly one `created: true`.
+  - **A created member is `pending`:** active, no password, address unconfirmed, no link issued. The member gets in through any flow that proves the address: a sign-in link or a password reset (both need their page, see `emailStatus`), an invitation (`invite` on that address answers `resent`), or signing up with it. The first of those confirms the address. Their member events start with `created_by_plugin` (metadata `plugin`), and the audit log records `member.create` with `pluginId`, no actor.
+  - **An existing member is returned as it is.** A suspended member stays suspended; nothing is re-activated, and no audit entry is written. An unconfirmed one (`confirmed: false`) may be an unfinished sign-up someone else started with this address: its profile is what they typed, so treat it as unverified.
+  - **Core keeps no record of deleted members.** Deleting anonymises the row, so the address cannot be recognised later, and `ensure` creates a fresh member for it. A plugin that must not give a deleted person an account back (a retried webhook for an old order) keeps that knowledge itself: it hears `member.deleted` and holds its own records keyed by member id or order.
+  - **`tags`** are granted from the plugin with no end date, except a tag the plugin already grants that member and that is still active: that grant and its end date stay (`grantMemberTagIfAbsent`). An expired grant from the plugin is replaced, so a returning buyer whose access ran out gets the tag again. Needs `members.tags`, like `invite`.
+  - It needs `members.read` as well as `members.write`, because the answer is the member's record.
+- `emailStatus` answers `{ canEmail, reasons }`: whether the site can email members links it starts itself right now. `reasons` lists every blocker (`memberEmailBlockers` in `server/members/mail.ts`): `public_address_missing` (no configured public address), `mail_not_configured` (outgoing email is off), `mail_captured_not_sent` (no connector and `NODE_ENV` is not `production`, so mail is kept in the admin's Activity instead of sent), `invite_page_missing` (no published invitation page), `sign_in_page_missing` (neither a sign-in-link page nor a password-reset page). Use it in a setup check, to warn the owner that buyers cannot be emailed a way in.
+
+- `exportProvider` adds the plugin's section to a member's data export: the member's own `GET /_instatic/members/export` and the admin's "Download data" (`GET /admin/api/cms/members/:id/export`), which both use `exportMemberDataWithPlugins` (`server/plugins/host/memberExport.ts`).
+  - **Declared.** The manifest says `"memberDataExport": true` (it needs `members.read`), so the export knows the plugin has a section even while it is not running. Registering without the declaration throws in the sandbox (the declaration reaches the VM as `__plugin_meta.memberDataExport`), and the host refuses it too. Register once, at activation: a second call throws in the sandbox before reaching the host.
+  - **Every declaring plugin is listed.** Each installed plugin that declares it and was granted `members.read` gets an entry under `plugins`: `{ plugin, name, included: true, title, data }`, or `{ plugin, name, included: false, reason: 'Could not be included: …' }` when the plugin is not running (disabled, crashed, still loading), is running but did not register its provider, threw, was late, or returned something other than `{ title?, data? }`. One plugin never fails the whole export.
+  - **Bounded.** Running plugins are asked at the same time, each in its own worker, under one 20-second deadline for the whole export; a late one is listed as timed out. `data` (null when omitted) may be at most 1 MiB as JSON and 64 levels deep, checked by walking it, before anything serialises it. Exports of one member run one at a time (a second request while one runs shares its result). The member may download their own data 3 times an hour; an administrator 30 times an hour. A request the browser marks as coming from another site (`Sec-Fetch-Site`) is refused, so a link elsewhere cannot start one.
+  - The provider runs through the VM's filter dispatcher under its own id; it is never hooked to a filter name.
+
+**When a member is deleted** (by themselves or by an admin), every loaded plugin listening to `member.deleted` hears `{ memberId }`. On it, a plugin erases or anonymises what it keeps about that member, except what it must keep by law (invoices, say), which its own docs must name along with how long it is kept. A plugin that is disabled, not yet installed, or being reloaded at that moment does not hear it, and the event is not sent again. For those, `api.cms.members.deletedSince(cursor, { limit })` (`members.read`) returns `{ ids, nextCursor }`: the ids of members deleted after the cursor, oldest first, ordered by (`members.deleted_at`, id) so deletions in the same instant still page in order (`listDeletedMembersSince` in `server/members/repository.ts`). Start with `null`, store `nextCursor` (it stays put when nothing new was deleted), and catch up on activation or from a schedule. The cursor is opaque.
+
+```js
+api.cms.schedule.register({
+  id: 'member-deletions',
+  cadence: { interval: 'hourly' },
+  overlap: 'skip',
+  maxDurationMs: 60_000, // a large backlog takes more than the default 5 s
+  handler: async () => {
+    let cursor = await loadCursor() // the plugin's own record; null the first time
+    for (;;) {
+      const page = await api.cms.members.deletedSince(cursor, { limit: 500 })
+      for (const id of page.ids) await eraseMember(id)
+      cursor = page.nextCursor
+      // Saved after every page, so a run that is cut short keeps its progress.
+      await saveCursor(cursor)
+      if (page.ids.length < 500) break
+    }
+  },
+})
+```
 
 **Member events** (need `cms.hooks` and `members.read`): `member.created`, `member.verified`, `member.signedIn` (`{ memberId, email }`), `member.tagged` (`{ memberId, tag, source, expiresAt }`), `member.deleted` (`{ memberId }`). They are sent without waiting, so a listener cannot delay or cancel a sign-in.
 
@@ -620,7 +792,7 @@ await api.cms.mail.send({ template: 'ticket.opened', to: { address: 'support@exa
 const site = await api.cms.site.publicUrl()   // 'https://example.com' or null; no permission
 ```
 
-- **Templates only.** There is no free-form subject, body, sender, cc, attachment or header. While the plugin is enabled its templates are in the mail catalogue as `plugin.<pluginId>~<key>`, grouped under the plugin's name in Email → Templates, where the owner can reword them, preview them and send a test. The owner's wording survives an upgrade (unless the upgrade drops that template) and is deleted on uninstall. (`server/mail/pluginTemplates.ts`, `src/core/plugins/manifestMail.ts`.)
+- **Templates only.** There is no free-form subject, body, sender, cc, attachment or header. While the plugin is enabled its templates are in the mail catalogue as `plugin.<pluginId>~<key>`, grouped under the plugin's name in Email → Templates, where the owner can turn sending on or off, reword them, preview them and send a test. The owner's wording survives an upgrade (unless the upgrade drops that template) and is deleted on uninstall. (`server/mail/pluginTemplates.ts`, `src/core/plugins/manifestMail.ts`.)
 - **What a template may contain.** The Markdown subset and nothing else: raw HTML is stripped to it by the sanitizer, so no forms, scripts, frames or styles. Each variable has a `kind`: `text` (the default) or `link`. A `text` variable may sit anywhere in a sentence (`Ticket #{id}`). A `link` variable must stand alone, with spaces, a line break or sentence punctuation around it, or be the whole address of a link (`[Open]({link})`); the manifest parser and `instatic-plugin lint` refuse a template that glues one into text (`Open:{link}`, `other.example/?t={link}`), puts a `text` variable against another variable or against text that reads as an address (`{a}.{b}`, `www.{name}`), or uses a variable it does not declare, so a template that installs is one that fills (see [email](email.md) → Templates).
 - **Reviewed before install.** The install and upgrade review shows each template's subject and body in a script-less frame. An upgrade that adds a template or changes one (its subject, body, label, description, or the name or kind of a variable) flags it for approval, like an added permission.
 - **Values are held to their kind.** A `link` value must be an `http(s)` address. A `text` value may not contain what could become a clickable address: `://`, `www.`, an `@`, `/` or `\\` between two words, a `.` or `:` joining two things other than digits (`3.5` and `12:30` pass; `evil.example`, `node.js`, `host:8080` do not), an IP address, or a control character. Every variable the template's current wording uses must be given, or `send` rejects with `variable_missing:` (an empty `link` counts as not given; a variable the template does not declare is refused). A refused value rejects `send` with a message starting `variable_not_allowed:`; if the email would still go out with a variable left in it, `send` rejects with `template_invalid:`. Nothing is queued in either case. The rule is simple on purpose and refuses some honest text (`node.js`, `and/or`): put such words into the template, not into a value. A value is sent as written, with only invisible characters removed; a value that would finish an address begun by the template's text around it (`.example` after `shop`) rejects with `template_invalid:`.
@@ -628,9 +800,9 @@ const site = await api.cms.site.publicUrl()   // 'https://example.com' or null; 
 - **Braces are reserved.** A `{name}` that is not a declared variable (or `site.name` / `site.url`) is refused in the manifest and in the owner's edit; `\{name}` writes literal braces.
 - **Values are text.** `variables` may only name variables the template declares; `site.name` and `site.url` are the site's and cannot be set. The renderer escapes every value, and a value becomes a link only when it is the whole address and `http(s)` (see [email](email.md) → Templates). Build links from `api.cms.site.publicUrl()`, never from a request's `Host` header.
 - **Two permissions, two RPC targets.** `{ member }` goes through `cms.mail.send` (`mail.send`). The template and variables are checked first; then an id that is not an active member is refused with one answer, the same for an unknown, a deleted and a suspended member. `{ address }` goes through `cms.mail.sendExternal` (`mail.send.external`) and takes exactly one address. Holding one permission does not imply the other. Email to an address carries whatever the plugin puts in the variables off the site, so `mail.send.external` is a data channel that `networkAllowedHosts` does not restrict; the permission text says so.
-- **Queued, not sent.** `send` resolves `queued` once the site's mail queue holds the email (or `captured` on a development server with no connector), and rejects when email is not set up in production. The queue sends in the background, after the core's own mail, and retries temporary failures until the email's deadline, a day after it was accepted ([email](email.md) → The queue). While the site's connector is paused for a wrong key or password, a plugin's email is accepted and held with everyone else's. The outcome arrives as an event.
+- **Queued, not sent.** `send` resolves `queued` once the site's mail queue holds the email (or `captured` on a development server with no connector), and rejects when email is not set up in production. When the owner has turned the template off, `send` resolves `disabled` without queuing or capturing an email. The queue sends in the background, after the core's own mail, and retries temporary failures until the email's deadline, a day after it was accepted ([email](email.md) → The queue). While the site's connector is paused for a wrong key or password, a plugin's email is accepted and held with everyone else's. The outcome arrives as an event.
 - **Limits** (`server/mail/limits.ts`). Load is never refused: mail waits its turn. Three things are: more than 20 emails from one plugin to one recipient within a clock hour, more than 200 emails from one plugin to addresses (members do not count) within a clock hour, and more than 10,000 of one plugin's emails waiting. All are counted atomically in the database, so parallel sends cannot slip past them. A member is counted by id and an address by itself, never together, so a refusal cannot reveal which address a member has.
-- **Outcome events** (need `cms.hooks`): `mail.delivered` (`{ template, to, reference }`) and `mail.failed` (`{ template, to, reference, reason }`). `to` is the recipient exactly as the plugin named it, `{ member }` or `{ address }`, and `reason` is one of `recipient_rejected`, `expired`, `template_removed`, `unreadable`, `recipient_unavailable` (the member was suspended or deleted before the email went out), `template_invalid` (it would have gone out with a variable still in it). A plugin never receives a member's address or the provider's own error text (which can quote one); the full sentence is in the admin's Activity. So `mail.send` is not a way to read members without `members.read`. Only the plugin that queued the email hears them (`hookBus.emitTo`). An outcome that arrives while the plugin is not listening (disabled, being reloaded or upgraded) is held in memory (500 per plugin, a day at most) and delivered when it next subscribes; a server restart in between loses it. Delivery is at most once: if the plugin's sandbox is torn down between the emit and the listener running, that outcome is not sent again (the admin's Activity has it). An install hears only about email it queued itself: each install has a random id that its queued email carries, so uninstalling and installing the same id again starts with nothing.
+- **Outcome events** (need `cms.hooks`): `mail.delivered` (`{ template, to, reference }`) and `mail.failed` (`{ template, to, reference, reason }`). `to` is the recipient exactly as the plugin named it, `{ member }` or `{ address }`, and `reason` is one of `recipient_rejected`, `expired`, `template_removed`, `template_disabled` (the owner turned off the template while mail was waiting), `unreadable`, `recipient_unavailable` (the member was suspended or deleted before the email went out), `template_invalid` (it would have gone out with a variable still in it). A plugin never receives a member's address or the provider's own error text (which can quote one); the full sentence is in the admin's Activity. So `mail.send` is not a way to read members without `members.read`. Only the plugin that queued the email hears them (`hookBus.emitTo`). An outcome that arrives while the plugin is not listening (disabled, being reloaded or upgraded) is held in memory (500 per plugin, a day at most) and delivered when it next subscribes; a server restart in between loses it. Delivery is at most once: if the plugin's sandbox is torn down between the emit and the listener running, that outcome is not sent again (the admin's Activity has it). An install hears only about email it queued itself: each install has a random id that its queued email carries, so uninstalling and installing the same id again starts with nothing.
 - **When the plugin goes away.** A disabled plugin's templates leave the catalogue and what it had waiting waits with them: it is sent when the plugin is enabled again, or fails as `expired` at its deadline. Reloading the plugins (another plugin's uninstall, any upgrade) never fails waiting email. Uninstalling removes the plugin's waiting email from the queue at once, and an upgrade that drops a template fails what was waiting for it (`template_removed`).
 
 ### Plugin-owned records — requires `cms.storage`
@@ -719,13 +891,28 @@ const name = await api.cms.hooks.emit('sync.done', { /* … */ })
 // name === 'plugin.<your-plugin-id>.sync.done'
 ```
 
-**Host-emitted events** (the reserved core list, `CoreHookEvent` in `src/core/plugins/hookBus.ts`): the `member.*` events (see "Site members" above), `publish.before`, `publish.after`, `content.entry.created`, `content.entry.updated`, `content.entry.deleted`, `settings.changed`. **Filters**: `publish.html`, `publish.headers`, `content.entry.cells`.
+**`cms.hooks` opens the hook bus and nothing more.** An event or filter that carries data another permission guards needs that permission too. One table, `server/plugins/protocol/hookRules.ts`, says what each host name needs; the host reads it when a plugin registers and again on every send, and the sandbox reads the same table to throw at once.
 
-A page rendered for a signed-in member on a protected route is passed to a plugin's `publish.html` filter only when the plugin also holds `members.read`; without it the filter is skipped for that render and the page is sent as it is.
+| Name | Kind | Needs, besides `cms.hooks` |
+|---|---|---|
+| `publish.before`, `publish.after` | event | nothing for public pages (`{ siteId, pageId }`); for a render behind an access rule, `members.read`; never sent for a preview |
+| `publish.html` | filter | nothing for public pages; see below |
+| `content.entry.created`, `.updated`, `.deleted` | event | `cms.content.read` and a `contentAccess` entry with `read` on the entry's table |
+| `content.entry.cells` | filter | `cms.content.read` + `cms.content.write` and `contentAccess` granting `read` and `write` on the entry's table |
+| `member.*` | event | `members.read` |
+| `settings.changed`, `mail.delivered`, `mail.failed` | event | nothing; sent only to the plugin they are about (`OWNER_ONLY_HOOK_EVENTS`: the host uses `hookBus.emitTo`, and `hookBus.emit` refuses these names; `emitTo` also refuses a payload carrying anything but the keys listed for the event) |
+| `plugin.<id>.<name>` | event | nothing; another plugin's own events are public by name |
+
+- **Registration is refused when the plugin can never qualify**: a missing permission, no `contentAccess` entry declaring the modes, a name the host neither emits nor applies (there are no plugin-defined filters, and a bare unknown event name is a typo), or `media.url.transform`, which has its own call (`api.cms.media.registerUrlTransformer`) and permission. `api.cms.hooks.on` / `.filter` throw with the reason.
+- **Branches.** Entry events are sent for `main` only. The cells filter also runs for a row saved on a branch (a merge brings branch rows to `main` without saving them again, so a filter that validates or normalises must see them where they are written); its context carries `branch: true` then, and nothing about which branch. Accepted consequence: a plugin with `read` and `write` on a table sees that table's branch drafts through the cells filter, while `api.cms.content.*` shows it `main` only. With `branch: true`, `entryId` names the branch's copy, so a filter should return the cells and not write back by id.
+- **Delivery is per table.** A plugin with `contentAccess: [{ table: 'posts', modes: ['read'] }]` hears `content.entry.*` for `posts` and for no other table. For page rows, a cells filter can edit content. The host preserves the caller's page access rule and head settings when applying its result. The cells filter runs only for tables the plugin may both read and write; for every other table it is passed over, as if it had not registered. A read-only plugin is not called to have its result thrown away: it has the events and `entries.get`.
+- **`publish.html` is for pages as the public is sent them.** Every caller of the HTML pipeline states who the render is for (`RenderAudience` in `server/publish/publishedHtmlPipeline.ts`: `public`, `member`, `preview`), and that alone decides which filters run. A page behind an access rule, whether rendered for a signed-in member or re-rendered by `api.cms.content.republishAll()`, reaches the filter only when the plugin also holds `members.read`, and only such plugins hear its `publish.before` / `publish.after`. Whether a published page is behind a rule is one decision: `pageRouteRules` in `server/publish/accessGate.ts` is the full rule set of a page route (the page's own rule, an entry template's tables, and what the index holds for the address, such as a protected table whose route base the page sits under; a page missing from its own snapshot is locked). The public router decides access from it, `pageAudience` gives a background re-render its audience from it, and the publish bake skips every page it protects, so such a page is neither written to the static slot nor shown to a filter as public. A preview of unpublished work (the Content workspace's draft preview, a branch preview) is never passed to plugin HTML filters: a page can pull in drafts from any table, and no plugin permission covers that. Previews still get plugin frontend assets.
+
+Adding a host event or filter means adding its name to `HostEventName` / `HostFilterName` in `src/core/plugins/hookBus.ts`, which does not compile until its rule is in the table. **The types enforce who a send is for**: `hookBus.emit` and `applyFilter` are overloaded by the kind of name, so a guarded host event (`GuardedHostEvent`: the entry and member events) and the cells filter REQUIRE a recipient check, a publish event and `publish.html` require a recipient check or the literal `'everyone'`, and only a plugin's own `plugin.*` event goes to every listener with no argument. Through the bus's own type, an alias, a helper that takes the bus, or an explicit `undefined` does not compile. A value typed more loosely than the bus (for example `{ emit(event: string, payload: unknown): Promise<void> }`) does get past the compiler, so the bus checks again when it runs: a guarded event or the cells filter without a recipient function throws, and so does a publish event or `publish.html` that names neither a check nor `'everyone'`. A missing recipient never means everyone. `GUARDED_EVENTS_MATCH_THEIR_RULES` in `hookRules.ts` fails to compile if the list of guarded names and the rule table disagree. **The gate test covers what types cannot.** `plugin-hook-rules.test.ts` then checks the call sites in `server/`: every name passed as a string literal to `hookBus.emit` / `applyFilter` has a rule; a literal name whose rule is per table or per permission is passed with a recipient check (the third argument of `emit`, the fourth of `applyFilter`); an `emit` whose name is not a literal passes one too, except the handler for plugin-emitted `plugin.*` events; per-table names are sent only from `server/publish/contentEvents.ts`; and `hookBus.filter` is called only by the two registration handlers that check first. It reads source text: a bus reached through another variable name is outside it.
 
 Every filter handler returns the same runtime value type it received. `src/core/plugins/hookBus.ts` checks each result before passing it to the next handler; a mismatched result keeps the previous value and logs the offending plugin ID. For example, `publish.html` returns a string and `content.entry.cells` returns an object, never `null`.
 
-**Plugin emits are namespaced.** The host rewrites every `emit('<name>', …)` to `plugin.<your-plugin-id>.<name>` (a name already in your own namespace passes through unchanged), so event provenance is unforgeable — a plugin cannot fire `content.entry.created` or any other core event at other listeners, and emitting a name in *another* plugin's namespace (`plugin.<other-id>.*`) is rejected with an error. `emit` resolves to the canonical namespaced name. Cross-plugin eventing still works: subscribing is unrestricted, so a plugin listens to another plugin's events by their full namespaced name, e.g. `api.cms.hooks.on('plugin.acme.analytics.page-view', …)`.
+**Plugin emits are namespaced.** The host rewrites every `emit('<name>', …)` to `plugin.<your-plugin-id>.<name>` (a name already in your own namespace passes through unchanged), so event provenance is unforgeable — a plugin cannot fire `content.entry.created` or any other core event at other listeners, and emitting a name in *another* plugin's namespace (`plugin.<other-id>.*`) is rejected with an error. `emit` resolves to the canonical namespaced name. Cross-plugin eventing still works: subscribing to a `plugin.*` name is unrestricted, so a plugin listens to another plugin's events by their full namespaced name, e.g. `api.cms.hooks.on('plugin.acme.analytics.page-view', …)`.
 
 ### Loop sources — requires `loops.register`
 
@@ -736,7 +923,12 @@ api.cms.loops.registerSource({
   fields: [/* LoopSourceField[] */],
   filterSchema: { /* PropertySchema */ },
   orderByOptions: [/* allowed sort keys */],
+  defaultDirection: 'asc', // optional; the direction a new loop uses until its author picks one
   fetch: async (ctx) => ({ items: [/* LoopItem[] */], totalItems: 0 }),
+
+  // Optional. Sample items for the editor canvas: synchronous, invented
+  // data, handed only `{ filters, limit }`. See "In the editor" below.
+  preview: (ctx) => [{ id: 'sample-1', fields: { /* one value per field */ } }],
 
   // Optional. Default false. Marks the source request-dependent: any
   // `base.loop` using it becomes a Layer C "hole" — the page bakes a
@@ -755,7 +947,29 @@ api.cms.loops.registerSource({
 })
 ```
 
-Loop sources back the `base.loop` module. Plugin fetch handlers run inside the sandbox worker — use `api.cms.storage.*` or a permitted `fetch(...)` to source items. Sources backed by CMS data should leave both flags unset so the loop bakes into the static disk artefact at publish time.
+Loop sources back the `base.loop` module. Plugin fetch handlers run inside the sandbox worker — use `api.cms.storage.*` or a permitted `fetch(...)` to source items. Sources backed by CMS data should leave both flags unset so the loop bakes into the static disk artefact at publish time. The id must start with the plugin's id (`<pluginId>.<name>`); the host rejects any other.
+
+**In the editor.** A registered source appears in the Loop module's Source picker as `<plugin name>: <label>`, after the built-in sources, with its `filterSchema` controls, its `orderByOptions`, and its `fields` in the binding picker of everything inside the loop. The plugin registers the source in the server process, so the editor gets it over HTTP: `GET /admin/api/cms/loop-sources` lists the descriptors of every running plugin's sources (`listPluginLoopSources` in `server/plugins/host/loopSources.ts`), and `usePluginLoopSources` registers them in the browser's `loopSourceRegistry` as `kind: 'remote'` sources (`replaceRemoteLoopSources` in `src/core/loops/remoteSources.ts`). Both endpoints need only `site.read`: using a source on a page takes no rights over plugins.
+
+The Site editor (the one workspace that draws loops on a canvas) fetches the list when it mounts, and again when the same tab changed the plugins (`CMS_PLUGINS_CHANGED_EVENT`), when the tab becomes visible again, and when a preview answered 404 for a source it still lists (`LOOP_SOURCES_STALE_EVENT`; refusals within 100 ms share one fetch, and the list is fetched once more two seconds later, since a restarted worker registers its sources again within moments). Nothing is pushed from the server: a plugin enabled, disabled or upgraded in another tab or by someone else shows up in an open editor when its author comes back to that tab or reloads it.
+
+A loop keeps its `sourceId` when the plugin is disabled or removed: the picker shows it as unavailable with a notice, the canvas says the source is not available, and the published loop renders nothing until the plugin is back. Until the first list has arrived, an unknown source is waited for, not reported (`useLoopSourceMissing`).
+
+An editor that has not heard yet still shows the plugin's sample items, so the publish itself says what happened. A site publish returns `warnings` and `warningsTotal` (`CmsPublishWarningSchema`): one `loop-source-unavailable` entry per missing source, with the number of pages that render a loop on it (`pageCount`) and the first three by name (`pages`); the first ten sources are listed and all are counted (`unavailableLoopSourceWarnings` in `server/publish/loopSourceWarnings.ts`). Grouping by source keeps a component used on hundreds of pages to one line, so it cannot crowd a second missing source out of the list. Only loops the publish renders are reported: the check walks each page with the publisher's own `walkRenderTree`, so a hidden loop, a loop under a hidden node, a node the root no longer reaches and a Visual Component no page uses say nothing, and a loop inside a Visual Component counts for each page that uses it. The publish succeeds either way, and a failure of the check itself is logged under `[publish]` and returns no warnings. The Site editor's Publish button and the palette's Publish command show a short warning toast (how many sources, and the first two with their pages) and refetch the source list. Both go through `reportPublishWarnings`, which loads `showPublishWarnings` on demand and, if that chunk cannot be loaded, still says that the site was published and that its warnings could not be shown; the button also refetches the list when it is pressed. The MCP `site_publish` tool returns the same result. Publishing a single row returns no warnings.
+
+**Canvas preview.** The canvas draws a plugin source from the plugin's `preview(ctx)`, run in the sandbox through `POST /admin/api/cms/loop-sources/preview`. Rules for `preview`:
+
+- It is synchronous and gets `{ filters, limit }` only (`LoopSourcePreviewContext`): no request, no cookies, no member, for a `perVisitor` source too. A preview is drawn for whoever is editing the page.
+- It returns **sample data**, never real records. Everyone with `site.read` sees it, including people who may not see the plugin's data. The host never calls `fetch()` for a preview.
+- It must be instant. It runs in the plugin's one worker, ahead of the plugin's other work. The VM cuts it off after one second (`LOOP_PREVIEW_TIMEOUT_MS`) when nothing else is running in that plugin's VM; with another call of the plugin in flight, the VM's interrupt waits for the latest deadline among them. A `preview()` that never returns is the plugin's own code hanging and is treated like any call into the plugin that never returns: the worker is restarted and the crash counted.
+- Items are `{ id: string, fields: {…} }`, field values nested at most six levels. The host passes on at most `limit` of them (at most `LOOP_PREVIEW_MAX_ITEMS`, 12) and refuses an answer over 256 KB of UTF-8 JSON.
+- A preview that throws, is cut off, returns another shape or is too large answers 502 with a general reason. What the plugin threw goes to the server log under `[plugin:<id>]` and nowhere else.
+
+The host (`previewPluginLoopSource`) hands a plugin one preview at a time. The same question asked again joins the run already waiting or under way. A different one waits in a line of twelve, of which one user may hold eleven, so a page of twelve loops is answered in one go (one running, eleven waiting). Past a full line, and past 120 previews per user per plugin per minute, the answer is 429 with `Retry-After` and `code: 'preview_busy'`; the worker is not touched, and a question turned away for a full line is not counted against the asker. A waiting preview whose plugin is no longer loaded when its turn comes is dropped (404), so a preview never starts a worker for a disabled, removed or parked plugin. A full line is thirteen previews of at most a second each, about thirteen seconds for the last, well inside the thirty the host allows a worker call: previews that do answer cannot pile up until that deadline runs out, whoever asks and however often.
+
+What the line does not do is make a slow `preview()` cheap. Previews are meant to return sample data instantly. With a `preview()` that takes about a second, one user's scripted client can keep the plugin's worker occupied for as long as it keeps asking: in a measurement with such a preview, that user held nearly all of the worker's time, another editor's preview was answered about every twelve seconds, and the plugin's own routes answered with a median near 800 ms. Nothing crashes or hangs, but a slow preview degrades the plugin for everyone who uses it.
+
+The editor (`remoteLoopPreviews.ts`) asks once per source, filters and limit and keeps the answer for the life of the tab. A new question waits 600 ms, so a filter value being typed is asked about once, and a request overtaken on its way is cancelled. Nothing is refreshed on a timer. Each listed source carries a `revision`, new on every load of its plugin (`RemoteLoopSourceSchema`); an answer belongs to the revision it was asked under, and after every fetch of the list `syncRemoteLoopPreviews` asks again for answers whose source has a newer one. So after a plugin upgrade or restart the samples are new the next time the list is fetched, also when the author had left the Site editor meanwhile. Otherwise answers are asked for again only when the author presses "Try again". A busy answer is waited out and shown as busy; a failure is retried three times at growing intervals and then left with a "Try again" control. A loop that has items keeps them while a new answer loads and when asking again fails. The one-line notice (loading, busy, failed, no sample items) appears only on a loop with nothing to draw; a loop without children shows it in its "Empty loop" placeholder.
 
 **Request context.** When a source is request-dependent, its `fetch(ctx)` receives the originating page request on `ctx.request`:
 
@@ -775,13 +989,17 @@ At publish time (built-in, non-dynamic loops) `ctx.request` is `undefined` and t
 
 ### How a hole hydrates
 
-When a `base.loop` is bound to a `requestDependent` / `perVisitor` source, the publisher does NOT bake it. It emits a `<instatic-hole>` placeholder (`display: contents`, so it adds no wrapper box) and injects the ~1.1 KB hole runtime once per page (`/_instatic/hole-runtime.js?v=<publishVersion>` — versioned so a CMS update busts the cache). The runtime fetches each fragment from `/_instatic/hole/<nodeId>?v=<version>&u=<page-url>` — lazily via `IntersectionObserver` when the placeholder has visible skeleton content, eagerly on load otherwise — then swaps it in. It forwards the visitor's page path + query, and cookies ride along for `perVisitor` holes. Fully-static pages ship zero JS from the publisher.
+When a `base.loop` is bound to a `requestDependent` / `perVisitor` source, the publisher does NOT bake it. It emits a `<instatic-hole>` placeholder (`display: contents`, so it adds no wrapper box) and injects the ~1.1 KB hole runtime once per page (`/_instatic/hole-runtime.js?v=<contentHash>` — the hash of the runtime itself, so a CMS update busts the cache). The runtime fetches each fragment from `/_instatic/hole/<nodeId>?v=<snapshotHash>&u=<page-url>` — lazily via `IntersectionObserver` when the placeholder has visible skeleton content, eagerly on load otherwise — then swaps it in. It forwards the visitor's page path + query, and cookies ride along for `perVisitor` holes. Fully-static pages ship zero JS from the publisher.
 
 See [docs/features/publisher.md](publisher.md) for the full three-layer pipeline.
 
 ### Module JS on published pages — requires `frontend.assets`
 
-A plugin module's `render()` may return `js` (see `PluginRenderOutput`). It crosses the QuickJS boundary string-typed (non-strings are dropped by the VM normalizer) and is then gated host-side in `moduleAdapter.ts`: unless the plugin's **granted** permissions include `frontend.assets` — the same authority that already controls script tags via `frontend.assets[]` — the `js` is dropped with one `console.warn` per module. Enforcement always checks `grantedPermissions`, never the declared `permissions` array. With the grant, the JS is deduped per moduleId and served at `/_instatic/module-js/<moduleId>.js` on pages that use the module. Manifest format is unchanged.
+A plugin module's `render()` may return `js` (see `PluginRenderOutput`). It crosses the QuickJS boundary string-typed (non-strings are dropped by the VM normalizer) and is then gated host-side in `moduleAdapter.ts`: unless the plugin's **granted** permissions include `frontend.assets` — the same authority that already controls script tags via `frontend.assets[]` — the `js` is dropped with one `console.warn` per module. Enforcement always checks `grantedPermissions`, never the declared `permissions` array. With the grant, the JS is deduped per moduleId and served at `/_instatic/module-js/<moduleId>.js?v=<contentHash>` on pages that use the module. Manifest format is unchanged.
+
+### Site CSS for a module's own markup — `emittedClassNames`
+
+The publisher tree-shakes site class rules down to the classes nodes carry. A module's `render()` HTML is not a node, so site CSS written for it (`.commerce-checkout__total`, often imported with the site's stylesheets) would be pruned at publish. A module declares the classes its markup and frontend script use with `emittedClassNames` on `defineModule` (exact names or a `prefix*`, e.g. `['commerce-checkout*']`). An entry is a class name as written in `class="…"`: no leading dot, an ASCII CSS identifier (letters, digits, `_`, `-`, not starting with a digit or `--`), optionally ending in `*` to declare a prefix. The list crosses the QuickJS boundary with the rest of the module metadata; `moduleAdapter.ts` keeps well-formed entries (at most 500) and logs one `[plugin:<id>]` warning per module naming any it ignored (a bare `*`, `.dotted`, non-strings). The tree-shaker keeps every matching class rule while the module is placed on the site, and the canvas follows registry changes, so a pack that loads after the editor still gets its CSS. On published pages a changed declaration (plugin install, upgrade or removal) takes effect at the next publish, like the module's own CSS. Declaring a class only keeps CSS that exists; it never adds any.
 
 ### Frontend assets — requires `frontend.assets`
 
@@ -860,13 +1078,15 @@ await api.cms.settings.replace({ apiKey: 'new-value' })
 
 Settings are typed with the current manifest field kinds: `text`, `textarea`, `number`, `toggle`, `select`, `color`, `url`, and `password`. The host renders them automatically on the plugin admin page. Only string-typed settings (`text`, `textarea`, `password`, `url`, `color`, `select`) may be declared `secret: true` — the manifest parser rejects a secret toggle or number.
 
-Settings writes go live immediately. When an operator saves the admin form (or the plugin calls `settings.replace`), the host persists the record, refreshes its load-time cache, pushes the merged runtime values into the running VM's mirror (an `update-settings` worker message — a no-op when the plugin isn't loaded), and only then emits the `settings.changed` hook. `api.cms.settings.get(...)` therefore returns the new value without a plugin reload — including inside a `settings.changed` listener.
+Settings writes go live immediately. When an operator saves the admin form (or the plugin calls `settings.replace`), the host persists the record, refreshes its load-time cache, pushes the merged runtime values into the running VM's mirror (an `update-settings` worker message — a no-op when the plugin isn't loaded), and only then emits the `settings.changed` hook. If that push fails, the event is not sent (a listener would read the old values) and the failure is logged. `api.cms.settings.get(...)` therefore returns the new value without a plugin reload — including inside a `settings.changed` listener.
+
+`settings.changed` is delivered to the plugin that owns the settings and to no other plugin, and its payload is `{ pluginId }` with no setting values. A listener reads what it needs with `api.cms.settings.get(...)`. Another plugin that subscribes to the name hears nothing (pinned by `src/__tests__/server/pluginSettingsChangedOwnerOnly.test.ts` through two real workers).
 
 **Secrets are encrypted at rest.** A setting declared with `secret: true` never enters `installed_plugins.settings_json`. Both write paths — the admin settings PUT and the plugin's own `api.cms.settings.replace` — converge on one repository choke point (`setPluginSettings` in `server/repositories/plugins.ts`), which splits the record: secret fields are AES-256-GCM-encrypted with the process master key (`INSTATIC_SECRET_KEY` — the same key that protects AI provider credentials and TOTP MFA seeds; mandatory in production, dev fallback at `.tmp/secret.key`) and stored in the dedicated `plugin_secrets` table (`server/repositories/pluginSecrets.ts`), one row per `(plugin_id, setting_id)` with a fresh IV and the master key's fingerprint. Manifest-declared secret defaults are encrypted the same way at install time. Uninstall removes the rows via the FK cascade; upgrades preserve them (the seed is insert-if-absent, so a rotated secret survives the upgrade upsert).
 
-**Secrets never reach the browser — structurally.** Reads of the plugin row surface `''` for every secret field; browser-bound payloads (the plugins list, install/upgrade/enable/disable/restart responses, the settings GET/PUT responses, admin-page route snapshots via `usePluginSettings`, and editor-panel settings snapshots) project each secret field through `projectSecretSettings` (`server/handlers/cms/plugins/shared.ts`): `'***'` when an encrypted row exists, `''` when not. Only server-side plugin code running in the QuickJS worker reads the real value, via `api.cms.settings.get` / `getAll` — the worker mirror and the `settings.changed` hook payload are seeded from `server/plugins/settingsCache.ts`, the one sanctioned consumer of the decrypting `resolvePluginSecretsForRuntime` projection (gated by `plugin-secrets-never-leak.test.ts`). Editor-side and admin-app plugin code that needs a secret-derived capability must proxy through a plugin server route instead of reading the value directly.
+**Secrets never reach the browser — structurally.** Reads of the plugin row surface `''` for every secret field; browser-bound payloads (the plugins list, install/upgrade/enable/disable/restart responses, the settings GET/PUT responses, admin-page route snapshots via `usePluginSettings`, and editor-panel settings snapshots) project each secret field through `projectSecretSettings` (`server/handlers/cms/plugins/shared.ts`): `'***'` when an encrypted row exists, `''` when not. Only server-side plugin code running in the QuickJS worker reads the real value, via `api.cms.settings.get` / `getAll` — the worker mirror is seeded from `server/plugins/settingsCache.ts`, the one sanctioned consumer of the decrypting `resolvePluginSecretsForRuntime` projection. The decrypted record goes to the owning plugin's worker and nowhere else. `hookBus` enforces that for its own events at run time (see "Host-emitted events"); `plugin-secrets-never-leak.test.ts` adds two source scans as tripwires: no owner-only event name literal in an `.emit(` call, and, in a server file that calls a function returning the decrypted record, no use of `hookBus` beyond listener teardown, apart from `settingsSync.ts`'s one value-free `settings.changed`. The scans cannot see a record passed as an argument into another module. Editor-side and admin-app plugin code that needs a secret-derived capability must proxy through a plugin server route instead of reading the value directly.
 
-The settings form round-trips the mask: a PUT where a secret field still carries the `'***'` sentinel keeps the stored encrypted row, a PUT with a new string rotates it, and a PUT with an empty string deletes it (which also means a secret can never literally be `'***'`). The sentinel constant lives in `src/core/plugin-sdk/builders/settings.ts` (`SECRET_SETTING_MASK`); the persistence semantics live in `applyPluginSecretSettings` (`server/repositories/pluginSecrets.ts`).
+The settings form omits untouched optional secrets, including fields that were empty when the dialog opened. Both write paths preserve omitted optional secrets. For explicitly supplied values, a PUT where a secret field still carries the `'***'` sentinel keeps the stored encrypted row, a PUT with a new string rotates it, and a PUT with an empty string deletes it (which also means a secret can never literally be `'***'`). The sentinel constant lives in `src/core/plugin-sdk/builders/settings.ts` (`SECRET_SETTING_MASK`); the persistence semantics live in `applyPluginSecretSettings` (`server/repositories/pluginSecrets.ts`).
 
 **Master-key rotation.** If `INSTATIC_SECRET_KEY` changes, stored plugin secrets can no longer be decrypted. The host does not crash plugin load — the worker simply sees those fields empty, and the server logs a `[plugin:<id>]` re-entry notice. The settings GET reports the affected field ids in `secretsNeedingReentry`, and the settings dialog shows a warning prompting the operator to re-enter them. Re-saving a value heals the row under the new key.
 
@@ -983,13 +1203,29 @@ const { count } = await api.cms.content.republishAll()
 
 Tree mutation and replacement payloads are validated against the canonical `@core/page-tree` TypeBox schemas before host dispatch. `insertNode.node` must be a complete `PageNode`, and `replace(tree)` must receive a complete `NodeTree` with a valid `rootNodeId`, matching node-map keys, resolvable child IDs, and no reachable cycles.
 
-The host protocol names the per-table entry calls as `cms.content.entries.list`, `cms.content.entries.get`, `cms.content.entries.getBySlug`, `cms.content.entries.create`, `cms.content.entries.update`, `cms.content.entries.delete`, `cms.content.entries.publish`, `cms.content.entries.moveTable`, `cms.content.entries.createMany`, `cms.content.entries.updateMany`, and `cms.content.entries.deleteMany`. Tree calls dispatch as `cms.content.tree.read`, `cms.content.tree.mutate`, and `cms.content.tree.replace`; `getPublishedSnapshot(...)` dispatches as `cms.content.snapshot`.
+The host protocol names the per-table entry calls as `cms.content.entries.list`, `cms.content.entries.get`, `cms.content.entries.getBySlug`, `cms.content.entries.create`, `cms.content.entries.update`, `cms.content.entries.delete`, `cms.content.entries.publish`, `cms.content.entries.createMany`, `cms.content.entries.updateMany`, and `cms.content.entries.deleteMany`. Tree calls dispatch as `cms.content.tree.read`, `cms.content.tree.mutate`, and `cms.content.tree.replace`; `getPublishedSnapshot(...)` dispatches as `cms.content.snapshot`.
+
+**Which mode each call needs** (the permission granted and a `contentAccess` entry declaring it on that table; `pluginHasContentTableAccess` in `server/plugins/host/registry.ts`, the one check, always with the mode named):
+
+| Call | Needs |
+|---|---|
+| `tables.list`, `tables.get`, `search`, `table(slug).list/get/getBySlug`, `getPublishedSnapshot`, `tree(...).read` | `read`. `tables.list` and `search` leave out tables the plugin may not read; `tables.get` answers `null` both for a table that does not exist and for one it may not read |
+| `create`, `update`, `createMany`, `updateMany`, `tree(...).replace` | `write` |
+| `tree(...).mutate` | `read` and `write` |
+| `delete`, `deleteMany` | `delete` |
+| `publish` | `publish` |
+
+There is no call to move an entry to another table: a move changes which route an entry is live at and which access rule covers it, which is the owner's decision in the Content workspace, not something `write` grants.
+
+A per-table call gives one refusal for a table that does not exist and for one outside the plugin's grant (`tableFor` in `handlers/content.ts`), and `getPublishedSnapshot` answers `null` for an entry of a table the plugin may not read exactly as for an entry that does not exist: no call tells which tables or entries exist beyond the grant. A tree call decides access before it says anything about the entry or the field: a missing entry, a missing or non-tree field and a table outside the plugin's grant get one and the same refusal. A slug that is already taken in the table is reported as that (`The slug "…" is already used in table "…".`), never as the database's own message.
+
+**What a write is answered with.** `create`, `update`, `publish` and their `*Many` forms return the entry. A plugin that may write (or publish) a table without `read` on it gets the entry with `cells: {}` and `authorUserId: null`: its id, slug, status and timestamps, and none of its cells, neither the ones already stored nor what other plugins' filters made of the ones it sent. `tree.mutate` addresses existing nodes and returns the tree, so it needs `read` as well as `write`; `tree.replace` needs only `write`.
 
 `publish`, `delete` and `deleteMany` keep the baked publish slot in step, exactly as the Content workspace does: the entry's own page is written or removed, and baked pages that list its table through a loop are refreshed. See [publisher.md](publisher.md) → "Publishing one row, and the pages that list it".
 
 #### Content events
 
-Three event channels fire alongside every content write. Plugins use `actor` to skip their own writes (avoid feedback loops):
+Three event channels fire alongside every content write. A plugin hears them for the tables its `contentAccess` lets it read (see "CMS hooks"). Plugins use `actor` to skip their own writes (avoid feedback loops):
 
 Successful CMS-native public form submissions emit `content.entry.created` with `{ kind: 'system' }`, so notification and automation plugins observe them through the same channel as other row creation.
 
@@ -1000,7 +1236,7 @@ api.cms.hooks.on('content.entry.updated', async ({ tableSlug, entryId, changedFi
 })
 ```
 
-Filter that runs before persistence — validate, normalize, auto-fill:
+Filter that runs before persistence — validate, normalize, auto-fill. It needs `read` and `write` on the table (here, a `contentAccess` entry for `pages`), and runs for no table the plugin lacks them on:
 
 ```js
 api.cms.hooks.filter('content.entry.cells', (cells, { tableSlug, entryId, actor }) => {
@@ -1089,6 +1325,8 @@ api.cms.media.registerStorageAdapter({
 
 Writes are two-phase. The adapter returns a signed upload plan from `beginWrite`; the **host** streams the bytes to the plan URLs; then the adapter confirms with `finalizeWrite`. The plan URLs are plugin-controlled, so the host streams them through the same DNS-pinned SSRF guard it uses for adapter reads — internal addresses are refused and every redirect hop is re-validated, so `media.storage.adapter` cannot be used as `network.outbound` reach. There is no host allowlist on either side: an object-store endpoint is an arbitrary operator-chosen public host. Media bytes do not cross the QuickJS boundary for ordinary writes, which keeps large uploads out of the VM heap. `servingMode` controls reads: `public-url` emits the adapter URL directly, `signed-redirect` lets the host 302 to a short-lived URL, and `proxy` streams chunks through the host via `readStream`.
 
+The `MediaStorageAdapter` type also has an optional `move({ from, to })`, which the host uses to keep a replaced asset's URL (see [media.md](media.md) → "Replace file"). Only the built-in local-disk adapter implements it. The QuickJS bridge does not forward it, so a plugin adapter cannot offer it yet, and an asset stored on one gets a new URL when its file is replaced.
+
 #### URL transformers — requires `media.url.transform`
 
 URL transformers are pure path rewriters. They run wherever the renderer materializes a media URL: publisher, editor preview, and admin media views. Returning `null` passes the URL to the next transformer unchanged.
@@ -1114,7 +1352,16 @@ api.cms.media.registerVariantDelegate({
 })
 ```
 
-Storage adapter and variant delegate ids must be namespaced under the plugin id (`<pluginId>.<rest>`). Registration is host-side state; re-registering the same id on re-activation replaces the previous definition.
+Storage adapter and variant delegate ids must be namespaced under the plugin id (`<pluginId>.<rest>`). Registration is host-side state; re-registering the same id on re-activation replaces the previous definition. See "Plugin ids and namespaces" for who owns an id.
+
+### Plugin ids and namespaces
+
+Everything a plugin registers under a name of its own is namespaced by its id: loop sources, media storage adapters and variant delegates, schedules, canvas modules, editor panels and overlays, palette providers, dashboard widgets, mail template keys (`<pluginId>.<name>`), pack classes and layouts (`<pluginId>/<name>`), and emitted events (`plugin.<pluginId>.<name>`). Most of those checks are "starts with my id", which only settles ownership if no plugin id is a dotted prefix of another.
+
+- **A pack writes rows only under its own ids.** Pack pages, Visual Components and layouts are stored as rows under the ids the pack names, and a re-sync replaces them, so `parsePluginPack` (`server/plugins/pack.ts`) refuses any such id that is not `<pluginId>/<name>` or `<pluginId>.<name>` (`definePlugin` refuses the same at build time). A pack can therefore never name a page, component or layout the owner made or another plugin installed, at install, upgrade or re-sync. Separators, in one place: layouts take the slash form only (the editor groups them by it), `definePlugin` requires the slash form for Visual Components, and the host accepts either form for pages, components and classes. One rule decides ownership for all four kinds (`isPackIdInPluginNamespace` and the pack pre-flight): an id with a `/` must have exactly the plugin id before its first `/`, and a dot-form id must belong to no other installed plugin with a longer matching id. The whole pack is checked before anything is written (an id in another table, a slug already taken in the table, the same slug twice in the pack), so a pack is installed or it is not, and the refusal is a pack error, never a database message. The site owner controls page head settings. A pack cannot set them on install, and re-sync preserves both the head settings and access rule on each existing page. A pack page the owner deleted comes back on re-sync as a draft, with whatever access rule the pack itself carries: the owner's earlier rule went with the deleted page.
+- **Nested ids cannot be installed side by side.** Installing `acme.vault.x` next to `acme.vault` (or the reverse) is refused with a message naming the other plugin (`assertNoNestedPluginId` in `server/plugins/nestedPluginIds.ts`, checked against the installed plugins, enabled or not). The check runs inside the transaction that writes the plugin row, and those writes run one at a time per server process, so two installs arriving together cannot both pass. Several server instances sharing one Postgres database are not serialised against each other; a pair that slipped through there is treated like a pair from before the rule. That one rule is what keeps every prefix check above unambiguous; they are not each hardened separately.
+- **A site that already has such a pair keeps booting.** `activateInstalledServerPlugins` logs a `[plugins] installed plugin ids nest: …` warning naming both, and re-installing or upgrading either is still allowed.
+- **Where a wrong owner would matter most, ownership is also checked exactly** (`src/core/plugins/namespaceOwnership.ts`: an id belongs to the plugin whose id is its longest dotted prefix, among installed and loaded plugins): registering a loop source, a media storage adapter or a variant delegate, and emitting an event. The media registries record who registered each id, so unloading a plugin removes only its own.
 
 ### Outbound HTTP — requires `network.outbound` + `networkAllowedHosts`
 
@@ -1178,7 +1425,7 @@ independent layers that agree on that single authority:
 
 Both the VM layer and the host layer drive from the same `TARGET_PERMISSIONS` map in `server/plugins/protocol/targets.ts`. This single table is the source of truth for which permission each RPC target requires — the VM and host can never silently assert different permissions for the same target.
 
-Targets intentionally absent from `TARGET_PERMISSIONS` require no permission and are explicitly ungated: `cms.settings.replace` (any active plugin may update its own settings), `network.abort` (no active id without `network.outbound`), `crypto.digest` and `crypto.signHmac` (pure computation, no I/O — same model as `Math`/`JSON`), and `cms.site.publicUrl` (the site's public address). Two conditional checks that a static map cannot express remain in their handlers: `cms.routes.register` with `access.kind === 'public'` additionally requires `cms.routes.public` and with `access.kind === 'member'` requires `members.read`, `cms.hooks.on` for a `member.*` event requires `members.read`, `cms.members.invite` with tags requires `members.tags`, and every `cms.content.*` handler additionally calls `assertContentTableAccess` for the per-table manifest allowlist.
+Targets intentionally absent from `TARGET_PERMISSIONS` require no permission and are explicitly ungated: `cms.settings.replace` (any active plugin may update its own settings), `network.abort` (no active id without `network.outbound`), `crypto.digest` and `crypto.signHmac` (pure computation, no I/O — same model as `Math`/`JSON`), `cms.site.publicUrl` (the site's public address), and `cms.rateLimit.take` (the plugin's own in-memory counters). Two conditional checks that a static map cannot express remain in their handlers: `cms.routes.register` with `access.kind === 'public'` additionally requires `cms.routes.public` and with `access.kind === 'member'` requires `members.read`, `cms.hooks.on` and `cms.hooks.filter` check the name against the host hook rules (`server/plugins/protocol/hookRules.ts`: `member.*` needs `members.read`, entry events and the cells filter need content access; see "CMS hooks"), `cms.members.invite` and `cms.members.ensure` with tags require `members.tags`, `cms.members.ensure` also requires `members.read` (its answer is the member's record), and every `cms.content.*` handler additionally calls `pluginHasContentTableAccess` for the per-table manifest allowlist.
 
 The VM-side check throws **synchronously** inside the sandbox, so a plugin that
 declares a permission it was denied is rejected before any host dispatch is even
@@ -1203,11 +1450,12 @@ Risk levels:
 | `cms.routes`                | Server               | High      | Register authenticated backend routes                                   |
 | `cms.routes.public`         | Server               | Dangerous | Register anonymously-callable routes; requires `cms.routes` too          |
 | `members.read`              | Server               | High      | See the signed-in member on its routes and per-visitor loop sources, register member routes, look members up, hear member events |
-| `members.write`             | Server               | High      | Invite site members                                                      |
+| `members.write`             | Server               | High      | Create site members (by invitation, or directly with no email) and check whether the site can email them |
 | `members.tags`              | Server               | Dangerous | Grant and withdraw member access tags (what a member may open)           |
+| `visitors.ip`               | Server               | High      | Receive callers' IP addresses on its routes (`ctx.ip`, `ctx.ipKey`); without it both are null |
 | `mail.send`                 | Server               | High      | Send the plugin's own email templates to site members                    |
 | `mail.send.external`        | Server               | Dangerous | Send the plugin's own email templates to any address                     |
-| `cms.hooks`                 | Server               | High      | Listen to CMS events / filter values                                    |
+| `cms.hooks`                 | Server               | High      | Use the hook bus: publish events, filter public HTML. Guarded events and filters also need the permission that guards their data |
 | `cms.schedule`              | Server               | High      | Register cadence-driven handlers                                        |
 | `cms.content.read`          | Server               | Low       | List / read entries; read trees; search; published snapshots             |
 | `cms.content.write`         | Server               | High      | Create / update entries; mutate trees; move between tables               |
@@ -1215,9 +1463,10 @@ Risk levels:
 | `cms.content.delete`        | Server               | High      | Soft-delete entries                                                      |
 | `cms.content.tables.manage` | Server               | Dangerous | Create user-managed tables                                               |
 | `editor.toolbar`            | Editor               | Medium    | Add toolbar buttons                                                     |
-| `editor.commands`           | Editor               | Medium    | Register editor commands + Spotlight palette commands / providers       |
+| `editor.commands`           | Editor               | Medium    | Register editor commands and Spotlight providers. Commands with `showInSiteDock: true` also appear as icon actions in the editable Site dock when their workspace includes Site. Commands with arguments or destructive confirmation use Spotlight. |
 | `editor.store.read`         | Editor               | Medium    | Read editor store state                                                 |
 | `editor.store.write`        | Editor               | High      | Mutate editor store state through a host transaction                    |
+| `editor.fragments`          | Editor               | High      | Insert site fragments into the open document (may add classes, tokens, components, media and data tables) and apply themes (replace the site's design variables) |
 | `editor.canvas`             | Editor               | High      | Register canvas overlay React components                                |
 | `editor.panels`             | Editor               | Medium    | Register left-sidebar panels. Use `definePluginPanel({ id, label, iconName, accent? })` from the SDK — `accent` pins a specific rail tint; omit it to let the host derive one automatically from the panel identity. |
 | `modules.register`          | Editor / manifest    | High      | Ship new modules to the canvas module library                           |
@@ -1489,6 +1738,7 @@ export default definePlugin({
   - `src/__tests__/architecture/plugin-host-ui-runtime-parity.test.ts`
   - `src/__tests__/architecture/plugin-schedule-invariants.test.ts`
   - `src/__tests__/architecture/plugin-secrets-never-leak.test.ts`
+  - `src/__tests__/architecture/plugin-hook-rules.test.ts`
   - `src/__tests__/architecture/no-plugin-tab-shells.test.ts`
   - `src/__tests__/architecture/sandbox-crypto-bridge.test.ts`
   - `src/__tests__/architecture/plugin-bootstrap-fresh.test.ts` — generated bootstrap artifacts match source; fails if `bun run bootstrap:sync` is needed
@@ -1501,6 +1751,9 @@ export default definePlugin({
   - `src/__tests__/plugins/pluginBinaryIo.test.ts` — host-side byte safety: wire codec round-trips, binary fetch bodies, multipart file fields, binary route responses
   - `src/__tests__/plugins/pluginDashboardWidgets.test.ts` — dashboard widget registration surface
   - `src/__tests__/plugins/pluginSettings.test.ts` — settings rendering and persistence behavior
+  - `src/__tests__/server/pluginSettingsChangedOwnerOnly.test.ts` — `settings.changed` reaches only the owning plugin and carries no values (two real workers, admin PUT and `settings.replace`)
+  - `src/__tests__/server/pluginHookPermissions.test.ts` — hooks and filters held to granted permissions and `contentAccess` (three real workers: registration refusals, per-table cells filter and entry events, previews kept from HTML filters)
+  - `src/__tests__/server/pluginNamespaceOwnership.test.ts` — loop source and media adapter ids belong to the longest matching plugin id (two real workers with nested ids)
   - `src/__tests__/publisher/frontendInjections.test.ts` — frontend asset tag injection and CSP rewriting
   - `src/__tests__/server/pluginMediaAdapterBoundary.test.ts` — media adapter RPC boundary
   - `src/__tests__/server/pluginVmBinaryIo.test.ts` — VM-side byte safety: fetch `arrayBuffer()`/`text()`/`json()` decoding, binary request bodies, unsupported-body TypeError, route file facades + binary `__response`
@@ -1510,3 +1763,9 @@ export default definePlugin({
   - `src/__tests__/server/pluginVmDeadlines.test.ts` — hang hardening: top-level loops abort at load, overlapping evals keep their deadlines, runaway timer callbacks are interrupted, VM stacks survive with the `plugin:<id>` filename
   - `src/__tests__/server/pluginWorkerRpcTimeout.test.ts` — host-side RPC timeout: wedged workers are reset through the crash machinery instead of hanging callers
   - `src/admin/pages/plugins/utils/pluginEventStream.test.ts` — SSE frame validation: well-formed events dispatched, unknown-shape frames dropped with `console.warn`
+
+### Signed plugin updates
+
+A plugin opts into discovery by including a raw Ed25519 public key (32 bytes, base64) in `updatePublicKey`. Its authenticated admin runtime route `GET /updates/check` returns a status of `current`, `denied`, `disconnected`, or `available`. For an available update include a newer semantic version, release notes, an HTTPS URL on a declared network host, and a base64 Ed25519 signature over the ZIP bytes. Restrict this route to plugin installers. Generate download credentials server-side.
+
+Plugins checks for updates when the card is displayed. Selecting an available version refreshes the download offer, verifies it with the installed key and opens the standard installer review. The operator reviews any added permissions before installation. A plugin installed without a publisher key needs one manual signed-package installation to enable discovery.

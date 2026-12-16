@@ -34,6 +34,7 @@ import {
   listDataTablesWithCounts,
   softDeleteDataTable,
   updateDataTable,
+  appendDataTableFields,
   createDataRow,
   getDataRowBySlug,
   nextFreeDataRowSlug,
@@ -70,11 +71,12 @@ import {
   assertSystemTableUpdateAllowed,
   protectedBuiltInCreateCellKey,
 } from '@core/data/systemTableGuard'
-import { requireStepUp } from '../../../auth/authz'
+import { requireStepUp, userHasCapability } from '../../../auth/authz'
+import { newPageStructuralCells } from '../../../writePolicy/pageStructuralCells'
 import { isMainScope, MAIN_SCOPE, type BranchScope } from '../../../branches/scope'
 import { isGrantableMemberTag, PUBLIC_ACCESS } from '@core/members'
 import { getTableAccess } from '../../../repositories/data/tableAccess'
-import { setTableAccess } from '../../../publish/tableAccess'
+import { routeVisibilityChanged, setTableAccess } from '../../../publish/tableAccess'
 import { physicalId } from '@core/branches'
 
 // ---------------------------------------------------------------------------
@@ -251,6 +253,7 @@ async function handleTableItem(
   db: DbClient,
   scope: BranchScope,
   tableId: string,
+  uploadsDir: string | undefined,
 ): Promise<Response> {
   // GET = schema read (Data workspace OR loop pickers in site editor).
   if (req.method === 'GET') {
@@ -281,6 +284,20 @@ async function handleTableItem(
     const body = await readValidatedBody(req, TablePatchBodySchema)
     if (!body) return badRequest('Invalid table payload')
 
+    if (body.appendFields !== undefined) {
+      if (Object.keys(body).length !== 1) {
+        return badRequest('Provide only the fields to append')
+      }
+      const fields = normalizeDataTableFields(body.appendFields)
+      if (table.system && fields.some(field => field.builtIn)) {
+        return badRequest('System tables cannot add built-in fields')
+      }
+      const updated = await appendDataTableFields(db, scope, tableId, fields, user.id)
+      if (!updated) return jsonResponse({ error: 'Table not found' }, { status: 404 })
+      await recordTableAuditEvent(db, user, req, 'data.table.update', updated)
+      return jsonResponse({ table: updated })
+    }
+
     const update = buildTablePatch(body, user.id)
     if ('error' in update) return badRequest(update.error)
 
@@ -290,6 +307,11 @@ async function handleTableItem(
 
     const updated = await updateDataTable(db, scope, tableId, update)
     if (!updated) return jsonResponse({ error: 'Table not found' }, { status: 404 })
+    // Where the table's entries are served, and under which name its rule is
+    // indexed, just changed: nothing cached for the old shape may be served.
+    if (isMainScope(scope) && (updated.routeBase !== table.routeBase || updated.slug !== table.slug)) {
+      await routeVisibilityChanged(uploadsDir)
+    }
     await recordTableAuditEvent(db, user, req, 'data.table.update', updated)
     return jsonResponse({ table: updated })
   }
@@ -297,6 +319,7 @@ async function handleTableItem(
   if (req.method === 'DELETE') {
     const deleted = await softDeleteDataTable(db, scope, tableId, user.id)
     if (!deleted) return jsonResponse({ error: 'Table cannot be deleted' }, { status: 409 })
+    if (isMainScope(scope)) await routeVisibilityChanged(uploadsDir)
     await recordTableAuditEvent(db, user, req, 'data.table.delete', deleted)
     return jsonResponse({ table: deleted })
   }
@@ -378,10 +401,13 @@ async function handleTableRows(
     // plugins can validate / normalize / auto-fill cells — the same shared
     // helper the plugin `cms.content.*` surface applies.
     let cells = await applyContentEntryCellsFilter(body.cells ?? {}, {
-      tableSlug: table.slug,
+      scope,
+      table,
       entryId: 'new',
       actor: { kind: 'user', userId: user.id },
     })
+    // Head settings on a new page need the same right as changing them later.
+    cells = newPageStructuralCells(tableId, cells, userHasCapability(user, 'site.structure.edit'))
     let slug = slugForTable(table, cells)
 
     // A slug collision is an ordinary, recoverable authoring conflict, but the
@@ -514,7 +540,7 @@ export async function handleDataTableRoutes(
 
   const itemMatch = pathname.match(TABLE_ITEM_PATTERN)
   if (itemMatch) {
-    return handleTableItem(req, db, scope, decodeURIComponent(itemMatch[1]))
+    return handleTableItem(req, db, scope, decodeURIComponent(itemMatch[1]), options.uploadsDir)
   }
 
   return null

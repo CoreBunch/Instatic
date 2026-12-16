@@ -8,11 +8,17 @@
  *
  * Storage is a `Map<key, number[]>` of attempt timestamps. Old entries fall
  * out of the window lazily on each access; `consume()` additionally runs an
- * opportunistic full prune — every `PRUNE_INTERVAL` calls, or as soon as the
- * map exceeds `PRUNE_SIZE_THRESHOLD` keys — so attacker-controlled
- * `(ip, email)` keys that go quiet cannot grow the map unbounded in a
- * long-lived process. The common path stays allocation-free: one counter
- * bump and a size check.
+ * opportunistic full prune — every `PRUNE_INTERVAL` calls, or once the map
+ * grows past a size mark — so attacker-controlled `(ip, email)` keys that go
+ * quiet cannot grow the map unbounded in a long-lived process. The mark
+ * starts at `PRUNE_SIZE_THRESHOLD` and is reset after each sweep to twice the
+ * keys still live, so a map that holds many live keys is swept once per
+ * doubling, not on every call. The common path stays allocation-free: one
+ * counter bump and a size check.
+ *
+ * Every accepted attempt is a timestamp, so this suits small limits (sign-in,
+ * email sends). Plugin counters with large limits use the fixed-size
+ * `PluginRateLimitStore` (`server/plugins/host/pluginRateLimit.ts`).
  *
  * Why in-memory instead of Redis or a DB table?
  *   - The CMS deploys as a single Bun process (the SQLite trade-off applies
@@ -45,12 +51,14 @@ interface RateLimiterOptions {
 export class RateLimiter {
   /** `consume()` calls between opportunistic prune sweeps. */
   static readonly PRUNE_INTERVAL = 1024
-  /** Bucket count that forces a prune sweep on the next `consume()`. */
+  /** Bucket count that first forces a prune sweep on the next `consume()`. */
   static readonly PRUNE_SIZE_THRESHOLD = 4096
 
   private readonly buckets = new Map<string, Bucket>()
   private readonly options: RateLimiterOptions
   private callsSincePrune = 0
+  /** Size past which the next `consume()` sweeps; moves after every sweep. */
+  private pruneAtSize = RateLimiter.PRUNE_SIZE_THRESHOLD
 
   constructor(options: RateLimiterOptions) {
     if (options.limit < 1) throw new Error('RateLimiter: limit must be >= 1')
@@ -73,11 +81,7 @@ export class RateLimiter {
     // deleted. Pruning only drops fully-aged-out attempts, which the
     // per-bucket filter below ignores anyway — limit decisions are unchanged.
     this.callsSincePrune += 1
-    if (
-      this.callsSincePrune >= RateLimiter.PRUNE_INTERVAL ||
-      this.buckets.size > RateLimiter.PRUNE_SIZE_THRESHOLD
-    ) {
-      this.callsSincePrune = 0
+    if (this.callsSincePrune >= RateLimiter.PRUNE_INTERVAL || this.buckets.size > this.pruneAtSize) {
       this.prune(now)
     }
 
@@ -152,6 +156,10 @@ export class RateLimiter {
       bucket.attempts = bucket.attempts.filter((t) => t > cutoff)
       if (bucket.attempts.length === 0) this.buckets.delete(key)
     }
+    // Live keys survive a sweep; sweeping again before they double would
+    // only walk them again for nothing.
+    this.callsSincePrune = 0
+    this.pruneAtSize = Math.max(RateLimiter.PRUNE_SIZE_THRESHOLD, this.buckets.size * 2)
   }
 
   /** Diagnostics — number of unique keys currently tracked. */
@@ -200,4 +208,24 @@ export const loginPerIpRateLimit = new RateLimiter({
 export const mfaRateLimit = new RateLimiter({
   limit: 10,
   windowMs: 10 * 60 * 1000,
+})
+
+/**
+ * Password reset requests per email address typed, from any IP: 3 an hour.
+ * Each accepted request for a real account sends an email, so this is what
+ * keeps the form from being used to flood someone's inbox.
+ */
+export const passwordResetRateLimit = new RateLimiter({
+  limit: 3,
+  windowMs: 60 * 60 * 1000,
+})
+
+/**
+ * Password reset traffic per IP: requests, link checks and new passwords
+ * together, 20 an hour. Stops one address walking through many emails or
+ * guessing at tokens.
+ */
+export const passwordResetPerIpRateLimit = new RateLimiter({
+  limit: 20,
+  windowMs: 60 * 60 * 1000,
 })

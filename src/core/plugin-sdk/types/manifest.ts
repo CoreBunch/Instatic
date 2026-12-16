@@ -40,6 +40,14 @@ export interface PluginAuthorMetadata {
 // by the host at install time
 // ---------------------------------------------------------------------------
 
+/** One thing an app may be allowed to do through a plugin. See `PluginManifest.appScopes`. */
+export interface PluginAppScope {
+  /** Lowercase kebab-case, unique within the plugin: `read`, `manage-licenses`. */
+  name: string
+  /** What it lets the app do, as a member reads it: "See your purchases and plan". */
+  description: string
+}
+
 export interface PluginManifest {
   id: string
   name: string
@@ -61,6 +69,21 @@ export interface PluginManifest {
   /** Optional Visual Component / template / class pack. */
   pack?: PluginPackManifest
   /**
+   * What an app a site member signed in to may be allowed to do through
+   * this plugin. Each entry becomes the app scope `plugin:<id>:<name>`,
+   * which the site owner can give an app and the member sees, in
+   * `description`'s words, before allowing it. A member route accepts an app
+   * token only when it names one of these (`routes.member.get(path,
+   * { app: { scope } }, handler)`). Requires the `members.read` permission.
+   */
+  appScopes?: PluginAppScope[]
+  /**
+   * The plugin adds a section to a member's data export
+   * (`api.cms.members.exportProvider`). Declared so the export can name the
+   * plugin even while it is not running. Requires `members.read`.
+   */
+  memberDataExport?: boolean
+  /**
    * Declarative frontend tag list — scripts, styles, meta, link, and shared
    * host-runtime references that the host injects into every published page
    * on behalf of this plugin. Requires the `frontend.assets` permission. See
@@ -80,6 +103,8 @@ export interface PluginManifest {
   /** SPDX license identifier (e.g. `MIT`, `Apache-2.0`). */
   license?: string
   /** Marketing / docs URL. */
+  /** Raw Ed25519 public key for signed package updates, encoded as base64. */
+  updatePublicKey?: string
   homepage?: string
   /** Source repository URL. */
   repository?: string

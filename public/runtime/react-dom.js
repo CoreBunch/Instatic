@@ -6,7 +6,7 @@
  *
  * Mirrors `react.js`: the host's main bundle exposes its react-dom on
  * `globalThis.__instatic.ReactDOM`; this file re-exports the named
- * API for plugin code that needs portals or `flushSync`. Plugins should
+ * API (portals, `flushSync`, resource hints, form hooks). Plugins should
  * NOT need `createRoot` — the host already controls the React root.
  */
 const G = globalThis.__instatic?.ReactDOM
@@ -18,5 +18,15 @@ if (!G) {
 
 export const createPortal = G.createPortal
 export const flushSync = G.flushSync
+export const preconnect = G.preconnect
+export const prefetchDNS = G.prefetchDNS
+export const preinit = G.preinit
+export const preinitModule = G.preinitModule
+export const preload = G.preload
+export const preloadModule = G.preloadModule
+export const requestFormReset = G.requestFormReset
+export const unstable_batchedUpdates = G.unstable_batchedUpdates
+export const useFormState = G.useFormState
+export const useFormStatus = G.useFormStatus
 export const version = G.version
 export default G

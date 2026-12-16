@@ -20,6 +20,7 @@ import type {
   CmsPluginsPayload,
   InstalledPlugin,
   PluginManifest,
+  PluginAppScope,
   PluginFrontendOrigins,
   PluginMailTemplateDeclaration,
   PluginPermission,
@@ -63,6 +64,12 @@ interface PendingInstall {
    * value so an upgrade adding new external hosts shows them as "New".
    */
   previousNetworkAllowedHosts?: string[]
+  /**
+   * `appScopes` from the manifest of the existing install. The dialog diffs
+   * it against the new manifest's, since a scope that is removed or
+   * reworded is withdrawn from apps and members at the update.
+   */
+  previousAppScopes?: PluginAppScope[]
   /** `frontend.origins` from the existing install, diffed the same way. */
   previousFrontendOrigins?: PluginFrontendOrigins
   /** `mail.templates` from the existing install: an added or reworded email is flagged. */
@@ -115,6 +122,7 @@ interface PluginsWorkspaceVM extends WorkspaceLoadState {
   // Async actions.
   loadPlugins: () => Promise<void>
   handleUpload: (event: ChangeEvent<HTMLInputElement>) => Promise<void>
+  reviewFile: (file: File, expected?: { id: string; version: string }) => Promise<void>
   installPendingPlugin: (
     pending: PendingInstall,
     grantedPermissions?: PluginPermission[],
@@ -298,8 +306,10 @@ export function usePluginsWorkspace(): PluginsWorkspaceVM {
   async function handleUpload(event: ChangeEvent<HTMLInputElement>): Promise<void> {
     const file = event.currentTarget.files?.[0]
     event.currentTarget.value = ''
-    if (!file) return
+    if (file) await reviewFile(file)
+  }
 
+  async function reviewFile(file: File, expected?: { id: string; version: string }) {
     setUploading(true)
     setError(null)
     try {
@@ -307,6 +317,10 @@ export function usePluginsWorkspace(): PluginsWorkspaceVM {
       const manifest = isZip
         ? await inspectCmsPluginPackage(file)
         : parsePluginManifest(JSON.parse(await file.text()))
+
+      if (expected && (expected.id !== manifest.id || expected.version !== manifest.version)) {
+        throw new Error('The update package does not match the offered plugin and version.')
+      }
 
       // Detect upgrade vs. reinstall vs. fresh install client-side so the
       // confirmation dialog can say which one is about to happen. The server
@@ -336,6 +350,9 @@ export function usePluginsWorkspace(): PluginsWorkspaceVM {
         previouslyGrantedPermissions,
         ...(previousNetworkAllowedHosts !== undefined
           ? { previousNetworkAllowedHosts }
+          : {}),
+        ...(existing?.manifest.appScopes !== undefined
+          ? { previousAppScopes: existing.manifest.appScopes }
           : {}),
         ...(previousFrontendOrigins !== undefined ? { previousFrontendOrigins } : {}),
         ...(existing ? { previousMailTemplates: existing.manifest.mail?.templates ?? [] } : {}),
@@ -485,6 +502,7 @@ export function usePluginsWorkspace(): PluginsWorkspaceVM {
     setRemoveFailure,
     loadPlugins,
     handleUpload,
+    reviewFile,
     installPendingPlugin,
     togglePlugin,
     restartPlugin,
