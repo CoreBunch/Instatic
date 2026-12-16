@@ -11,7 +11,28 @@ import {
   generateFrameworkUtilityClasses,
 } from '@core/framework'
 import { classKindSelector, type StyleRule } from '@core/page-tree'
-import { treeShakeStyleRulesBySignature, type RenderResolvedMedia } from '@core/publisher'
+import { PUBLISHER_LAYERED_RESET_CSS, treeShakeStyleRulesBySignature, type RenderResolvedMedia } from '@core/publisher'
+import { generateFrameworkColorUtilityClasses } from '@core/framework'
+
+const layerColors = {
+  tokens: [
+    {
+      id: 'primary-token',
+      category: 'Brand',
+      slug: 'primary',
+      lightValue: 'hsla(238, 100%, 62%, 1)',
+      darkValue: 'hsla(238, 100%, 42%, 1)',
+      darkModeEnabled: false,
+      generateUtilities: { text: true, background: false, border: false, fill: false },
+      generateTransparent: false,
+      generateShades: { enabled: false, count: 0 },
+      generateTints: { enabled: false, count: 0 },
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ],
+}
 
 function makeClass(
   id: string,
@@ -126,6 +147,23 @@ describe('generateCanvasClassCSS', () => {
     expect(ruleAt).toBeGreaterThan(-1)
     // Nothing re-opens a baseline layer after the class rules begin.
     expect(css.slice(ruleAt)).not.toContain('@layer instatic-')
+  })
+
+  it('starts with the same layered reset a published page ships', () => {
+    // One definition for both surfaces: if they drift, the preview lies.
+    expect(generateCanvasClassCSS({}, []).startsWith(PUBLISHER_LAYERED_RESET_CSS)).toBe(true)
+  })
+
+  it('layers framework tokens but not the utility classes an author applies', () => {
+    const utilities = generateFrameworkColorUtilityClasses(layerColors)
+    const css = generateCanvasClassCSS(utilities, [], [], layerColors)
+    const layerStart = css.indexOf('@layer instatic-framework {')
+    const layerEnd = css.indexOf('\n}\n', layerStart)
+    expect(layerStart).toBeGreaterThan(-1)
+    expect(css.slice(layerStart, layerEnd)).toContain('--primary:')
+    const utilityAt = css.indexOf('.text-primary')
+    expect(utilityAt).toBeGreaterThan(layerEnd)
+    expect(css.slice(layerEnd)).not.toContain('@layer')
   })
 
   it('uses the viewport context media query for canvas breakpoint styles', () => {

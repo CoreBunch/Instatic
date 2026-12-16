@@ -356,15 +356,39 @@ describe('buildSiteCssBundle', () => {
       expect(order).toBeLessThan(reset.content.indexOf('@layer instatic-reset {'))
     })
 
-    it('wraps reset and framework in the baseline layers', () => {
-      const site = makeSite()
-      site.pages = [makePage({ root: { moduleId: 'base.text', props: { text: 'Hi' } } })]
+    it('layers the reset and the framework tokens, and nothing an author placed', () => {
+      const textClassId = frameworkColorClassId('primary-token', 'base', 'text')
+      const site = makeSite({
+        settings: { ...makeSite().settings, framework: { colors: colorFramework } },
+        classes: generateFrameworkColorUtilityClasses(colorFramework),
+        pages: [makePage({ root: { moduleId: 'base.text', props: { text: 'Hi' }, classIds: [textClassId] } })],
+      })
 
       const { reset, framework } = buildSiteCssBundle(site, registry)
       expect(reset.content).toContain('@layer instatic-reset {')
-      expect(framework.content).toContain('@layer instatic-framework {')
-      // Module CSS travels inside the framework bundle, so it is layered too.
-      expect(framework.content).toContain('h1 { color: black; }')
+
+      const layerStart = framework.content.indexOf('@layer instatic-framework {')
+      expect(layerStart).toBe(0)
+      // The layer block closes on its own line; everything after it is unlayered.
+      const layerEnd = framework.content.indexOf('\n}\n', layerStart)
+      const layered = framework.content.slice(layerStart, layerEnd)
+      const unlayered = framework.content.slice(layerEnd)
+      expect(layered).toContain('--primary:')
+      // A utility class was applied to a node by hand, and module CSS holds a
+      // placed module together: both must keep beating a layered import.
+      expect(layered).not.toContain('.text-primary')
+      expect(unlayered).toContain('.text-primary')
+      expect(layered).not.toContain('h1 { color: black; }')
+      expect(unlayered).toContain('h1 { color: black; }')
+      expect(unlayered).not.toContain('@layer')
+    })
+
+    it('ships no framework file for a site without a framework or module CSS', () => {
+      // An empty layer block would turn an empty file into a pointless request.
+      const plain = makeRegistry({ 'base.text': makeModule('base.text', { render: () => ({ html: '<p>Hi</p>' }) }) })
+      const site = makeSite()
+      site.pages = [makePage({ root: { moduleId: 'base.text', props: { text: 'Hi' } } })]
+      expect(buildSiteCssBundle(site, plain).framework.content).toBe('')
     })
 
     it('leaves author-authored class CSS unlayered so it still wins', () => {

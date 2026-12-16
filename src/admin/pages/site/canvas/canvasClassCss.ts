@@ -1,7 +1,8 @@
 import {
   createStyleRuleCssEmitter,
   generateClassCSS,
-  PUBLISHER_RESET_CSS,
+  PUBLISHER_LAYERED_RESET_CSS,
+  inFrameworkLayer,
   type ViewportContext,
   type ResponsiveCssOptions,
 } from '@core/publisher'
@@ -34,46 +35,32 @@ function buildCanvasClassCSS(
 ): string {
   const blocks: string[] = []
 
-  // Baseline layer order, mirroring the published bundle (see
-  // `server/publish/siteCssBundle.ts`). Everything this function returns is
-  // wrapped in `@layer user-authored` by ClassStyleInjector, and the imported
-  // stylesheets land in that same layer via UserStylesheetInjector. Rules
-  // sitting DIRECTLY in `user-authored` outrank rules in its nested sublayers,
-  // so an unlayered reset here beat every rule of an imported Tailwind sheet
-  // (whose output is entirely `@layer theme/base/utilities`, nested one level
-  // deeper once wrapped). The canvas then previewed CMS defaults —
-  // `:where(body) { font-family: system-ui }` winning over the site's own
-  // font — while the published page, which layers these correctly, did not.
-  // Naming the sublayers restores the published cascade inside the iframe.
-  blocks.push('@layer instatic-reset, instatic-framework;')
-
-  // Publisher reset, identical to what `publishPage()` ships. Each canvas
-  // breakpoint frame is its own iframe with its own `<body>`, so we use the
-  // unscoped reset (low-specificity `:where(body) { ... }` rules) rather
-  // than the legacy `[data-breakpoint-id]`-scoped variant. The unscoped reset
-  // matches the published cascade exactly — user CSS like
-  // `body { color: var(--color-fg) }` wins over the reset's `:where(body)`
-  // baseline, the way it does on the live site. Editor chrome lives outside
-  // the iframe so the reset can't leak into the toolbars / panels.
-  blocks.push(`@layer instatic-reset {\n${PUBLISHER_RESET_CSS}\n}`)
-
-  // Fonts go first (after the reset) so `@font-face` declarations exist before
-  // any rule that references the family — browsers tolerate the reverse order,
-  // but the ordering keeps generated CSS easier to inspect.
+  // Publisher reset, the same bytes `publishPage()` ships: the baseline layer
+  // order statement, then the reset in its layer (`baselineLayers.ts` in
+  // `@core/publisher` says what is layered and why). Each canvas breakpoint
+  // frame is its own iframe with its own `<body>`, so the reset is unscoped,
+  // and editor chrome lives outside the iframe where it cannot reach.
   //
-  // `@font-face` is layer-neutral (it registers a family rather than matching
-  // an element), so grouping it with the framework costs nothing.
-  const baseline: string[] = []
+  // ClassStyleInjector wraps everything returned here in `@layer
+  // user-authored`, and UserStylesheetInjector puts the site's stylesheets in
+  // that same layer, so the two baseline layers become its first sublayers.
+  // A stylesheet's own layers are declared after them and win, and rules that
+  // sit directly in `user-authored` (utilities, classes, unlayered stylesheet
+  // rules) beat every sublayer: the same precedence as the published page.
+  blocks.push(PUBLISHER_LAYERED_RESET_CSS)
+
+  // Fonts go before the tokens so `@font-face` declarations exist before any
+  // rule that references the family. Browsers tolerate the reverse order, but
+  // the ordering keeps generated CSS easier to inspect.
   const fontsCss = generateFontsCss(fonts)
-  if (fontsCss) baseline.push(fontsCss)
   const frameworkCss = generateFrameworkRootCss({
     colors: frameworkColors,
     typography: frameworkTypography,
     spacing: frameworkSpacing,
     preferences: frameworkPreferences,
   })
-  if (frameworkCss) baseline.push(frameworkCss)
-  if (baseline.length) blocks.push(`@layer instatic-framework {\n${baseline.join('\n\n')}\n}`)
+  const baselineCss = inFrameworkLayer([fontsCss, frameworkCss].filter(Boolean).join('\n\n'))
+  if (baselineCss) blocks.push(baselineCss)
 
   // The registry CSS is the publisher's own generator — the canvas ships the
   // exact bytes a publish would (rule order, condition/viewport cascade, and
