@@ -28,8 +28,8 @@
  * so a deep nest of long lists cannot multiply without bound.
  *
  * Text with no nested rule is returned unchanged, as is text whose braces do
- * not balance (the parser downstream reports that case) or whose selectors
- * grow past a sane length.
+ * not balance (the parser downstream reports that case), whose selectors grow
+ * past a sane length, or whose flat form would outgrow a fixed size budget.
  */
 
 /** At-rules whose block holds rules, so nesting inside them is flattened too. */
@@ -57,12 +57,30 @@ const MAX_EXPANDED_CHARS = 2000
 /** A resolved selector longer than this means runaway `&` repetition: give up. */
 const MAX_SELECTOR_LENGTH = 4000
 
+/**
+ * Total characters the flattener may produce, selectors and rules together:
+ * this much plus four times the input. Bounds memory whatever the nesting.
+ */
+const OUTPUT_BUDGET_BASE = 2_000_000
+
 /** The text cannot be flattened safely; the caller keeps the original. */
 class FlattenAbort extends Error {}
 
+interface FlattenState {
+  nested: boolean
+  /** Characters still allowed; see `OUTPUT_BUDGET_BASE`. */
+  budget: number
+}
+
+function charge(state: FlattenState, text: string): string {
+  state.budget -= text.length
+  if (state.budget < 0) throw new FlattenAbort()
+  return text
+}
+
 export function flattenCssNesting(cssText: string): string {
   if (!cssText.includes('{')) return cssText
-  const state = { nested: false }
+  const state: FlattenState = { nested: false, budget: OUTPUT_BUDGET_BASE + cssText.length * 4 }
   let flat: string
   try {
     flat = flattenRuleList(stripComments(cssText), null, state)
@@ -74,12 +92,12 @@ export function flattenCssNesting(cssText: string): string {
 }
 
 /** Flatten a list of rules: a stylesheet, or the block of a rule-container at-rule. */
-function flattenRuleList(text: string, parents: string[] | null, state: { nested: boolean }): string {
+function flattenRuleList(text: string, parents: string[] | null, state: FlattenState): string {
   const out: string[] = []
   const declarations: string[] = []
   const flushDeclarations = () => {
     if (declarations.length === 0 || !parents) return
-    out.push(`${parents.join(', ')} { ${declarations.join('; ')}; }`)
+    out.push(charge(state, `${parents.join(', ')} { ${declarations.join('; ')}; }`))
     declarations.length = 0
   }
 
@@ -91,7 +109,7 @@ function flattenRuleList(text: string, parents: string[] | null, state: { nested
     }
     if (item.kind === 'statement') {
       flushDeclarations()
-      out.push(`${item.text};`)
+      out.push(charge(state, `${item.text};`))
       continue
     }
     flushDeclarations()
@@ -99,22 +117,22 @@ function flattenRuleList(text: string, parents: string[] | null, state: { nested
     if (prelude.startsWith('@')) {
       const name = /^@([\w-]+)/.exec(prelude)?.[1]?.toLowerCase() ?? ''
       if (!RULE_CONTAINER_AT_RULES.has(name)) {
-        out.push(`${prelude} {${body}}`)
+        out.push(charge(state, `${prelude} {${body}}`))
         continue
       }
       if (parents) state.nested = true
-      out.push(`${prelude} { ${flattenRuleList(body, parents, state)} }`)
+      out.push(`${charge(state, prelude)} { ${flattenRuleList(body, parents, state)} }`)
       continue
     }
     if (parents) state.nested = true
-    out.push(flattenRuleList(body, resolveSelectors(prelude, parents), state))
+    out.push(flattenRuleList(body, resolveSelectors(prelude, parents, state), state))
   }
   flushDeclarations()
   return out.join('\n')
 }
 
 /** Resolve a nested rule's selector list against its parent's. */
-function resolveSelectors(prelude: string, parents: string[] | null): string[] {
+function resolveSelectors(prelude: string, parents: string[] | null, state: FlattenState): string[] {
   const selectors = splitTopLevel(prelude, ',').map((s) => s.trim()).filter(Boolean)
   if (!parents) return selectors
   const parentChars = parents.reduce((sum, parent) => sum + parent.length, 0)
@@ -126,9 +144,9 @@ function resolveSelectors(prelude: string, parents: string[] | null): string[] {
   // pseudo-element cannot sit inside `:is()`; those keep one selector each and
   // rely on the length limit below.
   if (overLimit && selectors.every(canSitInsideIs)) {
-    return [`:is(${parents.join(', ')}) :is(${selectors.join(', ')})`]
+    return [charge(state, `:is(${parents.join(', ')}) :is(${selectors.join(', ')})`)]
   }
-  const parentRefs = overLimit ? [`:is(${parents.join(', ')})`] : parents
+  const parentRefs = overLimit ? [charge(state, `:is(${parents.join(', ')})`)] : parents
   const resolved: string[] = []
   for (const parent of parentRefs) {
     for (const selector of selectors) {
@@ -137,7 +155,7 @@ function resolveSelectors(prelude: string, parents: string[] | null): string[] {
         // A relative selector: `> .x` hangs off the parent, `.x` is a descendant.
         : `${parent} ${selector}`
       if (full.length > MAX_SELECTOR_LENGTH) throw new FlattenAbort()
-      resolved.push(full)
+      resolved.push(charge(state, full))
     }
   }
   return resolved

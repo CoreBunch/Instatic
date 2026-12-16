@@ -82,4 +82,10 @@ describe('cssToStyleRules: nested rules', () => {
     expect(result.rules).toHaveLength(2)
     expect(bySelector('.card:hover')?.styles.color).toBe('blue')
   })
+
+  it('leaves the text alone when many long selectors would outgrow the size budget', () => {
+    const parent = `.${'a'.repeat(3000)}`
+    const css = `${parent} { ${Array(2000).fill('&').join(',')} { color: red } }`
+    expect(flattenCssNesting(css)).toBe(css)
+  })
 })
