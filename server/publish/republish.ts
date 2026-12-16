@@ -79,8 +79,7 @@ async function republishSinglePage(db: DbClient, pageId: string): Promise<boolea
   const rendered = await renderPublishedSnapshot(snapshot, { db, url: syntheticUrl })
   // A page behind an access rule is not public HTML: only plugins that may
   // read members get to filter it, as when it is rendered for a member. The
-  // rules are the ones the public router applies (an entry template takes
-  // the rules of the tables it renders).
+  // rules are the ones the public router applies.
   const accessIndex = await getAccessIndex(db, getPublishVersion())
   await applyPublishedHtmlPipeline(rendered, db, pageAudience(accessIndex, page))
   return true
