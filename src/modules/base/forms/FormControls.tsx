@@ -78,6 +78,7 @@ type FormMessageProps = Record<string, unknown> & {
   formId: string
   kind: 'status' | 'success' | 'error'
   text: string
+  htmlAttributes?: unknown
   editorPreviewState?: FormPreviewState
   editorPreviewSuccessMessage?: string
 }
@@ -243,6 +244,7 @@ export function FormMessageEditor({ mcClassName, nodeWrapperProps, props }: Modu
     : props.text
   return (
     <div
+      {...useCanvasHtmlAttributes(props.htmlAttributes)}
       {...nodeWrapperProps}
       className={mcClassName}
       data-instatic-form-message={props.kind}

@@ -541,7 +541,8 @@ publishDraftSite (server/publish/publishSite.ts)
     ├─→ short transaction: write the SiteDocument ONCE into site_snapshots
     │     (content hash stamped for the publish-status check); each page's
     │     data_row_versions row references it via site_snapshot_id + carries
-    │     its runtime_assets_json
+    │     its runtime_assets_json; the page's tree goes to page_trees once per
+    │     distinct content (page_tree_hash)
     ├─→ flip data_rows.status = 'published', set active_version_id
     │
     ├─→ Layer A bake — the 404 page (when a notFound template exists):
@@ -627,7 +628,7 @@ The visitor-facing artefacts are:
 
 Both fragment endpoints render from the **composed** tree the visitor was served, never from a raw page. `composedRouteForPath` (`server/publish/composedRoute.ts`) resolves the caller's page URL (`u` for a hole, `pagePath` for a list page) the way the public router does: a page at the slug spliced into its layout chain, else a published entry in its entry templates (seeding `currentEntry` with the entry), else the 404 page. The node is looked up there under the id the page carried: page content under a layout is prefixed by composition (`c0_<id>`), and a layout element that holds the outlet (a show-when box, an element with a `route.query.*` token) is rendered with the page content inside it. A node that is not in the tree of the route the URL names is a 404. The fragment's access rules are the routed page's (or the entry table's) plus those indexed for the path. The infinite-list endpoint seeds its iterations with the same entry stack, so `parentEntry` resolves as it does in the page.
 
-The published `SiteDocument` is stored once per publish in `site_snapshots` and referenced by `data_row_versions.site_snapshot_id`; the `PublishedPageSnapshot` reassembled from that join remains the canonical audit record — all three layers derive from it. At request time it is memoised per publish version (`server/publish/publishedSnapshotCache.ts`, shared by the public router's row resolution, and as `getPublishedSiteForVersion` (site + fingerprint) by the hole and loop endpoints), and `renderPublicResolution` serves a warm Layer B entry *before* any route resolution — a cache hit does zero DB work.
+The published `SiteDocument` is stored once per publish in `site_snapshots` and referenced by `data_row_versions.site_snapshot_id`; the `PublishedPageSnapshot` reassembled from that join remains the canonical audit record — all three layers derive from it. Snapshots no active page version references are pruned in the same publish transaction, so the table holds one site document per distinct active publish. At request time it is memoised per publish version (`server/publish/publishedSnapshotCache.ts`, shared by the public router's row resolution, and as `getPublishedSiteForVersion` (site + fingerprint) by the hole and loop endpoints), and `renderPublicResolution` serves a warm Layer B entry *before* any route resolution — a cache hit does zero DB work.
 
 ---
 

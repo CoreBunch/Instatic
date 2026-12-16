@@ -1,6 +1,6 @@
 import type { Page, PageNode } from '@core/page-tree'
 import { mergePageSeo, reindexNodeParents } from '@core/page-tree'
-import { firstOutletId, treeHasOutlet } from './outlet'
+import { firstOutletId, outletWrapperNode, outletWrapsContent, treeHasOutlet } from './outlet'
 
 type TerminalContent =
   | { kind: 'page'; page: Page }
@@ -88,19 +88,28 @@ function contentRootIds(nodes: Nodes, rootId: string, prefix: string): string[] 
 }
 
 /**
- * Replace the first base.outlet in `host` with `inner`'s content nodes. The
+ * Put `inner`'s content nodes where the first base.outlet in `host` is. The
  * host is guaranteed (by the caller) to contain at least one outlet; extra
  * outlets are left untouched and render empty.
+ *
+ * An untouched outlet is replaced by the content. A styled one (a class, an
+ * inline style or an attribute, see `outletWrapsContent`) stays as an element
+ * around it, so the styling the author gave it is published.
  */
 function spliceIntoOutlet(host: Nodes, hostRoot: string, inner: Nodes, innerRoot: string, prefix: string): { nodes: Nodes; rootId: string } {
   const outletId = firstOutletId(host)!
+  const outlet = host[outletId]
   const at = locate(host, outletId)
   const rekeyed = rekey(inner, innerRoot, prefix)
   const merged: Nodes = { ...host, ...rekeyed.nodes }
   const contentIds = contentRootIds(merged, rekeyed.rootId, prefix)
-  delete merged[outletId]
   // If the inner root was base.body, that wrapper node is now orphaned — drop it.
   if (rekeyed.nodes[rekeyed.rootId]?.moduleId === 'base.body') delete merged[rekeyed.rootId]
+  if (outletWrapsContent(outlet)) {
+    merged[outletId] = outletWrapperNode(outlet, contentIds)
+    return { nodes: merged, rootId: hostRoot }
+  }
+  delete merged[outletId]
   if (at) {
     const parent = merged[at.parentId]
     merged[at.parentId] = {
