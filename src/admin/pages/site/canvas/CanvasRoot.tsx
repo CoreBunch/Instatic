@@ -25,14 +25,13 @@
 import { lazy, Suspense, useContext, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
 import { hasPluginLivePreview, subscribePluginLivePreview } from '@core/plugins/livePreview'
 import { useEditorStore, selectActiveCanvasPage, selectPropertiesPanelVisible, selectRightSidebarExpanded } from '@site/store/store'
-import { getNodeDisplayName, type Breakpoint, type PageNode } from '@core/page-tree'
+import type { Breakpoint, PageNode } from '@core/page-tree'
 import { useMobileViewport } from '@admin/lib/mobileViewport'
 import { canReadMedia } from '@admin/access'
 import { PhoneImageAction } from './PhoneImageAction'
 import { inlineTextEditSpec } from '@site/store/slices/inlineEditSlice'
 import { MoreHorizontalSolidIcon } from 'pixel-art-icons/icons/more-horizontal-solid'
 import { Button } from '@ui/components/Button'
-import { registry } from '@core/module-engine'
 import { ErrorBoundary } from '@ui/components/ErrorBoundary'
 import { SpotlightContext } from '@admin/spotlight/spotlightContext'
 import { getKeybindingForCommand } from '@admin/spotlight/keybindings'
@@ -63,7 +62,7 @@ import { CanvasLayerContextMenu } from './CanvasLayerContextMenu'
 import { useCanvasLayerContextMenu } from './useCanvasLayerContextMenu'
 import { useCanvasKeyboardShortcuts } from './useCanvasKeyboardShortcuts'
 import { clientPointToEditorDoc } from './canvasDomGeometry'
-import { useConfirmDelete } from '@admin/shared/dialogs/ConfirmDeleteDialog'
+import { useRequestDeleteNode } from './useRequestDeleteNode'
 import { useEditorPreference, readEditorSelectPreference } from '@site/preferences/editorPreferences'
 import { useAppPairPreview } from './useAppPairPreview'
 import { useTemplatePreviewContext } from '@site/hooks/useTemplatePreviewContext'
@@ -141,7 +140,6 @@ export function CanvasRoot({ editable = true }: CanvasRootProps) {
   const selectNode = useEditorStore((s) => s.selectNode)
   const hoverNode = useEditorStore((s) => s.hoverNode)
   const clearSelection = useEditorStore((s) => s.clearSelection)
-  const deleteNode = useEditorStore((s) => s.deleteNode)
   // Multi-select: keyboard shortcuts dispatch the *Nodes batch actions when a
   // multi-selection is active so a single Ctrl+D / Delete / Cmd+C/X/V acts on
   // every selected layer in one undo step.
@@ -204,25 +202,7 @@ export function CanvasRoot({ editable = true }: CanvasRootProps) {
   // Routes destructive actions through the editor's central confirm dialog.
   // When the `confirmBeforeDelete` preference is off, the commit callback
   // runs synchronously — same behaviour as before this preference existed.
-  const confirmDelete = useConfirmDelete()
-  const requestDeleteNode = (nodeId: string) => {
-    const page = canvasPage
-    if (!page) return
-    const node = page.nodes[nodeId]
-    const definition = node ? registry.get(node.moduleId) : undefined
-    const label = node
-      ? getNodeDisplayName(node, definition, useEditorStore.getState().site?.visualComponents)
-      : 'this layer'
-    confirmDelete({
-      title: 'Delete layer?',
-      description: `${label} and any of its children will be removed. This can be undone with Ctrl/Cmd+Z.`,
-      confirmLabel: 'Delete',
-      commit: () => {
-        deleteNode(nodeId)
-        if (nodeId === useEditorStore.getState().selectedNodeId) clearSelection()
-      },
-    })
-  }
+  const requestDeleteNode = useRequestDeleteNode()
 
   // Canvas gesture hook (pan/zoom). Disabled in preview mode — preview owns
   // its own surface (CanvasLiveSurface) and pan/zoom is meaningless on a
