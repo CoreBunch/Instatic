@@ -509,7 +509,7 @@ export function useContentWorkspace({
 
   const updateEntryPublishedAt = async (
     entry: DataRow,
-    publishedAtIso: string,
+    publishedAtIso: string | null,
   ) => {
     setError(null)
     const updatedRow = await setCmsDataRowPublishedAt(entry.id, publishedAtIso)

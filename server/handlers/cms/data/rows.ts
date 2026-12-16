@@ -38,6 +38,7 @@ import {
   getDataRowVersion,
   listDataRowVersions,
 } from '../../../repositories/data'
+import { PublishDateStateError } from '../../../repositories/data/publish'
 import { publishDataRow, retractDataRowArtefacts, setDataRowPublishDate } from '../../../publish/publishRow'
 import { runPublishFlush } from '../../../publish/publishFlush'
 import { findUserById } from '../../../repositories/users'
@@ -51,6 +52,8 @@ import type { CmsHandlerOptions } from '../shared'
 import { CMS_API_PREFIX, requestAuditContext } from '../shared'
 import { runRouteTable, type Route, type RouteParams } from '../routeTable'
 import {
+  PAGE_PUBLISH_DATE_ERROR,
+  parsePublishDate,
   RowAuthorBodySchema,
   RowPublishBodySchema,
   RowPublishedAtBodySchema,
@@ -98,28 +101,6 @@ function branchOnlyResponse(scope: BranchScope): Response | null {
     { status: 409 },
   )
 }
-
-/**
- * A publish date picked by an editor may lie anywhere in the past — that is
- * the point (migrated posts keep their original date) — but not in the
- * future: a future date on a live entry is what scheduling is for. A minute
- * of slack absorbs client clock skew.
- */
-const PUBLISH_DATE_FUTURE_SLACK_MS = 60_000
-
-function parsePublishDate(raw: string): { ok: true; iso: string } | { ok: false; error: string } {
-  const when = new Date(raw)
-  if (Number.isNaN(when.getTime())) {
-    return { ok: false, error: 'Invalid publish date — must be a parseable ISO 8601 string' }
-  }
-  if (when.getTime() > Date.now() + PUBLISH_DATE_FUTURE_SLACK_MS) {
-    return { ok: false, error: 'Publish date cannot be in the future — schedule the entry instead' }
-  }
-  return { ok: true, iso: when.toISOString() }
-}
-
-/** Pages publish through the site pipeline, which does not take a date. */
-const PAGE_PUBLISH_DATE_ERROR = 'Pages do not support a custom publish date'
 
 type DataRowAuditAction =
   | 'data.row.update'
@@ -344,15 +325,25 @@ async function handleRowPublishedAt(
   if (currentRow.tableId === 'pages') return badRequest(PAGE_PUBLISH_DATE_ERROR)
 
   const body = await readValidatedBody(req, RowPublishedAtBodySchema)
-  if (!body) return badRequest('Body must be { at: ISO datetime }')
-  const parsed = parsePublishDate(body.at)
-  if (!parsed.ok) return badRequest(parsed.error)
+  if (!body) return badRequest('Body must be { at: ISO datetime | null }')
+  let publishedAt: string | null = null
+  if (body.at !== null) {
+    const parsed = parsePublishDate(body.at)
+    if (!parsed.ok) return badRequest(parsed.error)
+    publishedAt = parsed.iso
+  }
 
-  const row = await setDataRowPublishDate(db, rowId, parsed.iso, user.id, options.uploadsDir)
+  let row: DataRow | null
+  try {
+    row = await setDataRowPublishDate(db, rowId, publishedAt, user.id, options.uploadsDir)
+  } catch (err) {
+    if (err instanceof PublishDateStateError) return badRequest(err.message)
+    throw err
+  }
   if (!row) return rowNotFound()
   await emitContentEntryUpdated(db, scope, rowId, ['publishedAt'], { kind: 'user', userId: user.id })
   await recordRowAuditEvent(db, user, req, 'data.row.publishedAt', row, {
-    publishedAt: parsed.iso,
+    publishedAt,
     previousPublishedAt: currentRow.publishedAt,
   })
   return jsonResponse({ row })

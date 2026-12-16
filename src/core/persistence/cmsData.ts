@@ -304,11 +304,11 @@ export async function scheduleCmsDataRowPublish(
  * Set a row's publish date without publishing it. Backdating is allowed; a
  * future date is rejected (scheduling covers that). On a published row the
  * live site picks up the new date right away; on an unpublished row the next
- * publish adopts it.
+ * publish adopts it, and `null` clears it again.
  */
 export async function setCmsDataRowPublishedAt(
   rowId: string,
-  atIso: string,
+  atIso: string | null,
   fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
   basePath = '/admin/api/cms',
 ): Promise<DataRow> {

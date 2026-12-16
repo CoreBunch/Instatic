@@ -174,9 +174,13 @@ An entry's publish date (`data_rows.published_at`, copied onto each `data_row_ve
 
 - The **first publish** stamps the current time — unless the entry already carries a date.
 - A **re-publish** (e.g. after a correction) keeps the existing date. Only unpublishing, reverting to draft, or scheduling clears it; the next publish then stamps a fresh one.
-- **Published on** in the settings panel calls `PATCH /admin/api/cms/data/rows/:id/published-at` (`{ at }`). On a live entry it rewrites the date on the row and its active version and refreshes the baked artefacts (no new version, the draft is not published). On a draft it stores the date, and the next publish adopts it — the path for backdating migrated posts.
+- **Published on** in the settings panel calls `PATCH /admin/api/cms/data/rows/:id/published-at` (`{ at }`). On a live entry it rewrites the date on the row and its active version and refreshes the baked artefacts (no new version, the draft is not published). On a draft it stores the date, and the next publish adopts it. This is the path for backdating migrated posts. `{ at: null }` (emptying the field) removes a date stored on an entry that is not live, so the next publish stamps the current time again.
 - `POST /rows/:id/publish` accepts an optional `{ publishedAt }`; MCP / agent clients reach it through `content_set_document_status` with `status: 'published'` and `publishedAt`.
-- Dates may lie anywhere in the past but not in the future (that is what scheduling is for). Same capability as publishing (`content.publish.own` / `content.publish.any`), main only. Pages publish through the site pipeline and do not take a custom date.
+- Dates may lie anywhere in the past but not in the future (that is what scheduling is for). The server rejects a future date with `400`; the panel refuses it next to the field before any request is sent. Because a date is never in the future, it can neither hide a live entry nor reveal one early: visibility depends on `status` alone.
+- The endpoint answers `400` for a scheduled entry (its date is the moment the schedule fires, and the field is hidden for it), for `{ at: null }` on a live entry (a live entry always carries a date), and for pages (they publish through the site pipeline and do not take a custom date).
+- Same capability as publishing (`content.publish.own` / `content.publish.any`), main only.
+- The panel field is a `datetime-local` input, so editors pick the date in their browser's time zone; it is stored as a UTC instant.
+- Entries published before this behaviour existed keep the date of their last publish. There is no backfill; correct an entry with **Published on** where the original date matters.
 
 `content_create_document` always creates a draft. Publishing or scheduling is deliberately a follow-up `content_set_document_status` call so the dedicated `content.publish.own` / `content.publish.any` capability gate cannot be bypassed through creation.
 

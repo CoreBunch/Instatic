@@ -230,7 +230,7 @@ export function ContentPage() {
     })
   }
 
-  function handleUpdateEntryPublishedAt(publishedAtIso: string) {
+  function handleUpdateEntryPublishedAt(publishedAtIso: string | null) {
     const entry = workspace.selectedEntry
     if (!entry || entry.publishedAt === publishedAtIso) return Promise.resolve()
     return withEntryOp(() => workspace.updateEntryPublishedAt(entry, publishedAtIso), {

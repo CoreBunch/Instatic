@@ -98,12 +98,14 @@ async function publishDataRowLocked(
  * Change a content entry's publish date — backdating included — without
  * publishing its draft. A live entry gets its baked output refreshed (its own
  * page and every baked page listing its table), since both print the date.
- * Returns `null` when the row does not exist.
+ * `null` clears a date set on an entry that is not live. Returns `null` when
+ * the row does not exist; throws `PublishDateStateError` when the row's state
+ * does not allow the change.
  */
 export async function setDataRowPublishDate(
   db: DbClient,
   rowId: string,
-  publishedAtIso: string,
+  publishedAtIso: string | null,
   actorUserId: string | null,
   uploadsDir?: string,
 ): Promise<DataRow | null> {

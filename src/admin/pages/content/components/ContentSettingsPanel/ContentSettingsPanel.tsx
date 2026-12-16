@@ -1,4 +1,4 @@
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { Input, Textarea } from '@ui/components/Input'
 import { Select } from '@ui/components/Select'
 import { SkeletonBlock } from '@ui/components/Skeleton'
@@ -63,8 +63,11 @@ interface ContentSettingsPanelProps {
   onSeoDescriptionChange: (value: string) => void
   onCustomCellChange: (fieldId: string, value: unknown) => void
   onStatusChange: (status: DataRowStatus) => void
-  /** Set the entry's publish date (ISO 8601), backdating allowed. */
-  onPublishedAtChange: (publishedAtIso: string) => void
+  /**
+   * Set the entry's publish date (ISO 8601), backdating allowed. `null` clears
+   * a date set on an entry that is not live.
+   */
+  onPublishedAtChange: (publishedAtIso: string | null) => void
   onChooseFeaturedMedia: () => void
   onClearFeaturedMedia: () => void
   /**
@@ -100,6 +103,65 @@ function toDateTimeLocalValue(iso: string | null): string {
   if (Number.isNaN(date.getTime())) return ''
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+const FUTURE_PUBLISH_DATE_MESSAGE = 'Pick a date that has passed. To go live later, set the status to Scheduled.'
+
+interface PublishedOnFieldProps {
+  entry: DataRow
+  hintId: string
+  disabled: boolean
+  onChange: (publishedAtIso: string | null) => void
+}
+
+/**
+ * The entry's publish date. A `datetime-local` fires change per segment, so
+ * the input is uncontrolled and commits on blur. A live entry always carries a
+ * date; on any other entry the field can be emptied again.
+ */
+function PublishedOnField({ entry, hintId, disabled, onChange }: PublishedOnFieldProps) {
+  const [error, setError] = useState<string | null>(null)
+  const savedValue = toDateTimeLocalValue(entry.publishedAt)
+  const isLive = entry.status === 'published'
+
+  return (
+    <div className={styles.field}>
+      <span>Published on</span>
+      <Input
+        aria-label="Published on"
+        aria-describedby={isLive ? undefined : hintId}
+        type="datetime-local"
+        defaultValue={savedValue}
+        disabled={disabled}
+        invalid={error !== null}
+        onBlur={(event) => {
+          const next = event.target.value
+          setError(null)
+          if (next === savedValue) return
+          if (!next) {
+            if (isLive) event.target.value = savedValue
+            else onChange(null)
+            return
+          }
+          const date = new Date(next)
+          if (Number.isNaN(date.getTime())) return
+          if (date.getTime() > Date.now()) {
+            setError(FUTURE_PUBLISH_DATE_MESSAGE)
+            return
+          }
+          onChange(date.toISOString())
+        }}
+      />
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      {!isLive && (
+        <p id={hintId} className={styles.fieldHint} role="note">
+          {entry.publishedAt
+            ? 'Publishing keeps this date. Clear it to publish under the moment you publish.'
+            : 'Set a date to publish under it, for example to backdate an older post. Empty means the moment you publish.'}
+        </p>
+      )}
+    </div>
+  )
 }
 
 function authorOptionLabel(author: DataUserReference): string {
@@ -177,7 +239,6 @@ export function ContentSettingsPanel({
   // A scheduled entry's date is its schedule; every other state can carry a
   // chosen publish date — a live one shows it, a draft keeps it for publish.
   const showPublishedAt = Boolean(selectedEntry && selectedEntry.status !== 'scheduled')
-  const publishedAtValue = toDateTimeLocalValue(selectedEntry?.publishedAt ?? null)
 
   return (
     <aside
@@ -269,34 +330,15 @@ export function ContentSettingsPanel({
               )}
             </div>
             {showPublishedAt && selectedEntry && (
-              <div className={styles.field}>
-                <span>Published on</span>
-                <Input
-                  // Uncontrolled: a datetime-local fires change per segment, so
-                  // the date commits on blur. The key resets it when the entry
-                  // or its saved date changes.
-                  key={`${selectedEntry.id}:${selectedEntry.publishedAt ?? ''}`}
-                  aria-label="Published on"
-                  aria-describedby={selectedEntry.status !== 'published' ? `${slugId}-published-at-hint` : undefined}
-                  type="datetime-local"
-                  defaultValue={publishedAtValue}
-                  disabled={!canPublishHere}
-                  onBlur={(event) => {
-                    const next = event.target.value
-                    if (!next || next === publishedAtValue) return
-                    const date = new Date(next)
-                    if (Number.isNaN(date.getTime())) return
-                    onPublishedAtChange(date.toISOString())
-                  }}
-                />
-                {selectedEntry.status !== 'published' && (
-                  <p id={`${slugId}-published-at-hint`} className={styles.fieldHint} role="note">
-                    {selectedEntry.publishedAt
-                      ? 'Publishing keeps this date.'
-                      : 'Set a date to publish under it, for example to backdate an older post. Empty means the moment you publish.'}
-                  </p>
-                )}
-              </div>
+              <PublishedOnField
+                // Remounts when the entry or its saved date changes, which
+                // resets the uncontrolled input and the field error.
+                key={`${selectedEntry.id}:${selectedEntry.publishedAt ?? ''}`}
+                entry={selectedEntry}
+                hintId={`${slugId}-published-at-hint`}
+                disabled={!canPublishHere}
+                onChange={onPublishedAtChange}
+              />
             )}
             <div className={styles.metaBlock}>
               <span>Public URL</span>

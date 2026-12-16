@@ -42,7 +42,7 @@ export const dataOperations = [
   op('PATCH', 'data/rows/:id', editRow, 'Update draft cells using field IDs from the table', { bodySchema: RowUpsertBodySchema }),
   op('DELETE', 'data/rows/:id', editRow, 'Delete an editable row'),
   op('POST', 'data/rows/:id/publish', publishRow, 'Publish a row on main, subject to row ownership. Without publishedAt a re-publish keeps the existing publish date; send a past ISO timestamp to backdate it.', { bodySchema: RowPublishBodySchema }),
-  op('PATCH', 'data/rows/:id/published-at', publishRow, 'Set the publish date of a content row on main without publishing its draft. Past or present ISO timestamp; pages are not supported.', { bodySchema: RowPublishedAtBodySchema }),
+  op('PATCH', 'data/rows/:id/published-at', publishRow, 'Set the publish date of a content row on main without publishing its draft. Past or present ISO timestamp, or null to clear the date of a row that is not published; pages and scheduled rows are not supported.', { bodySchema: RowPublishedAtBodySchema }),
   op('POST', 'data/rows/:id/schedule', publishRow, 'Schedule publication on main. Send a future ISO timestamp.', { bodySchema: RowScheduleBodySchema }),
   op('DELETE', 'data/rows/:id/schedule', publishRow, 'Cancel scheduled publication on main'),
   op('PATCH', 'data/rows/:id/status', editRow, 'Change a row to draft or unpublished', { bodySchema: RowStatusBodySchema }),

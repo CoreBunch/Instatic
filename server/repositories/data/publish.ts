@@ -229,6 +229,24 @@ export async function persistDataRowPublish(
   })
 }
 
+/**
+ * A publish date change the row's state does not allow: a scheduled row takes
+ * its date from the schedule, and a live row always carries one.
+ */
+export class PublishDateStateError extends Error {
+  readonly reason: 'scheduled' | 'published_needs_date'
+
+  constructor(reason: 'scheduled' | 'published_needs_date') {
+    super(
+      reason === 'scheduled'
+        ? 'A scheduled entry takes its publish date from its schedule'
+        : 'A published entry needs a publish date',
+    )
+    this.name = 'PublishDateStateError'
+    this.reason = reason
+  }
+}
+
 export interface SetDataRowPublishedAtResult {
   row: DataRow
   /**
@@ -248,18 +266,26 @@ export interface SetDataRowPublishedAtResult {
  *   • A row that is not published keeps the date on `data_rows` only; the next
  *     publish adopts it (`persistDataRowPublish` prefers the row's date over
  *     "now"). Reverting to draft / unpublishing / scheduling clears it again.
+ *     `null` removes a date set this way, so the next publish stamps "now".
+ *   • A scheduled row is refused: its date is the moment the schedule fires.
+ *     A published row is refused `null`: a live entry always carries a date.
+ *     Both throw `PublishDateStateError`.
  *
  * Main only, like every publish write. Returns `null` when the row is missing.
  */
 export async function setDataRowPublishedAt(
   db: DbClient,
   rowId: string,
-  publishedAtIso: string,
+  publishedAtIso: string | null,
   actorUserId: string | null,
 ): Promise<SetDataRowPublishedAtResult | null> {
   return db.transaction(async (tx) => {
     const row = await getDataRow(tx, MAIN_SCOPE, rowId)
     if (!row) return null
+    if (row.status === 'scheduled') throw new PublishDateStateError('scheduled')
+    if (row.status === 'published' && publishedAtIso === null) {
+      throw new PublishDateStateError('published_needs_date')
+    }
 
     await tx`
       update data_rows

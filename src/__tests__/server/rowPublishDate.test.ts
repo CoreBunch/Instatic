@@ -6,7 +6,8 @@ import { MAIN_SCOPE } from '../../../server/branches/scope'
 import { createDataRow, updateDataRowStatus } from '../../../server/repositories/data/rows/mutations'
 import { getDataRow } from '../../../server/repositories/data/rows/read'
 import { listDataRowVersions } from '../../../server/repositories/data'
-import { persistDataRowPublish, setDataRowPublishedAt } from '../../../server/repositories/data/publish'
+import { PublishDateStateError, persistDataRowPublish, setDataRowPublishedAt } from '../../../server/repositories/data/publish'
+import { scheduleDataRowPublish } from '../../../server/repositories/data/rows/schedule'
 
 /**
  * Publish dates of content entries: a re-publish keeps the entry's date, an
@@ -121,6 +122,29 @@ describe('row publish date', () => {
 
       const republished = await persistDataRowPublish(db, rowId, null)
       expect(republished.row.publishedAt).not.toBe(BACKDATE)
+    })
+
+    it('refuses a date on a scheduled entry, whose schedule decides it', async () => {
+      const { db } = await makeDb()
+      const rowId = await seedPost(db, 'scheduled')
+      await scheduleDataRowPublish(db, MAIN_SCOPE, rowId, '2999-01-01T00:00:00.000Z')
+
+      await expect(setDataRowPublishedAt(db, rowId, BACKDATE, null)).rejects.toBeInstanceOf(PublishDateStateError)
+      expect((await getDataRow(db, MAIN_SCOPE, rowId))?.publishedAt).toBeNull()
+    })
+
+    it('clears a date set on a draft and refuses to clear a live one', async () => {
+      const { db } = await makeDb()
+      const rowId = await seedPost(db, 'cleared')
+      await setDataRowPublishedAt(db, rowId, BACKDATE, null)
+
+      const cleared = await setDataRowPublishedAt(db, rowId, null, null)
+      expect(cleared?.row.publishedAt).toBeNull()
+
+      const published = await persistDataRowPublish(db, rowId, null)
+      expect(published.row.publishedAt).not.toBe(BACKDATE)
+      await expect(setDataRowPublishedAt(db, rowId, null, null)).rejects.toBeInstanceOf(PublishDateStateError)
+      expect(await activeVersionPublishedAt(db, rowId)).toBe(published.row.publishedAt!)
     })
 
     it('returns null for a missing row', async () => {
@@ -292,6 +316,41 @@ describe('row publish date', () => {
       expect(move.status).toBe(200)
       expect(await json(move)).toMatchObject({ row: { status: 'published', publishedAt: OTHER_BACKDATE } })
       expect(await activeVersionPublishedAt(db, rowId)).toBe(OTHER_BACKDATE)
+    })
+
+    it('answers 400 for a scheduled entry and for clearing a live one, and clears a draft', async () => {
+      const { db } = await makeDb()
+      const ownerCookie = await setupOwner(db)
+      const patch = (rowId: string, at: string | null) =>
+        request(db, `/admin/api/cms/data/rows/${rowId}/published-at`, {
+          method: 'PATCH',
+          cookie: ownerCookie,
+          body: JSON.stringify({ at }),
+        })
+
+      const scheduledId = await createPost(db, ownerCookie, 'Scheduled post')
+      const schedule = await request(db, `/admin/api/cms/data/rows/${scheduledId}/schedule`, {
+        method: 'POST',
+        cookie: ownerCookie,
+        body: JSON.stringify({ at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() }),
+      })
+      expect(schedule.status).toBe(200)
+      const onScheduled = await patch(scheduledId, BACKDATE)
+      expect(onScheduled.status).toBe(400)
+      expect(await json(onScheduled)).toEqual({ error: 'A scheduled entry takes its publish date from its schedule' })
+      expect((await getDataRow(db, MAIN_SCOPE, scheduledId))?.publishedAt).toBeNull()
+
+      const draftId = await createPost(db, ownerCookie, 'Draft post')
+      expect((await patch(draftId, BACKDATE)).status).toBe(200)
+      const cleared = await patch(draftId, null)
+      expect(cleared.status).toBe(200)
+      expect(await json(cleared)).toMatchObject({ row: { status: 'draft', publishedAt: null } })
+
+      const publish = await request(db, `/admin/api/cms/data/rows/${draftId}/publish`, { method: 'POST', cookie: ownerCookie })
+      expect(publish.status).toBe(200)
+      const clearLive = await patch(draftId, null)
+      expect(clearLive.status).toBe(400)
+      expect(await json(clearLive)).toEqual({ error: 'A published entry needs a publish date' })
     })
 
     it('requires a publish capability to change the date', async () => {

@@ -10,6 +10,9 @@
  * it tolerates partial / legacy payloads and coerces them into the canonical
  * `DataField[]`. Locking the schema here would force us to keep two
  * definitions in sync.
+ *
+ * `parsePublishDate` sits here too: it is the semantic half of validating the
+ * publish-date bodies, which a schema alone cannot express.
  */
 import { DataFieldSchema } from '@core/data/schemas'
 import { Type, type Static } from '@core/utils/typeboxHelpers'
@@ -82,9 +85,34 @@ export const RowPublishBodySchema = Type.Object({
   publishedAt: Type.Optional(Type.String()),
 })
 
-/** Body of `PATCH /rows/:id/published-at`. */
+/**
+ * Body of `PATCH /rows/:id/published-at`. `null` clears a date set on an entry
+ * that is not live.
+ */
 export const RowPublishedAtBodySchema = Type.Object({
-  at: Type.String(),
+  at: Type.Union([Type.String(), Type.Null()]),
 })
+
+/**
+ * A publish date picked by an editor may lie anywhere in the past — that is
+ * the point (migrated posts keep their original date) — but not in the
+ * future: a future date on a live entry is what scheduling is for. A minute
+ * of slack absorbs client clock skew.
+ */
+const PUBLISH_DATE_FUTURE_SLACK_MS = 60_000
+
+export function parsePublishDate(raw: string): { ok: true; iso: string } | { ok: false; error: string } {
+  const when = new Date(raw)
+  if (Number.isNaN(when.getTime())) {
+    return { ok: false, error: 'Invalid publish date — must be a parseable ISO 8601 string' }
+  }
+  if (when.getTime() > Date.now() + PUBLISH_DATE_FUTURE_SLACK_MS) {
+    return { ok: false, error: 'Publish date cannot be in the future — schedule the entry instead' }
+  }
+  return { ok: true, iso: when.toISOString() }
+}
+
+/** Pages publish through the site pipeline, which does not take a date. */
+export const PAGE_PUBLISH_DATE_ERROR = 'Pages do not support a custom publish date'
 
 export type TablePatchBody = Static<typeof TablePatchBodySchema>

@@ -100,7 +100,7 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   ['data/search.ts', 'Uses requireDataAccess (access helper that wraps requireCapability).'],
   ['data/rows.ts', 'Uses requireData* helpers from data/access.ts (which call requireCapability).'],
   ['data/preview.ts', 'Uses requireDataAccess helper that wraps requireCapability.'],
-  ['data/schemas.ts', 'TypeBox schema definitions; no handlers.'],
+  ['data/schemas.ts', 'TypeBox schema definitions and publish-date validation; no handlers.'],
   ['data/index.ts', 'Sub-dispatcher; delegates to per-resource handlers that gate.'],
   // Dashboard sub-handlers — the dispatcher at dashboard/index.ts maps each
   // widget segment to its reader + capability and runs the gate before

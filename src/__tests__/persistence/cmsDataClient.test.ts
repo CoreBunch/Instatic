@@ -304,6 +304,9 @@ describe('CMS data client', () => {
     expect(calls[2]).toMatchObject({ input: '/admin/api/cms/data/rows/row_1/published-at', init: { method: 'PATCH' } })
     expect(calls[2].init?.body).toBe(JSON.stringify({ at: '2020-03-14T09:30:00.000Z' }))
     expect(row.publishedAt).toBe('2020-03-14T09:30:00.000Z')
+
+    await setCmsDataRowPublishedAt('row_1', null, respond)
+    expect(calls[3].init?.body).toBe(JSON.stringify({ at: null }))
   })
 
   it('updates a row status with session credentials', async () => {
