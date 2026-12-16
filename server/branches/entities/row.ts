@@ -2,7 +2,7 @@
  * A data row as a branch entity: its table, cells, and slug. Publish status
  * is never part of the content: a merge changes drafts, never what is live.
  */
-import { copyRowAttachments, listRowAttachments, replaceRowAttachmentLinks } from '../../repositories/rowAttachments'
+import { copyRowAttachments, listAttachmentsByRow, replaceRowAttachmentLinks } from '../../repositories/rowAttachments'
 import { physicalId } from '@core/branches'
 import { encodeCollabDocId } from '@core/collab'
 import { readDisplayTitle } from '@core/data/cells'
@@ -94,9 +94,10 @@ export const rowAdapter: BranchEntityAdapter<'row', RowContent> = {
 
   async collect(source): Promise<RowEntity[]> {
     const entities: RowEntity[] = []
+    const attachments = await listAttachmentsByRow(source.db, source.scope)
     for (const table of await source.tables()) {
       for (const row of await listDataRows(source.db, source.scope, table.id)) {
-        const files = await listRowAttachments(source.db, source.scope, row.id)
+        const files = attachments.get(row.id) ?? []
         entities.push({
           kind: 'row',
           logicalId: row.id,

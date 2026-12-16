@@ -37,6 +37,26 @@ export async function listRowAttachments(db: DbClient, scope: BranchScope, rowId
   return rows.map((row) => ({ id: row.id, name: row.name, filename: row.filename, mimeType: row.mime_type, sizeBytes: row.size_bytes }))
 }
 
+/**
+ * Attachment metadata of every row in one scope, keyed by logical row id.
+ * One query: callers that walk every row (branch compare, export) must not
+ * issue one per row.
+ */
+export async function listAttachmentsByRow(db: DbClient, scope: BranchScope): Promise<Map<string, RowAttachment[]>> {
+  const { rows } = await db<Omit<AttachmentRecord, 'content_bytes'> & { logical_id: string }>`
+    select d.logical_id, a.id, a.name, a.filename, a.mime_type, a.size_bytes from data_attachments a
+    join data_row_attachments r on r.attachment_id = a.id
+    join data_rows d on d.id = r.row_id
+    where d.branch_id = ${scope.branchId} order by a.id`
+  const byRow = new Map<string, RowAttachment[]>()
+  for (const row of rows) {
+    const files = byRow.get(row.logical_id) ?? []
+    files.push({ id: row.id, name: row.name, filename: row.filename, mimeType: row.mime_type, sizeBytes: row.size_bytes })
+    byRow.set(row.logical_id, files)
+  }
+  return byRow
+}
+
 export async function getRowAttachment(db: DbClient, scope: BranchScope, rowId: string, id: string): Promise<StoredRowAttachment | null> {
   const { rows } = await db<AttachmentRecord>`select a.id, a.name, a.filename, a.mime_type, a.size_bytes, a.content_bytes
     from data_attachments a join data_row_attachments r on r.attachment_id = a.id
@@ -68,8 +88,9 @@ export async function copyRowAttachments(db: DbClient, from: BranchScope, to: Br
 export async function exportRowAttachments(db: DbClient, scope: BranchScope, rowIds: readonly string[], stage?: (bytes: Uint8Array) => Promise<string>): Promise<{ attachments: BundleAttachment[]; paths: string[] }> {
   const attachments: BundleAttachment[] = []
   const paths: string[] = []
+  const byRow = await listAttachmentsByRow(db, scope)
   for (const rowId of rowIds) {
-    for (const metadata of await listRowAttachments(db, scope, rowId)) {
+    for (const metadata of byRow.get(rowId) ?? []) {
       attachments.push({ rowId, ...metadata })
       if (stage) {
         const file = await getRowAttachment(db, scope, rowId, metadata.id)

@@ -4,6 +4,8 @@ import { createDataTable, createDataRow, getDataRow } from '../../../server/repo
 import { insertRowAttachments, getRowAttachment, listRowAttachments } from '../../../server/repositories/rowAttachments'
 import { findUserByEmail } from '../../../server/repositories/users'
 import { forkBranch } from '../../../server/branches/fork'
+import { collectBranchEntities } from '../../../server/branches/entities'
+import { sqliteMigrations } from '../../../server/db/migrations-sqlite'
 import { MAIN_SCOPE } from '../../../server/branches/scope'
 import { parseSiteBundleArchive } from '@core/persistence/cmsTransfer'
 import type { DbClient } from '../../../server/db/client'
@@ -140,6 +142,58 @@ test('archive size estimates do not load private binaries and match the download
     const archive = new Uint8Array(await download.arrayBuffer())
     expect((await estimate!.json()).bytes).toBe(archive.length)
     expect(parseSiteBundleArchive(archive)?.attachments?.[0].bytesBase64).toBe(Buffer.from(bytes).toString('base64'))
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('branch compare reads attachment links once, not once per row', async () => {
+  const h = await createCapabilityTestHarness()
+  try {
+    await h.setupOwner()
+    const table = await createDataTable(h.db, MAIN_SCOPE, {
+      name: 'Submissions', slug: 'submissions', singularLabel: 'Submission', pluralLabel: 'Submissions', fields: [],
+    })
+    const rows = []
+    for (let index = 0; index < 4; index += 1) rows.push(await createDataRow(h.db, MAIN_SCOPE, { tableId: table.id, cells: {}, slug: '' }))
+    const bytes = new TextEncoder().encode('Private')
+    await h.db.transaction((tx) => insertRowAttachments(tx, MAIN_SCOPE, rows[2].id, [{
+      id: 'linked-file', name: 'document', filename: 'private.txt', mimeType: 'text/plain', sizeBytes: bytes.length, bytes,
+    }]))
+    let linkReads = 0
+    const counting: DbClient = new Proxy(h.db, {
+      apply(query, receiver, args) {
+        if (String(args[0]).includes('data_row_attachments')) linkReads += 1
+        return Reflect.apply(query, receiver, args)
+      },
+    })
+    const entities = await collectBranchEntities(counting, MAIN_SCOPE)
+    expect(linkReads).toBe(1)
+    const linked = [...entities.values()].filter((entity) => entity.kind === 'row' && (entity.content as { attachmentIds?: string[] }).attachmentIds)
+    expect(linked.map((entity) => entity.logicalId)).toEqual([rows[2].id])
+    expect((linked[0].content as { attachmentIds?: string[] }).attachmentIds).toEqual(['linked-file'])
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('the attachments migration is safe on a database that already has its tables', async () => {
+  // An install that ran this change under its earlier migration id already
+  // holds the tables and the trigger; the renumbered migration must not fail on them.
+  const h = await createCapabilityTestHarness()
+  try {
+    const migration = sqliteMigrations.find((entry) => entry.id === '050_private_row_attachments')!
+    await h.db.unsafe(migration.sql)
+    const table = await createDataTable(h.db, MAIN_SCOPE, {
+      name: 'Submissions', slug: 'submissions', singularLabel: 'Submission', pluralLabel: 'Submissions', fields: [],
+    })
+    const row = await createDataRow(h.db, MAIN_SCOPE, { tableId: table.id, cells: {}, slug: '' })
+    const bytes = new TextEncoder().encode('Private')
+    await h.db.transaction((tx) => insertRowAttachments(tx, MAIN_SCOPE, row.id, [{
+      id: 'kept-file', name: 'document', filename: 'private.txt', mimeType: 'text/plain', sizeBytes: bytes.length, bytes,
+    }]))
+    await h.db`delete from data_rows where id = ${row.id}`
+    expect((await h.db`select id from data_attachments`).rows).toHaveLength(0)
   } finally {
     await h.cleanup()
   }

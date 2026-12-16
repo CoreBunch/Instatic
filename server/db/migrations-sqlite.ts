@@ -2036,9 +2036,13 @@ export const sqliteMigrations: Migration[] = [
     `,
   },
   {
+    // Private files submitted with a row (form uploads). The bytes live in
+    // `data_attachments`, owned by a logical row; `data_row_attachments`
+    // links them to each branch copy of that row. The trigger removes the
+    // bytes once the last copy of the owning row is gone.
     id: '050_private_row_attachments',
     sql: `
-      create table data_attachments (
+      create table if not exists data_attachments (
         id text primary key,
         owner_row_id text not null,
         name text not null,
@@ -2047,15 +2051,15 @@ export const sqliteMigrations: Migration[] = [
         size_bytes integer not null,
         content_bytes blob not null
       );
-      create index data_attachments_owner_idx on data_attachments (owner_row_id);
-      create table data_row_attachments (
+      create index if not exists data_attachments_owner_idx on data_attachments (owner_row_id);
+      create table if not exists data_row_attachments (
         row_id text not null references data_rows(id) on delete cascade,
         attachment_id text not null references data_attachments(id),
         primary key (row_id, attachment_id)
       );
-      create index data_row_attachments_file_idx on data_row_attachments (attachment_id);
+      create index if not exists data_row_attachments_file_idx on data_row_attachments (attachment_id);
 
-      create trigger delete_owned_attachments after delete on data_rows
+      create trigger if not exists delete_owned_attachments after delete on data_rows
       begin
         delete from data_attachments where owner_row_id = old.logical_id
           and not exists (select 1 from data_rows where logical_id = old.logical_id);
