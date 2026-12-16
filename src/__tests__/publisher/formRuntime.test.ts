@@ -44,6 +44,8 @@ describe('form runtime browser behaviour', () => {
     document.body.innerHTML = `
       <form data-instatic-form-mode="cms" data-instatic-form-id="contact" data-instatic-page-id="page-home" data-instatic-page-token="page-token">
         <input name="email" value="ai@example.com">
+        <input type="file" name="cv" accept=".pdf">
+        <input type="file" name="extra">
         <button type="submit">Send</button>
         <p data-instatic-form-message="status"></p>
       </form>
@@ -102,6 +104,10 @@ describe('form runtime browser behaviour', () => {
       expect(calls[1].payload.pageId).toBe('page-home')
       expect(calls[1].payload.token).toBe('prefetched-token')
       expect(calls[1].payload.challenge).toBe('prefetched-challenge')
+
+      // The accepted-types hint fills in only where the author set none.
+      expect(form!.querySelector<HTMLInputElement>('input[name="cv"]')!.accept).toBe('.pdf')
+      expect(form!.querySelector<HTMLInputElement>('input[name="extra"]')!.accept).toBe('.pdf,.txt,.png,.jpg,.jpeg,.gif,.webp')
 
       for (let i = 0; i < 20; i++) await flushRuntime()
       const input = document.createElement('input')

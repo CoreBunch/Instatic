@@ -68,7 +68,7 @@ export const FORM_RUNTIME_JS = `(() => {
     form.__instaticFormRuntimeAttached = true;
     form.__instaticFormAttachedAt = Date.now();
     for (const control of form.elements) {
-      if (control.type === 'file') control.accept = '.pdf,.txt,.png,.jpg,.jpeg,.gif,.webp';
+      if (control.type === 'file' && !control.accept) control.accept = '.pdf,.txt,.png,.jpg,.jpeg,.gif,.webp';
     }
     connectLabels(form);
     prepareMessages(form);
