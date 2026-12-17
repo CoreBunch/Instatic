@@ -19,6 +19,8 @@ const AuditActionSchema = Type.Union([
   Type.Literal('password.change'),
   Type.Literal('password.reset.request'),
   Type.Literal('password.reset'),
+  // Set by an operator with `bun run user:reset-password`; there is no actor.
+  Type.Literal('password.reset.offline'),
   Type.Literal('role.create'),
   Type.Literal('role.update'),
   Type.Literal('role.delete'),

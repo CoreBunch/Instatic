@@ -70,6 +70,14 @@ export async function userInvitationIsLive(db: DbClient, token: string): Promise
   return rows.length > 0
 }
 
+/** Is this account an invitation that has not been accepted yet (live or expired)? */
+export async function userHasPendingInvitation(db: DbClient, userId: string): Promise<boolean> {
+  const { rows } = await db<{ id: string }>`
+    select id from users where id = ${userId} and invitation_hash is not null and deleted_at is null
+  `
+  return rows.length > 0
+}
+
 /**
  * Use up a token: set the chosen password and activate the account. Returns
  * the user, or null when the token is unknown, expired, used or withdrawn.
