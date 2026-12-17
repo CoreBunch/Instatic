@@ -19,6 +19,8 @@ import { clearDataMetaCache } from '@admin/shared/DataBindingPicker/cache'
 import { useEditorStore } from '@site/store/store'
 import { makeNode, makePage, makeSite } from '../fixtures'
 import type { DynamicPropBinding } from '@core/page-tree'
+import type { PropertyControl } from '@core/module-engine'
+import { RICH_TEXT_IN_PLAIN_TEXT_REASON } from '@admin/shared/DataBindingPicker/bindingCompatibility'
 
 // ---------------------------------------------------------------------------
 // Fixture data
@@ -311,7 +313,102 @@ describe('DynamicBindingControl picker', () => {
     expect(screen.getByText('Post slug')).toBeDefined()
   })
 
-  it('toggles the popover closed when the affordance button is clicked again', async () => {
+  // Issue 687 part A: a rich text field dropped into a plain-text prop is
+  // published as its raw markdown source. The picker keeps the field visible
+  // (an author looks for "Body" here) but disabled, with the reason and the
+  // way that does work.
+  describe('rich text fields under plain-text controls', () => {
+    function renderTokenControl(control: PropertyControl, inserted: string[]) {
+      loadTemplatePageInStore('posts')
+      render(
+        <DynamicBindingControl
+          propKey="text"
+          label="Text"
+          control={control}
+          onSet={() => {}}
+          onClear={() => {}}
+          insertMode
+          onInsertToken={(token) => inserted.push(token)}
+          availableFields={[
+            { id: 'body', label: 'Body (post-type, markdown)', format: 'html' },
+            { id: 'excerptHtml', label: 'Excerpt', format: 'html' },
+            { id: 'permalink', label: 'Permalink', format: 'url' },
+          ]}
+          renderControl={(labelAction) => <><input aria-label="Text" />{labelAction}</>}
+        />,
+      )
+    }
+
+    async function openPicker() {
+      fireEvent.click(screen.getByRole('button', { name: /insert binding for text/i }))
+      const menu = await screen.findByRole('menu', { name: /insert binding for text/i })
+      await waitFor(() => expect(screen.getByText('Title')).toBeDefined())
+      return menu
+    }
+
+    function fieldRow(label: string): HTMLButtonElement {
+      const row = screen.getAllByRole('button').find((b) => b.textContent?.startsWith(label))
+      if (!row) throw new Error(`no field row for ${label}`)
+      return row as HTMLButtonElement
+    }
+
+    for (const control of [
+      { type: 'text', label: 'Text' },
+      { type: 'textarea', label: 'Text' },
+    ] satisfies PropertyControl[]) {
+      it(`disables the Body field with a reason for a ${control.type} control`, async () => {
+        const inserted: string[] = []
+        renderTokenControl(control, inserted)
+        await openPicker()
+
+        const body = fieldRow('Body')
+        expect(body.disabled).toBe(true)
+        const reasonId = body.getAttribute('aria-describedby')
+        expect(reasonId).toBeTruthy()
+        const reason = document.getElementById(reasonId!)
+        expect(reason?.textContent).toBe(RICH_TEXT_IN_PLAIN_TEXT_REASON)
+        expect(reason?.textContent).toContain('Content Outlet')
+
+        fireEvent.click(body)
+        expect(inserted).toEqual([])
+      })
+    }
+
+    it('disables a loop-only rich text field the same way', async () => {
+      const inserted: string[] = []
+      renderTokenControl({ type: 'text', label: 'Text' }, inserted)
+      await openPicker()
+
+      // `excerptHtml` is not a Posts table field, so it comes from the loop.
+      const excerpt = fieldRow('Excerpt')
+      expect(excerpt.disabled).toBe(true)
+      fireEvent.click(excerpt)
+      expect(inserted).toEqual([])
+    })
+
+    it('still offers plain fields, and inserts their token', async () => {
+      const inserted: string[] = []
+      renderTokenControl({ type: 'text', label: 'Text' }, inserted)
+      await openPicker()
+
+      const title = fieldRow('Title')
+      expect(title.disabled).toBe(false)
+      expect(title.getAttribute('aria-describedby')).toBeNull()
+      fireEvent.click(title)
+      fireEvent.click(fieldRow('Permalink'))
+      expect(inserted).toEqual(['{currentEntry.title}', '{currentEntry.permalink}'])
+    })
+
+    it('still hides fields unrelated to text, with no reason row', async () => {
+      const inserted: string[] = []
+      renderTokenControl({ type: 'text', label: 'Text' }, inserted)
+      await openPicker()
+
+      expect(screen.queryByText('Featured media')).toBeNull()
+    })
+  })
+
+  it('toggles the popover closed when the affordance button is clicked agai', async () => {
     renderBinding()
     fireEvent.click(screen.getByRole('button', { name: /bind text/i }))
     await waitFor(() => expect(screen.getByRole('menu', { name: /bind text/i })).toBeDefined())

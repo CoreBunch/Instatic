@@ -139,6 +139,21 @@
     border-radius: var(--radius-sm);
 }
 
+/*
+ * A field the control cannot take, kept visible because an author would look
+ * for it here: the disabled row, then the reason it is unavailable.
+ */
+.unavailableField {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4xs);
+}
+
+.unavailableField .incompatibleHint {
+    margin: 0;
+    line-height: 1.45;
+}
+
 /* ── Field row internals ─────────────────────────────────────────────────── */
 
 .fieldRowInner {

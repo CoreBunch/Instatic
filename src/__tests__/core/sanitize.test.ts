@@ -125,6 +125,108 @@ describe('sanitizeRichtext() — safe markup preservation', () => {
     expect(html).toBe('')
   })
 
+  it('preserves tables and dividers across repeated content sanitization', () => {
+    const input = '<p>Before</p><hr><table><caption>Totals</caption>'
+      + '<thead><tr><th scope="col" align="left">Name</th><th colspan="2" align="center">Qty</th></tr></thead>'
+      + '<tbody><tr><td rowspan="2" align="right">A</td><td>1</td><td>2</td></tr></tbody>'
+      + '<tfoot><tr><td colspan="3">Sum</td></tr></tfoot></table>'
+    const html = sanitizeRichtext(input, RICHTEXT_CONTENT_CONFIG)
+    expect(html).toBe(input)
+    expect(sanitizeRichtext(html, RICHTEXT_CONTENT_CONFIG)).toBe(html)
+  })
+
+  it('keeps tables and dividers out of the default profile', () => {
+    const html = sanitizeRichtext('<p>Hi</p><hr><table><tbody><tr><td align="center">cell</td></tr></tbody></table>')
+    expect(html).not.toMatch(/<hr|<table|<tbody|<tr|<td|align/)
+    expect(html).toContain('<p>Hi</p>')
+  })
+
+  it('strips event handlers, styles and URL attributes from every table element', () => {
+    for (const tag of ['table', 'caption', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td']) {
+      const hostile = `<${tag} onclick="alert(1)" onmouseover="alert(1)" style="position:fixed;background:url(//evil.example/x)"`
+        + ' background="javascript:alert(1)" bgcolor="red" data-x="1" width="9999" height="9999" srcset="/a 2x" poster="/a" formaction="/a">'
+      const table = { table: hostile, caption: `<table>${hostile}`, thead: `<table>${hostile}`, tbody: `<table>${hostile}`, tfoot: `<table>${hostile}`, tr: `<table><tbody>${hostile}`, th: `<table><tbody><tr>${hostile}`, td: `<table><tbody><tr>${hostile}` }[tag]
+      const html = sanitizeRichtext(`${table}x</table>`, RICHTEXT_CONTENT_CONFIG)
+      expect(html).toContain(`<${tag}>`)
+      expect(html).not.toMatch(/onclick|onmouseover|style|background|bgcolor|data-x|javascript:|evil\.example|width|height|srcset|poster|formaction/)
+    }
+    expect(sanitizeRichtext('<hr onclick="alert(1)" style="color:red" size="50" color="red">', RICHTEXT_CONTENT_CONFIG)).toBe('<hr>')
+    expect(sanitizeRichtext('<hr width="9999" height="9999"><p width="9999">p</p><img src="/a.jpg" width="320" height="200">', RICHTEXT_CONTENT_CONFIG))
+      .toBe('<hr><p>p</p><img src="/a.jpg" width="320" height="200">')
+  })
+
+  it('removes scripts, script links and unsafe images inside a table cell', () => {
+    const html = sanitizeRichtext(
+      '<table><tbody><tr><td>one<script>alert(1)</script><a href="javascript:alert(2)">link</a>'
+      + '<img src="data:image/png;base64,AAAA" onerror="alert(3)"><iframe src="https://evil.example"></iframe>'
+      + '<style>td{position:fixed}</style><svg onload="alert(4)"></svg><form><input></form></td></tr></tbody></table>',
+      RICHTEXT_CONTENT_CONFIG,
+    )
+    expect(html).toBe('<table><tbody><tr><td>one<a>link</a><img></td></tr></tbody></table>')
+  })
+
+  it('keeps cell attributes only on cells and only with the values a table needs', () => {
+    const kept = '<table><tbody><tr><th scope="row" colspan="2" rowspan="3" align="center">h</th><td colspan="12" align="right">d</td></tr></tbody></table>'
+    expect(sanitizeRichtext(kept, RICHTEXT_CONTENT_CONFIG)).toBe(kept)
+    for (const attribute of [
+      'align="justify"', 'align="javascript:alert(1)"', 'align="center;position:fixed"', 'align=""',
+      'colspan="0"', 'colspan="-1"', 'colspan="1e9"', 'colspan="99999"', 'colspan="2 onclick=alert(1)"',
+      'rowspan="0"', 'rowspan="x"', 'rowspan="65535"',
+      'scope="javascript:alert(1)"', 'scope="page"',
+    ]) {
+      expect(sanitizeRichtext(`<table><tbody><tr><th ${attribute}>h</th></tr></tbody></table>`, RICHTEXT_CONTENT_CONFIG))
+        .toBe('<table><tbody><tr><th>h</th></tr></tbody></table>')
+    }
+    // `scope` belongs to header cells.
+    expect(sanitizeRichtext('<table><tbody><tr><td scope="row">d</td></tr></tbody></table>', RICHTEXT_CONTENT_CONFIG))
+      .toBe('<table><tbody><tr><td>d</td></tr></tbody></table>')
+    // None of them reaches an element that is not a cell.
+    expect(sanitizeRichtext(
+      '<p align="center" colspan="2">p</p><div align="right" rowspan="2" scope="row">d</div><img src="/a.jpg" align="left"><hr align="left">'
+      + '<table align="center"><tbody align="center"><tr align="center" colspan="2"><td>c</td></tr></tbody></table>',
+      RICHTEXT_CONTENT_CONFIG,
+    )).toBe('<p>p</p><div>d</div><img src="/a.jpg"><hr><table><tbody><tr><td>c</td></tr></tbody></table>')
+  })
+
+  it('sanitizes deeply nested tables at every level', () => {
+    const depth = 60
+    const open = '<table onclick="alert(1)" style="color:red" background="javascript:alert(1)"><tbody><tr><td onclick="alert(1)" style="color:red">'
+    const html = sanitizeRichtext(
+      `${open.repeat(depth)}<script>alert(1)</script><a href="javascript:alert(1)">deep</a>${'</td></tr></tbody></table>'.repeat(depth)}`,
+      RICHTEXT_CONTENT_CONFIG,
+    )
+    expect(html).toBe(`${'<table><tbody><tr><td>'.repeat(depth)}<a>deep</a>${'</td></tr></tbody></table>'.repeat(depth)}`)
+    expect(sanitizeRichtext(html, RICHTEXT_CONTENT_CONFIG)).toBe(html)
+  })
+
+  it('does not let table parsing quirks carry markup out of a table', () => {
+    for (const input of [
+      // Foster parenting moves stray content in front of the table.
+      '<table><img src="x" onerror="alert(1)"><tr><td>a</td></tr></table>',
+      '<table><tr><td>a</td></tr><script>alert(1)</script></table>',
+      '<table><a href="javascript:alert(1)">x</a><tr><td>a</td></tr></table>',
+      // Foreign content and raw text elements around table markup.
+      '<svg><table><tr><td><style><img src=x onerror=alert(1)></style></td></tr></table></svg>',
+      '<math><mtext><table><mglyph><style><img src=x onerror=alert(1)></style></mglyph></table></mtext></math>',
+      '<table><tr><td><noscript><p title="</noscript><img src=x onerror=alert(1)>"></noscript></td></tr></table>',
+      '<table><tr><td><template><script>alert(1)</script></template></td></tr></table>',
+      '<table><caption><select><option><img src=x onerror=alert(1)></option></select></caption></table>',
+    ]) {
+      const html = sanitizeRichtext(input, RICHTEXT_CONTENT_CONFIG)
+      expect(html).not.toMatch(/onerror|<script|javascript:|alert\(|<style|<svg|<math|<template|<select|<noscript/)
+      expect(sanitizeRichtext(html, RICHTEXT_CONTENT_CONFIG)).toBe(html)
+    }
+  })
+
+  it('keeps video and other embeds out of content', () => {
+    const html = sanitizeRichtext(
+      '<p>Hi</p><video controls src="/uploads/a.mp4" poster="/p.jpg" autoplay><source src="/uploads/a.webm"><track src="/t.vtt"></video>'
+      + '<audio src="/a.mp3"></audio><iframe src="https://www.youtube.com/embed/x"></iframe><embed src="/a.swf"><object data="/a.swf"></object>',
+      RICHTEXT_CONTENT_CONFIG,
+    )
+    expect(html).toBe('<p>Hi</p>')
+  })
+
   it('preserves plain text unchanged', () => {
     const result = sanitizeRichtext('Hello, World!')
     expect(result).toBe('Hello, World!')
@@ -156,9 +258,32 @@ describe('sanitizeRichtext() — safe markup preservation', () => {
   })
 
   it('adds rel="noopener noreferrer" and target="_blank" to all links', () => {
-    const result = sanitizeRichtext('<a href="https://example.com">Link</a>')
-    expect(result).toContain('rel="noopener noreferrer"')
-    expect(result).toContain('target="_blank"')
+    for (const href of ['https://example.com', '/about', '#top']) {
+      const result = sanitizeRichtext(`<a href="${href}">Link</a>`)
+      expect(result).toContain('rel="noopener noreferrer"')
+      expect(result).toContain('target="_blank"')
+    }
+  })
+
+  it('opens only links to another site in a new tab for published content', () => {
+    const stay = ['/about', 'about', '#top', '?page=2', 'mailto:hi@example.com', 'tel:+1', '']
+    for (const href of stay) {
+      expect(sanitizeRichtext(`<a href="${href}">Link</a>`, RICHTEXT_CONTENT_CONFIG)).toBe(`<a href="${href}">Link</a>`)
+    }
+    const leave = ['https://example.com', 'HTTP://example.com', '//example.com/x', '/\\example.com/x', ' https://example.com']
+    for (const href of leave) {
+      const result = sanitizeRichtext(`<a href="${href}">Link</a>`, RICHTEXT_CONTENT_CONFIG)
+      expect(result).toContain('target="_blank"')
+      expect(result).toContain('rel="noopener noreferrer"')
+    }
+  })
+
+  it('keeps and guards a target the published markup set itself', () => {
+    for (const target of ['_blank', 'preview']) {
+      const result = sanitizeRichtext(`<a href="/terms" target="${target}" rel="opener">Terms</a>`, RICHTEXT_CONTENT_CONFIG)
+      expect(result).toContain(`target="${target}"`)
+      expect(result).toContain('rel="noopener noreferrer"')
+    }
   })
 
   it('preserves <br> line breaks', () => {

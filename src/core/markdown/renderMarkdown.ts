@@ -20,7 +20,9 @@
  *     level and emits `<video controls src="...">`. This is the same syntax
  *     the editor writes for video media nodes.
  *
- * Anchors are normalised to `target="_blank" rel="noopener noreferrer"`.
+ * Links carry no `target` or `rel` here. Which links open in a new tab is
+ * decided by the sanitizer profile each caller renders through
+ * (`src/core/sanitize.ts`), so the rule lives in one place.
  *
  * The grammar supported is the full GFM set:
  *   - ATX headings, fenced and indented code blocks
@@ -58,9 +60,10 @@ marked.use({
     },
   ],
   renderer: {
-    link({ href, tokens }) {
+    link({ href, title, tokens }) {
       const inner = this.parser.parseInline(tokens)
-      return `<a href="${safeMarkdownUrl(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`
+      const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
+      return `<a href="${safeMarkdownUrl(href)}"${titleAttr}>${inner}</a>`
     },
     image({ href, text, title }) {
       const altAttr = escapeHtml(text ?? '')

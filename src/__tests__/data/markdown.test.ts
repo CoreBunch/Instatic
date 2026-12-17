@@ -159,6 +159,74 @@ describe('inline marks with whitespace at their edges', () => {
   })
 })
 
+describe('overlapping marks survive save and reload (#687, point F)', () => {
+  // Italic is left out: bold and italic sharing an edge meet as `***`, which
+  // CommonMark reads in more than one way (see content-workspace.md).
+  const MARKS = [
+    { type: 'bold' },
+    { type: 'strike' },
+    { type: 'underline' },
+    { type: 'link', attrs: { href: 'https://e.com' } },
+  ]
+  const WORDS = ['one ', 'two ', 'three']
+
+  /** Every character with the marks on it; the order marks are listed in does not matter. */
+  function markedCharacters(nodes: Array<{ text?: string; marks?: Array<{ type: string }> }>): string[] {
+    return nodes.flatMap((node) =>
+      [...(node.text ?? '')].map((char) => {
+        // A space carries no visible bold or strike, and the serializer moves it out of them.
+        const types = (node.marks ?? []).map((mark) => mark.type).filter((type) => char !== ' ' || type === 'underline' || type === 'link')
+        return `${char}:${types.sort().join('+')}`
+      }),
+    )
+  }
+
+  it('keeps every combination of bold, strike, underline and link over three words', () => {
+    const failures: string[] = []
+    const subsets = Array.from({ length: 2 ** MARKS.length }, (_, bits) => MARKS.filter((_, index) => bits & (1 << index)))
+    for (const first of subsets) for (const second of subsets) for (const third of subsets) {
+      const content = [first, second, third].map((marks, index) =>
+        marks.length > 0 ? { type: 'text', text: WORDS[index], marks } : { type: 'text', text: WORDS[index] },
+      )
+      const markdown = proseMirrorDocToMarkdown({ type: 'doc', content: [{ type: 'paragraph', content }] })
+      const reloaded = markdownToProseMirrorDoc(markdown).content?.[0]?.content ?? []
+      if (markedCharacters(reloaded).join('|') !== markedCharacters(content).join('|')) failures.push(markdown)
+    }
+    expect(failures).toEqual([])
+  })
+
+  it('writes a link that starts inside bold text as one link', () => {
+    const link = { type: 'link', attrs: { href: 'https://e.com' } }
+    const markdown = proseMirrorDocToMarkdown({
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'fett ', marks: [{ type: 'bold' }] },
+          { type: 'text', text: 'halb', marks: [{ type: 'bold' }, link] },
+          { type: 'text', text: ' link', marks: [link] },
+        ],
+      }],
+    })
+    expect(markdown).toBe('**fett** [**halb** link](https://e.com)')
+  })
+
+  it('keeps code innermost and unescaped', () => {
+    const markdown = proseMirrorDocToMarkdown({
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'run ', marks: [{ type: 'bold' }] },
+          { type: 'text', text: 'a_b*c', marks: [{ type: 'bold' }, { type: 'code' }] },
+          { type: 'text', text: ' now', marks: [{ type: 'code' }] },
+        ],
+      }],
+    })
+    expect(markdown).toBe('**run `a_b*c`**` now`')
+  })
+})
+
 describe('link destinations survive save and reload (#687, point E)', () => {
   const linkDoc = (href: string): JSONNode => ({
     type: 'doc',
@@ -197,11 +265,10 @@ describe('publisher markdown renderer', () => {
     expect(html).toContain('<ul>')
   })
 
-  it('emits safe URLs and target=_blank for inline links', () => {
-    const html = renderMarkdownToHtml('See [the docs](https://example.com).')
-    expect(html).toContain('href="https://example.com"')
-    expect(html).toContain('target="_blank"')
-    expect(html).toContain('rel="noopener noreferrer"')
+  it('emits safe URLs for inline links and leaves the new-tab rule to the sanitizer', () => {
+    const html = renderMarkdownToHtml('See [the docs](https://example.com "Docs").')
+    expect(html).toContain('<a href="https://example.com" title="Docs">the docs</a>')
+    expect(renderMarkdownToHtml('[x](javascript:alert(1))')).toContain('href="#"')
   })
 
   it('drops javascript: URLs in images and links', () => {

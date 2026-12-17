@@ -9,6 +9,10 @@
  * Defence in depth: every raw tool input is re-validated against the
  * canonical TypeBox `inputSchema` before dispatch — the model's argument JSON
  * is untrusted no matter which provider produced it.
+ *
+ * A key the schema does not declare is refused, not dropped: validation cleans
+ * the value, so without the check a misspelt or made-up key would disappear
+ * and the tool would report success for input it never applied.
  */
 
 import { parseValue, safeParseValue } from '@core/utils/typeboxHelpers'
@@ -21,6 +25,7 @@ import type {
   ToolContext,
 } from '../../runtime/types'
 import type { ToolContextBase } from '../types'
+import { describeUnknownInputKeys, findUnknownInputKeys } from './unknownInputKeys'
 
 /**
  * Execute one tool call and return the canonical `AiToolOutput`.
@@ -37,13 +42,22 @@ export async function executeAiTool(
   bridge: AiBrowserBridge,
   signal: AbortSignal,
   toolContextBase: ToolContextBase,
+  serverInput?: Readonly<Record<string, unknown>>,
 ): Promise<AiToolOutput> {
+  const unknownKeys = findUnknownInputKeys(aiTool.inputSchema, rawInput)
+  if (unknownKeys.length > 0) {
+    return { ok: false, error: describeUnknownInputKeys(aiTool.name, unknownKeys) }
+  }
+
   let validated: unknown
   try {
     validated = parseValue(aiTool.inputSchema, rawInput)
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid tool input.'
     return { ok: false, error: message }
+  }
+  if (serverInput && typeof validated === 'object' && validated !== null) {
+    validated = { ...validated, ...serverInput }
   }
 
   // Defence in depth: `selectToolsForScope` should never have offered a
