@@ -269,7 +269,7 @@ function renderAsset(asset: FrontendAsset, plugin: InstalledPlugin): ResolvedTag
   if (asset.kind === 'script') {
     const url = isExternalFrontendScriptSrc(asset.src)
       ? declaredExternalScriptUrl(plugin, asset.src)
-      : resolveFrontendAssetUrl(plugin, asset.src)
+      : frontendAssetTagUrl(plugin, asset.src)
     if (!url) return null
     const strategy = asset.strategy ?? 'defer'
     const strategyAttrs = scriptStrategyAttrs(strategy)
@@ -295,7 +295,7 @@ function renderAsset(asset: FrontendAsset, plugin: InstalledPlugin): ResolvedTag
   }
 
   if (asset.kind === 'style') {
-    const url = resolveFrontendAssetUrl(plugin, asset.href)
+    const url = frontendAssetTagUrl(plugin, asset.href)
     if (!url) return null
     const extra = formatAttrs(asset.attrs, STYLESHEET_HOST_OWNED_ATTRS)
     const pluginAttr = ` data-plugin-id="${escapeAttr(plugin.manifest.id)}"`
@@ -464,6 +464,18 @@ export function resolveFrontendAssetUrl(plugin: InstalledPlugin, relativePath: s
   const base = plugin.manifest.assetBasePath
   if (!base) return null
   return `${base.replace(/\/+$/g, '')}/${relativePath.replace(/^\/+/g, '')}`
+}
+
+/**
+ * The URL a published tag uses for one of the plugin's own files: its path,
+ * plus `?v=<content version>` when the install recorded one. The version is
+ * what lets the upload route answer with a cacheable response; a plugin
+ * installed before versions were recorded keeps a bare, revalidated URL.
+ */
+function frontendAssetTagUrl(plugin: InstalledPlugin, relativePath: string): string | null {
+  const url = resolveFrontendAssetUrl(plugin, relativePath)
+  const version = plugin.manifest.assetVersions?.[relativePath.replace(/^\/+/g, '')]
+  return url && version ? `${url}?v=${version}` : url
 }
 
 function formatAttrs(

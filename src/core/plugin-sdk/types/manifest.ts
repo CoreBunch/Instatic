@@ -64,6 +64,12 @@ export interface PluginManifest {
   grantedPermissions?: PluginPermission[]
   entrypoints?: PluginEntrypoints
   assetBasePath?: string
+  /**
+   * Set by the host at install, never by the plugin: the content version of
+   * each local `frontend.assets` file, by its path in the package. Published
+   * pages stamp it on the file's URL so browsers can cache the file.
+   */
+  assetVersions?: Record<string, string>
   resources: PluginResource[]
   adminPages: PluginAdminPage[]
   /** Optional Visual Component / template / class pack. */

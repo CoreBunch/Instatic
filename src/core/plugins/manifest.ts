@@ -244,6 +244,12 @@ export const PluginManifestSchema = Type.Object({
   // Email templates the plugin can send: see `./manifestMail`.
   mail: Type.Optional(mailSchema),
   assetBasePath: Type.Optional(Type.String({ pattern: ASSET_BASE_PATH_PATTERN.source })),
+  // Server-controlled, like `assetBasePath`: the content version of each local
+  // `frontend.assets` file, written by `writePluginPackageFiles` on zip install.
+  assetVersions: Type.Optional(Type.Record(
+    Type.String({ pattern: SAFE_ASSET_PATH_PATTERN.source }),
+    Type.String({ pattern: '^[a-f0-9]{12}$' }),
+  )),
   resources: Type.Array(resourceSchema, { maxItems: 20, default: [] }),
   adminPages: Type.Array(adminPageSchema, { maxItems: 20, default: [] }),
   pack: Type.Optional(Type.Object({
@@ -585,6 +591,7 @@ export function parsePluginManifest(input: unknown): PluginManifest {
       : undefined,
     entrypoints: data.entrypoints,
     assetBasePath: data.assetBasePath,
+    assetVersions: data.assetVersions,
     resources,
     adminPages,
     pack: data.pack,
