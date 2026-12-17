@@ -92,9 +92,11 @@ skipped (not failed) while it is off. It uses
 the workflow's OIDC token, so the repository holds no npm token, and the
 package gets a provenance attestation. One-time setup, in this order:
 
-1. Create the `instatic` organisation on npm.
+1. Create the `instatic-cms` organisation on npm (the `instatic` scope
+   belongs to someone else), with a second owner.
 2. Publish the package once by hand so it exists: download the tarball from a
    release and run `npm publish instatic-cms-plugin-sdk-<version>.tgz --access public`.
+   For a prerelease add `--tag next`, so it does not become `latest`.
 3. In the package's settings on npm, add a trusted publisher: GitHub Actions,
    repository `CoreBunch/Instatic`, workflow file `release.yml`.
 4. Set the repository variable `PUBLISH_PLUGIN_SDK_TO_NPM` to `true`.
