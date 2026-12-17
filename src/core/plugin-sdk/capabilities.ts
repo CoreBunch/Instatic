@@ -11,6 +11,7 @@ export interface PluginCapability {
   surfaces: PluginCapabilitySurface[]
 }
 
+/** @experimental May change in any minor release. */
 export const PLUGIN_CAPABILITIES: PluginCapability[] = [
   {
     permission: 'admin.navigation',
@@ -205,7 +206,7 @@ export const PLUGIN_CAPABILITIES: PluginCapability[] = [
   {
     permission: 'cms.content.publish',
     label: 'Publish CMS content',
-    description: 'Allows the plugin to publish or schedule-publish individual entries and to republish every published page. The full publish pipeline runs (publish.before → publish.html → publish.after), so hook listeners from other plugins fire as part of the chain.',
+    description: 'Allows the plugin to publish or schedule-publish individual entries and to republish every directly routable published page. The full publish pipeline runs (publish.before → publish.html → publish.after), so hook listeners from other plugins fire as part of the chain.',
     risk: 'high',
     surfaces: ['server', 'cms'],
   },
@@ -271,18 +272,22 @@ const capabilityByPermission = new Map(
   PLUGIN_CAPABILITIES.map((capability) => [capability.permission, capability]),
 )
 
+/** @experimental May change in any minor release. */
 export function isPluginPermission(value: unknown): value is PluginPermission {
   return typeof value === 'string' && capabilityByPermission.has(value as PluginPermission)
 }
 
+/** @experimental May change in any minor release. */
 export function permissionLabel(permission: PluginPermission): string {
   return capabilityByPermission.get(permission)?.label ?? permission
 }
 
+/** @experimental May change in any minor release. */
 export function permissionDescription(permission: PluginPermission): string {
   return capabilityByPermission.get(permission)?.description ?? ''
 }
 
+/** @experimental May change in any minor release. */
 export function permissionsForSurface(surface: PluginCapabilitySurface): PluginPermission[] {
   return PLUGIN_CAPABILITIES
     .filter((capability) => capability.surfaces.includes(surface))

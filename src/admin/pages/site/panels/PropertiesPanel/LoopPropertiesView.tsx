@@ -13,6 +13,7 @@
  * Achromatic palette (Constraint #376). CSS Modules only (Constraint #402).
  */
 
+import { Alert } from '@ui/components/Alert'
 import { useAsyncResource } from '@admin/lib/useAsyncResource'
 import { useEditorStore } from '@site/store/store'
 import { loopSourceLabel, useLoopSourceMissing, useLoopSources } from '@site/hooks/useLoopSources'
@@ -27,11 +28,11 @@ import type { LoopEntitySource } from '@core/loops/types'
 import type { DataRow, DataTableListItem } from '@core/data/schemas'
 import type { PropertyControl, PropertySchema } from '@core/module-engine'
 import { listCmsDataRows, listCmsDataTables } from '@core/persistence/cmsData'
-import { getAncestors, type Page } from '@core/page-tree'
+import type { Page } from '@core/page-tree'
 import { PropertyControlRenderer } from '@site/property-controls/PropertyControlRenderer'
+import { entryCollectionFieldOptions } from './loopEntryFieldOptions'
 import { CUSTOM_HTML_TAG_VALUE } from '@core/htmlAttributes'
 import { customHtmlTagControl, htmlTagControl } from '@modules/base/utils/htmlTag'
-import styles from './LoopPropertiesView.module.css'
 
 interface LoopPropertiesViewProps {
   nodeId: string
@@ -266,10 +267,10 @@ export function LoopPropertiesView({ nodeId, props, activePage }: LoopProperties
         onChange={handleSourceChange}
       />
       {sourceUnavailable ? (
-        <p role="status" className={styles.sourceUnavailable}>
+        <Alert tone="warning" role="status">
           No source named “{sourceId}” is available, so this loop publishes nothing. The plugin
           that provides it may be disabled or removed. Enable it again, or pick another source.
-        </p>
+        </Alert>
       ) : null}
 
       {source
@@ -358,49 +359,4 @@ export function LoopPropertiesView({ nodeId, props, activePage }: LoopProperties
       ) : null}
     </>
   )
-}
-
-function entryCollectionFieldOptions(
-  activePage: Page | null,
-  nodeId: string,
-  tables: DataTableListItem[],
-): Array<{ label: string; value: string }> {
-  if (!activePage) return []
-
-  const enclosingDataRowsLoop = [...getAncestors(activePage, nodeId)]
-    .reverse()
-    .find((node) => node.moduleId === 'base.loop' && node.props.sourceId === 'data.rows')
-  const filters = enclosingDataRowsLoop?.props.filters
-  const enclosingTableId =
-    filters && typeof filters === 'object' && !Array.isArray(filters)
-      ? (filters as Record<string, unknown>).tableId
-      : null
-
-  let contextTables: DataTableListItem[]
-  if (typeof enclosingTableId === 'string' && enclosingTableId) {
-    contextTables = tables.filter((table) => table.id === enclosingTableId)
-  } else if (activePage.template?.target.kind === 'postTypes') {
-    const slugs = new Set(activePage.template.target.tableSlugs)
-    contextTables = tables.filter((table) => slugs.has(table.slug))
-  } else {
-    contextTables = []
-  }
-
-  const showTableName = contextTables.length > 1
-  const seen = new Set<string>()
-  const options: Array<{ label: string; value: string }> = []
-  for (const table of contextTables) {
-    for (const field of table.fields) {
-      const isCollection =
-        field.type === 'multiSelect' ||
-        ((field.type === 'media' || field.type === 'relation') && field.allowMultiple === true)
-      if (!isCollection || seen.has(field.id)) continue
-      seen.add(field.id)
-      options.push({
-        label: showTableName ? `${table.name} → ${field.label}` : field.label,
-        value: field.id,
-      })
-    }
-  }
-  return options
 }

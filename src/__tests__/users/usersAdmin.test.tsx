@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import type { ReactNode } from 'react'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from '@admin/lib/routing'
 import { UsersPage } from '@users/UsersPage'
 import { AdminSessionProvider } from '@admin/session'
@@ -55,9 +55,10 @@ const roles = [
   },
 ]
 
-function userFixture(overrides: Partial<CmsCurrentUser>): CmsCurrentUser {
+function userFixture(overrides: Partial<CmsCurrentUser>): CmsCurrentUser & { invitationPending: boolean } {
   return {
     id: 'user',
+    invitationPending: false,
     email: 'user@example.com',
     displayName: 'User',
     status: 'active',
@@ -251,7 +252,12 @@ beforeEach(() => {
   setupEditorState()
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users })
+    if (url.startsWith('/admin/api/cms/users?q=')) {
+      const query = new URL(url, 'http://localhost').searchParams.get('q')!.toLowerCase()
+      const matches = users.filter((user) => user.email.toLowerCase().includes(query))
+      return json({ users: matches, invitations: { link: true, email: false }, offset: 0, matching: matches.length })
+    }
+    if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users, invitations: { link: true, email: false }, offset: 0, matching: users.length })
     if (url === '/admin/api/cms/roles' && init?.method === 'GET') return json({ roles })
     if (url === '/admin/api/cms/audit' && init?.method === 'GET') return json({ events: auditEvents })
     const ambient = ambientFetchFallback(url)
@@ -271,7 +277,7 @@ describe('UsersPage', () => {
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       calls.push(`${init?.method ?? 'GET'} ${url}`)
-      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users })
+      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users, invitations: { link: true, email: false }, offset: 0, matching: users.length })
       if (url === '/admin/api/cms/roles' && init?.method === 'GET') return json({ roles })
       if (url === '/admin/api/cms/audit' && init?.method === 'GET') return json({ events: auditEvents })
       const ambient = ambientFetchFallback(url)
@@ -295,12 +301,34 @@ describe('UsersPage', () => {
     expect(calls).not.toContain('GET /admin/api/cms/audit')
   })
 
+  it('disables Invite user when the site cannot make an invitation link', async () => {
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users, invitations: { link: false, email: false }, offset: 0, matching: users.length })
+      if (url === '/admin/api/cms/roles' && init?.method === 'GET') return json({ roles })
+      const ambient = ambientFetchFallback(url)
+      if (ambient) return ambient
+      return json({ error: `Unhandled ${url}` }, 500)
+    }
+
+    render(
+      <Wrapper user={currentUser(['users.manage'])}>
+        <UsersPage />
+      </Wrapper>,
+    )
+
+    expect(await screen.findByRole('table', { name: 'Users' })).toBeDefined()
+    const inviteButton = screen.getByRole('button', { name: 'Invite user' })
+    expect(inviteButton.hasAttribute('disabled') || inviteButton.getAttribute('aria-disabled') === 'true').toBe(true)
+    expect(screen.getByRole('button', { name: 'Create User' }).hasAttribute('disabled')).toBe(false)
+  })
+
   it('limits a role manager to role management affordances without fetching users or audit events', async () => {
     const calls: string[] = []
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       calls.push(`${init?.method ?? 'GET'} ${url}`)
-      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users })
+      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users, invitations: { link: true, email: false }, offset: 0, matching: users.length })
       if (url === '/admin/api/cms/roles' && init?.method === 'GET') return json({ roles })
       if (url === '/admin/api/cms/audit' && init?.method === 'GET') return json({ events: auditEvents })
       const ambient = ambientFetchFallback(url)
@@ -329,7 +357,7 @@ describe('UsersPage', () => {
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       calls.push(`${init?.method ?? 'GET'} ${url}`)
-      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users })
+      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users, invitations: { link: true, email: false }, offset: 0, matching: users.length })
       if (url === '/admin/api/cms/roles' && init?.method === 'GET') return json({ roles })
       if (url === '/admin/api/cms/audit' && init?.method === 'GET') return json({ events: auditEvents })
       const ambient = ambientFetchFallback(url)
@@ -427,7 +455,7 @@ describe('UsersPage', () => {
 
     const search = screen.getByLabelText('Search name or email')
     fireEvent.change(search, { target: { value: 'TEST@' } })
-    expect(screen.queryByLabelText('User hello@davidbabinec.com')).toBeNull()
+    await waitFor(() => expect(screen.queryByLabelText('User hello@davidbabinec.com')).toBeNull())
     const userRow = screen.getByLabelText('User test@test.com')
     expect(within(userRow).getByText('Active')).toBeDefined()
     expect(within(userRow).getByText('Member')).toBeDefined()

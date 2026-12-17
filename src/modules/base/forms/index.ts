@@ -37,6 +37,7 @@ import { htmlAttributesAttr } from '@core/publisher'
 import {
   DEFAULT_MEMBER_FORM_ACTION,
   MEMBER_FORM_ACTIONS,
+  PAIR_FORM_ACTION,
   memberFormAction,
   memberFormActionPath,
 } from '@core/members'
@@ -83,6 +84,7 @@ const InputPropsSchema = Type.Object({
     Type.Literal('file'),
     Type.Literal('hidden'),
   ], { default: 'text' }),
+  multiple: Type.Boolean({ default: false }),
   fieldId: Type.String({ default: '' }),
   name: Type.String({ default: '' }),
   id: Type.String({ default: '' }),
@@ -183,6 +185,7 @@ const FormMessagePropsSchema = Type.Object({
   /** An error message only: show it for errors about this one field instead of every error. */
   fieldName: Type.String({ default: '' }),
   text: Type.String({ default: '' }),
+  htmlAttributes: Type.Record(Type.String(), Type.String(), HtmlAttributesPropSchemaOptions),
 })
 
 type FormMessageProps = Static<typeof FormMessagePropsSchema>
@@ -220,7 +223,7 @@ export const FormModule: ModuleDefinition<FormProps> = {
       { label: 'Show message', value: 'message' },
       { label: 'Redirect', value: 'redirect' },
     ] },
-    successMessage: { type: 'text', label: 'Success message', condition: { field: 'successBehavior', eq: 'message' } },
+    successMessage: { type: 'textarea', label: 'Success message', condition: { field: 'successBehavior', eq: 'message' } },
     redirectUrl: { type: 'url', label: 'Redirect URL', condition: { field: 'successBehavior', eq: 'redirect' } },
     honeypotName: { type: 'text', label: 'Honeypot field', condition: { field: 'mode', eq: 'cms' } },
     minSubmitSeconds: { type: 'number', label: 'Minimum fill seconds', condition: { field: 'mode', eq: 'cms' } },
@@ -232,6 +235,7 @@ export const FormModule: ModuleDefinition<FormProps> = {
   htmlTag: 'form',
   render: (props, renderedChildren) => {
     const formId = normalizeIdentifierValue(props.formId, 'form')
+    const paired = props.mode === 'member' && props.memberAction === PAIR_FORM_ACTION
     const attrs = [
       `data-instatic-form-id="${formId}"`,
       `data-instatic-form-mode="${props.mode}"`,
@@ -240,6 +244,7 @@ export const FormModule: ModuleDefinition<FormProps> = {
       props.mode === 'custom' ? `method="${props.method}"` : '',
       // A member form is a real POST to the member endpoint, so it works with
       // scripts off; the runtime upgrades it to an in-place submit.
+      paired ? 'data-instatic-pair-form method="post"' :
       props.mode === 'member' ? `action="${memberFormActionPath(props.memberAction)}" method="post"` : '',
       props.successBehavior === 'message' ? `data-instatic-success-message="${props.successMessage}"` : '',
       props.successBehavior === 'redirect' ? `data-instatic-success-redirect="${safeUrl(props.redirectUrl)}"` : '',
@@ -254,7 +259,7 @@ export const FormModule: ModuleDefinition<FormProps> = {
       html: `<form ${attrs}${authored}>${honeypot}${memberHiddenInputs(props)}${renderedChildren.join('')}</form>`,
       // CMS-native and member forms use the browser runtime; custom-action
       // forms are plain HTML form submissions and ship zero JS.
-      ...(props.mode === 'custom' ? {} : { js: FORM_RUNTIME_JS }),
+      ...(props.mode === 'custom' || paired ? {} : { js: FORM_RUNTIME_JS }),
     }
   },
 }
@@ -328,14 +333,14 @@ export const InputModule: ModuleDefinition<InputProps> = {
     ['name', props.name || props.fieldId],
     ['id', props.id],
     ['placeholder', props.placeholder],
-    ['value', props.value],
+    ['value', props.inputType === 'file' ? '' : props.value],
     ['autocomplete', props.autocomplete],
     ['min', props.min],
     ['max', props.max],
     ['minlength', positiveNumber(props.minLength)],
     ['maxlength', positiveNumber(props.maxLength)],
     ['pattern', props.pattern],
-  ])}${booleanAttrs(props, ['required', 'disabled', 'readOnly'])}${htmlAttributesAttr(props.htmlAttributes)}>` }),
+  ])}${booleanAttrs(props, ['required', 'disabled', 'readOnly', ...(props.inputType === 'file' && props.multiple ? ['multiple'] : [])])}${htmlAttributesAttr(props.htmlAttributes)}>` }),
 }
 
 export const TextareaModule: ModuleDefinition<TextareaProps> = {
@@ -530,13 +535,14 @@ export const FormMessageModule: ModuleDefinition<FormMessageProps> = {
       condition: { field: 'kind', eq: 'error' },
     },
     text: { type: 'text', label: 'Text' },
+    htmlAttributes: htmlAttributesControl(),
   },
   propsSchema: FormMessagePropsSchema,
   defaults: Value.Create(FormMessagePropsSchema),
   component: FormMessageEditor,
   htmlTag: 'div',
   render: (props) => ({
-    html: `<div data-instatic-form-message="${props.kind}" data-instatic-form-id="${normalizeIdentifierValue(props.formId)}"${props.kind === 'error' && props.fieldName ? ` data-instatic-form-field="${props.fieldName}"` : ''} role="${props.kind === 'error' ? 'alert' : 'status'}">${props.text}</div>`,
+    html: `<div data-instatic-form-message="${props.kind}" data-instatic-form-id="${normalizeIdentifierValue(props.formId)}"${props.kind === 'error' && props.fieldName ? ` data-instatic-form-field="${props.fieldName}"` : ''} role="${props.kind === 'error' ? 'alert' : 'status'}"${props.kind === 'status' ? '' : ' hidden'}${htmlAttributesAttr(props.htmlAttributes)}>${props.text}</div>`,
   }),
 }
 
@@ -561,6 +567,7 @@ function inputLikeSchema(typeLabel: string): ModuleDefinition<InputProps>['schem
     id: { type: 'text', label: 'ID' },
     placeholder: { type: 'text', label: 'Placeholder' },
     value: { type: 'text', label: 'Default value' },
+    multiple: { type: 'toggle', label: 'Multiple files', condition: { field: 'inputType', eq: 'file' } },
     required: { type: 'toggle', label: 'Required' },
     disabled: { type: 'toggle', label: 'Disabled' },
     readOnly: { type: 'toggle', label: 'Read-only' },

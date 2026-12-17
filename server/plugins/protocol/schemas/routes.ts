@@ -34,8 +34,10 @@
  * registration time.
  */
 
+import { PluginRouteDocumentationSchema } from '@core/plugins/routeDocumentation'
 import { Type } from '@sinclair/typebox'
-import { MEMBER_TAG_PATTERN, PLUGIN_APP_SCOPE_NAME_PATTERN } from '@core/members'
+import { MEMBER_TAG_PATTERN } from '@core/members'
+import { PLUGIN_APP_SCOPE_NAME_PATTERN } from '@core/plugin-sdk/manifest/patterns'
 
 const RouteMethodSchema = Type.Union([
   Type.Literal('GET'),
@@ -79,6 +81,7 @@ export const RouteRegistrationArgSchema = Type.Object(
     method: RouteMethodSchema,
     path: Type.String({ minLength: 1 }),
     access: RouteAccessSchema,
+    documentation: Type.Optional(PluginRouteDocumentationSchema),
     routeKey: Type.String({ minLength: 1 }),
   },
   { additionalProperties: false },

@@ -91,7 +91,7 @@ The route table (`src/admin/router.tsx`):
 | `/admin/plugins`                        | `<AdminEntry section="plugins" />` |
 | `/admin/users`                          | `<AdminEntry section="users" />` |
 | `/admin/ai`                             | `<AdminEntry section="ai" />` (AI credentials, models, defaults) |
-| `/admin/account`                        | `<AdminEntry section="account" />` |
+| `/admin/account`                        | `<AdminEntry section="account" />` with Overview (profile picture and name, inline email and password editing, and account protection), Active devices, and Sign-in history |
 | `/admin/plugins/:pluginId/:pageId`      | `<AdminEntry section="pluginPage" />` |
 
 Every route is wrapped with `withRouteBoundary(...)` → `<ErrorBoundary location="admin-route" resetKeys={[pathname]}>` and `<Suspense fallback={<AppLoadingScreen />}>`. The error boundary resets when the pathname changes so a broken route never strands the user.
@@ -399,6 +399,8 @@ Selectors are pure reads. Mutations go through actions (`useEditorStore.getState
 - **Design mode** (`canvasView === 'design'`): `CanvasRoot` → `CanvasTransformLayer` → `BreakpointFrame` → `IframeFrameSurface` → `NodeRenderer`. Each breakpoint gets its own iframe rendered side-by-side inside the pan/zoom transform layer. The author sees all breakpoints at once and can zoom in/out. On phones the initial frame fits the available canvas width up to 100%. The default viewport is Mobile on phones and Desktop elsewhere, and a saved viewport choice takes precedence. Larger screens open at 50% (`INITIAL_ZOOM`). Resetting with Cmd/Ctrl+0 or the toolbar percentage button zooms to 100% (`RESET_ZOOM`) around the visible canvas center, preserving the current work area.
 - **Live mode** (`canvasView === 'live'`): `CanvasRoot` → `CanvasLiveSurface` → `IframeFrameSurface` → `NodeRenderer`. A single real-size frame at 100% width (optionally clamped to a selected breakpoint's width) scrolls normally. The toolbar zoom controls pin to 100% and disable with the reason in their tooltip ("Live mode always shows 100% zoom.") — the stored design-canvas zoom is preserved for the return to design mode. Resizable with side handles. Because the live frame is flush with the top of the canvas surface, both chrome controls — `CanvasNotch` (top-center) and `CanvasModeToggle` (top-left) — render in **peek** mode: they park above the top edge and roll down on hover/`:focus-within`, so they do not overlay the page's own header. In design mode they are always pinned.
 
+The editable Site canvas owns the document-level undo and redo shortcuts. Hiding the toolbar in a docked plugin keeps those shortcuts active. Text inputs and inline editing retain their own undo history.
+
 The Site canvas measures the expanded insert notch, mode switch and editing context against the canvas width whenever the side panels, favorite list or context label change size. At narrow widths, favorites fold toward **Add**, leaving Undo, Redo and Add. The editing context folds to its device or condition icon and retains its accessible name. If the compact controls still cannot fit beside the mode switch, the switch sits on a second row. Widening the canvas restores both controls. The picker checks the current context. Choosing a viewport brings the selected block into view, or centers the frame when no block is rendered there. On phones the picker is available directly on the design canvas. Properties shows the scope beside the active selector. Desktop edits the base styles, while inline styles apply at all sizes. **Manage contexts** holds the add, edit and delete actions. Opening **Add context** or editing a context loads `CanvasContextDialog` on demand. The shared reduced-motion preference makes the change immediate.
 
 Both modes use the same `IframeFrameSurface` and the same `NodeRenderer` — they are fully editable (click-to-select, properties panel, structural edits all work). The only difference is the layout wrapper. They also share the loading treatment: while the page is hydrating, design mode renders a `CanvasFrameSkeletonFrame` per breakpoint and live mode renders the same `CanvasFrameSkeleton` inside its single frame's width model.
@@ -427,7 +429,7 @@ On a phone, tapping editable text in the design canvas selects the block and sho
 
 On phones, selecting an Image block with a literal source exposes **Replace image** in the same toolbar. Empty blocks show **Choose image**. The action requires content editing and media library access. Choosing a library asset updates the block’s base `src` across breakpoints and returns focus to the selected image. Cancel returns to the same block. Dynamically bound sources stay in Properties.
 
-Double-clicking a node whose module declares `inlineTextEdit` (`base.text`, `base.button`, childless `base.link`) edits the text **in place**: the node's own element inside the breakpoint iframe becomes the editor. `NodeRenderer` builds an `InlineEditBinding` and the module spreads `inlineEditableElementProps(binding)` onto its real root element, making it `contentEditable="plaintext-only"` (seeded once via `dangerouslySetInnerHTML` from the escaped initial value, with `\n` → `<br>`). There is no overlay and no typography mirroring — the author edits the actual published element, so the editing surface is byte-identical to what publishes. Every keystroke reads the text back with `readInlineEditableText(el)` (`el.innerText`) and commits live through `updateNodeProps`, so all breakpoint frames preview the edit; the burst coalesces into one undo entry. For single-line modules Enter commits + closes; for multiline `base.text`, Enter inserts a hard break (stored as `\n`, rendered as `<br>` everywhere) and Cmd/Ctrl+Enter commits. Blur commits + closes; Escape reverts via a single `undo()`. Canvas shortcuts (Delete/Cmd+D) are suppressed mid-edit by the `activeInlineEdit` guard in `useCanvasKeyboardShortcuts`. Session state is `activeInlineEdit` in `inlineEditSlice`. Full design: [`docs/features/canvas-iframe-per-frame.md`](features/canvas-iframe-per-frame.md) → "Inline text editing (in-place `contentEditable`)".
+Double-clicking a node whose module declares `inlineTextEdit` (`base.text`, `base.button`, childless `base.link`) edits the text **in place**: the node's own element inside the breakpoint iframe becomes the editor. `NodeRenderer` builds an `InlineEditBinding` and the module spreads `inlineEditableElementProps(binding)` onto its real root element, making it `contentEditable="plaintext-only"` (seeded once via `dangerouslySetInnerHTML` from the escaped initial value, with `\n` → `<br>`). There is no overlay and no typography mirroring — the author edits the actual published element, so the editing surface is byte-identical to what publishes. Every keystroke reads the text back with `readInlineEditableText(el)` (text nodes plus `<br>` as `\n`, so a `text-transform` style is never stored as content) and commits live through `updateNodeProps`, so all breakpoint frames preview the edit; the burst coalesces into one undo entry. For single-line modules Enter commits + closes; for multiline `base.text`, Enter inserts a hard break (stored as `\n`, rendered as `<br>` everywhere) and Cmd/Ctrl+Enter commits. Blur commits + closes; Escape reverts via a single `undo()`. Canvas shortcuts (Delete/Cmd+D) are suppressed mid-edit by the `activeInlineEdit` guard in `useCanvasKeyboardShortcuts`. Session state is `activeInlineEdit` in `inlineEditSlice`. Full design: [`docs/features/canvas-iframe-per-frame.md`](features/canvas-iframe-per-frame.md) → "Inline text editing (in-place `contentEditable`)".
 
 ### CSS injection into the iframe
 
@@ -531,7 +533,7 @@ Canvas-internal values are not CSS tokens — they are raw integers intentionall
 
 ### Panel rail
 
-42px-wide vertical strip on the far left. Primary navigation panels sit in the top group; global workspace actions such as the AI assistant are pinned to the bottom group. Each button gets an automatic rail tint from its full panel identity, with repeats avoided inside the visible rail group, and opens a panel in the left sidebar. Implementation: `src/admin/pages/site/sidebars/PanelRail/PanelRail.module.css`.
+42px-wide vertical strip on the far left. A short divider separates installed plugin panels from the built-in panels when both groups are present. Primary navigation panels sit in the top group; global workspace actions such as the AI assistant are pinned to the bottom group. Each button gets an automatic rail tint from its full panel identity, with repeats avoided inside the visible rail group, and opens a panel in the left sidebar. Implementation: `src/admin/pages/site/sidebars/PanelRail/PanelRail.module.css`.
 
 In portrait viewports up to 760px wide, the Site, Content, Data and Media workspaces place the docked rail panel below the canvas. Closing it gives the canvas the full workspace height. Returning to a wider viewport restores the saved sidebar width.
 
@@ -559,6 +561,7 @@ Every built-in left-rail panel, including AI, can be undocked independently;
 the active plugin panel follows the same host contract. An undocked panel stays open as its own draggable canvas window
 while another rail item can open normally in the left sidebar. Its rail icon is
 muted while detached, and the panel header can dock it back into the sidebar.
+The shared `PanelModeButton` uses a picture-in-picture icon for **Undock to canvas**.
 Each floating window has its own keyboard-accessible bottom-right resize handle
 (arrow keys resize by 10px; Shift+arrow by 40px). Built-in panel modes, open
 state, positions, and dimensions are persisted through
@@ -627,6 +630,8 @@ The sidebar shell expands/collapses by animating `--*-panel-width`. The panel sl
 ### Settings modal
 
 `src/admin/modals/Settings/SettingsModal.tsx`. Shares the visual language of the Spotlight palette and Module Inserter: a direct-token panel shell, `--bg-surface-2` rail with categorical accent icon chips, accent-bar section header, card-group rows (`--bg-surface-2` fills, `--panel-radius` corners, 1px gaps showing the darker panel surface through) for section content, and an Esc keycap affordance. Backdrop click and Esc both close — there is no dedicated close button.
+
+The rail footer, below the Esc keycap, shows the running release as `Instatic v<version>` (`INSTATIC_VERSION` from `@core/version`, read from `package.json` at build time). The footer is hidden on narrow screens, and the label with it.
 
 **Sections** (rail nav, four entries):
 

@@ -185,7 +185,7 @@ import { Button } from '@ui/components/Button'
 
 ### Sizes
 
-Use the same size on adjacent controls. `Button` and `SegmentedControl` use `size`. `Input` and `Select` use `fieldSize`. All four share the `xs`, `sm`, and `md` height tokens and default to `md`. A segmented control's size includes its track border and padding. Pair a `SearchBar` with `sm` controls.
+Use the same size on adjacent controls. `Button` and `SegmentedControl` use `size`. `Input` and `Select` use `fieldSize`. All four share the `xs`, `sm`, and `md` height tokens and default to `md`. A segmented control's size includes its track border and padding. Pass `fullWidth` to distribute the options evenly across the track. Pair a `SearchBar` with `sm` controls.
 
 | Size    | Height | Use for                                                            |
 |---------|--------|--------------------------------------------------------------------|
@@ -382,6 +382,21 @@ For inline page-level errors, prefer `role="alert"` content over a toast — toa
 
 ---
 
+## `Alert`
+
+Persistent inline notices use `Alert`. All four tones share the default button radius (`--input-radius`) and text size (`--text-s`). The background carries the tone.
+
+| Tone | Surface | Use |
+| --- | --- | --- |
+| `info` (default) | Neutral overlay | Context or instructions |
+| `success` | Green tint | A confirmed result or ready state |
+| `warning` | Amber tint | A consequence, limitation, or condition needing attention |
+| `danger` | Red tint | A failure or serious risk |
+
+Use `title` for an optional heading and `action` for a related control. Warning and danger default to `role="alert"`. Use `role="status"` for a previously recorded condition that can be announced politely. Keep component-local styling to placement.
+
+---
+
 ## `ContextMenu`
 
 Two positioning modes:
@@ -433,7 +448,7 @@ const triggerRef = useRef<HTMLButtonElement>(null)
 
 **Dismiss handling.** Outside `mousedown` and `contextmenu` events (capture phase) dismiss the menu without cancelling the underlying event — the first outside click both closes the menu and reaches the clicked element. Dismiss listeners attach to the parent document **and every same-origin iframe document** (`collectSameOriginDocuments` in `src/ui/lib/sameOriginDocuments.ts`), so clicking inside the canvas's per-breakpoint iframes correctly dismisses open menus. `anchorRef` gates dismiss handling (clicks inside the anchor element don't close the menu) and provides the rect for auto-flip positioning. `triggerRef` is dismiss-gate only — use it when the trigger is an editable input that must stay focused while the menu is open (e.g. `ClassPicker`). Items use `ContextMenuItem`, separators use `ContextMenuSeparator`, and nested menus use `ContextMenuSubmenu`.
 
-**Submenus (`ContextMenuSubmenu`).** Opens a positioned flyout to the right of the trigger row (flips left when it doesn't fit). Hover or `ArrowRight` opens; `ArrowLeft` / `Escape` closes the submenu only (not the parent). Clicking a submenu item calls `onClose` to close the parent menu:
+**Submenus (`ContextMenuSubmenu`).** Opens a positioned flyout to the right of the trigger row (flips left when it doesn't fit). Hover or `ArrowRight` opens; `ArrowLeft` / `Escape` closes the submenu only (not the parent). For outside-click dismissal, the flyout belongs to its nearest `ContextMenu` even though it renders in `document.body`. Clicking a submenu item calls `onClose` to close the parent menu:
 
 ```tsx
 import { ContextMenu, ContextMenuItem, ContextMenuSubmenu } from '@ui/components/ContextMenu'

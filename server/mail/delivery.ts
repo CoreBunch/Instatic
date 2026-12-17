@@ -63,6 +63,7 @@ import {
   removeQueuedMail,
   rescheduleQueuedMail,
   type QueuedMail,
+  type QueueTemplateMailInput,
 } from './queue'
 import {
   assertSendable,
@@ -70,6 +71,7 @@ import {
   captureAllowed,
   carryThroughConnector,
   MailNotConfiguredError,
+  MailTemplateDisabledError,
   MailTemplateInvalidError,
   MailVariableMissingError,
   readyToSend,
@@ -91,37 +93,10 @@ const RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000, 3_600_000
 /** Each wait is moved by up to this share either way, so retries do not arrive in step. */
 const RETRY_JITTER = 0.2
 
-export interface QueueTemplateMailInput {
-  key: string
-  to: string
-  variables: Record<string, string>
-  /**
-   * After this moment (milliseconds since the epoch) the email is not sent
-   * any more. Pass the expiry of the link it carries. Without one the email
-   * has a day.
-   */
-  deliverBefore?: number
-  /** Who asks: omitted for the core's own mail, a plugin's id otherwise. */
-  source?: string
-  /** The asking plugin's name, kept in the activity log. */
-  sourceLabel?: string
-  /** The sender's own name for this email, handed back with the outcome. */
-  reference?: string
-  /**
-   * The site member the email is for, when the sender named a member and
-   * the host looked the address up. The outcome then names the member, never
-   * the address: a sender that was not given the address does not learn it.
-   */
-  memberId?: string
-  /** The sending plugin's install; its outcome is told to that install only. */
-  installId?: string
-  /** Commit the action that produced this email with its queue entry. False means it was already accepted. */
-  acceptOnce?: (tx: DbClient) => Promise<boolean>
-}
-
 /**
  * Accept an email for delivery. Resolves `queued` once it is safely stored,
- * or `captured` on a development server with no connector. Throws
+ * `captured` on a development server with no connector, or `disabled` when
+ * the owner has turned off this template. Throws
  * `MailNotConfiguredError` in production when email is not set up, and
  * `MailDeliveryError` for a recipient or subject that could add headers:
  * both are known before anything is queued.
@@ -129,16 +104,25 @@ export interface QueueTemplateMailInput {
 export async function queueTemplateMail(
   db: DbClient,
   input: QueueTemplateMailInput,
-  deps: Pick<SendDeps, 'env'> = {},
-): Promise<'queued' | 'captured'> {
+  deps: Pick<SendDeps, 'env'> & {
+    /** Commit together with real delivery. Capture is unavailable because it exposes the body in Activity. */
+    onQueued?: (tx: DbClient) => Promise<void>
+  } = {},
+): Promise<'queued' | 'captured' | 'disabled'> {
   // Rendering now proves the template exists and gives the log its subject.
   // The email is rendered again when it is sent, with the wording of then.
-  const mail = await buildTemplateMail(db, input)
+  let mail
+  try {
+    mail = await buildTemplateMail(db, input)
+  } catch (err) {
+    if (err instanceof MailTemplateDisabledError) return 'disabled'
+    throw err
+  }
   assertSendable(mail)
   const log = {
     kind: mail.kind,
     to: mail.to,
-    subject: mail.subject,
+    subject: subjectForLog(input, mail.subject),
     source: input.source,
     sourceLabel: input.sourceLabel,
   }
@@ -151,7 +135,7 @@ export async function queueTemplateMail(
   const recipient = input.memberId !== undefined ? { member: input.memberId } : { address: input.to }
   const defaults = await getMailDefaults(db)
   if (!readyToSend(defaults)) {
-    if (!captureAllowed(deps.env ?? process.env)) throw new MailNotConfiguredError()
+    if (deps.onQueued || !captureAllowed(deps.env ?? process.env)) throw new MailNotConfiguredError()
     await db.transaction(async (tx) => {
       if (input.acceptOnce && !(await input.acceptOnce(tx))) return
       if (limited) await reserveRecipientSlot(tx, limited, recipient)
@@ -173,6 +157,7 @@ export async function queueTemplateMail(
       await reserveRecipientSlot(tx, limited, recipient)
       await reserveBacklogSlot(tx, limited)
     }
+    await deps.onQueued?.(tx)
     const outboxId = await recordMail(tx, { ...log, status: 'queued', error: waitingFor })
     await enqueueMail(tx, {
       outboxId,
@@ -188,6 +173,22 @@ export async function queueTemplateMail(
   })
   wakeMailQueue()
   return 'queued'
+}
+
+/**
+ * The subject as the activity log keeps it. A customised subject may carry
+ * the email's link, and a core template's link is a single-use credential
+ * (invitation, password reset): the log must never hold it.
+ */
+function subjectForLog(input: QueueTemplateMailInput, subject: string): string {
+  // A plugin's template never receives such a link: its subject is logged as sent.
+  if (input.source !== undefined && input.source !== CORE_MAIL_SOURCE) return subject
+  let logged = subject
+  for (const variable of getMailTemplateDefinition(input.key)?.variables ?? []) {
+    const value = input.variables[variable.name]
+    if (variable.kind === 'link' && value) logged = logged.replaceAll(value, '[link]')
+  }
+  return logged
 }
 
 /** What the activity log says of an email accepted while its connector is paused. */
@@ -312,6 +313,9 @@ async function attemptQueuedMail(db: DbClient, mail: QueuedMail, deps: DrainDeps
     rendered = await buildTemplateMail(db, { key: mail.kind, to: mail.to, variables }, 'deliver')
     assertSendable(rendered)
   } catch (err) {
+    if (err instanceof MailTemplateDisabledError) {
+      return { sent: false, message: err.message, retry: 'never', reason: 'template_disabled' }
+    }
     // The template no longer renders a sendable message. Another try would
     // end the same way, and nothing is sent with a variable left in it.
     return {
@@ -443,18 +447,37 @@ export async function discardQueuedMail(
   error: string,
   reason: MailFailureReason | null,
 ): Promise<void> {
-  const discarded = await db.transaction(async (tx) => {
-    const removed: QueuedMail[] = []
-    for (const mail of await listQueuedMailBy(tx, column, value)) {
-      const gone = await tx`delete from mail_queue where id = ${mail.id} and accepted_at is null and claimed_at is null`
-      if (gone.rowCount === 0) continue
-      if (mail.source !== CORE_MAIL_SOURCE) await releaseBacklogSlot(tx, mail.source)
-      await updateMailProgress(tx, mail.outboxId, { status: 'failed', attempts: mail.attempts, error })
-      removed.push(mail)
-    }
-    return removed
-  })
+  const discarded = await db.transaction((tx) => removeWaitingMail(tx, column, value, error))
   if (reason !== null) for (const mail of discarded) announceOutcome(db, mail, 'failed', reason)
+}
+
+export async function setMailTemplateSending(db: DbClient, key: string, enabled: boolean): Promise<void> {
+  if (enabled) {
+    await db`delete from disabled_mail_templates where template_key = ${key}`
+    return
+  }
+  const removed = await db.transaction(async (tx) => {
+    await tx`insert into disabled_mail_templates (template_key) values (${key}) on conflict (template_key) do nothing`
+    return removeWaitingMail(tx, 'kind', key, new MailTemplateDisabledError().message)
+  })
+  for (const mail of removed) announceOutcome(db, mail, 'failed', 'template_disabled')
+}
+
+async function removeWaitingMail(
+  tx: DbClient,
+  column: 'source' | 'member_id' | 'kind',
+  value: string,
+  error: string,
+): Promise<QueuedMail[]> {
+  const removed: QueuedMail[] = []
+  for (const mail of await listQueuedMailBy(tx, column, value)) {
+    const gone = await tx`delete from mail_queue where id = ${mail.id} and accepted_at is null and claimed_at is null`
+    if (gone.rowCount === 0) continue
+    if (mail.source !== CORE_MAIL_SOURCE) await releaseBacklogSlot(tx, mail.source)
+    await updateMailProgress(tx, mail.outboxId, { status: 'failed', attempts: mail.attempts, error })
+    removed.push(mail)
+  }
+  return removed
 }
 
 /** A deleted member is not written to: what was queued for them is dropped. */

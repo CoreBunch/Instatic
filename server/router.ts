@@ -30,7 +30,7 @@ import { restorePublishedRuntimeCache } from './publish/runtime/publishedCacheRe
 import { jsonResponse } from './http'
 import { tryServeManager } from './manager/handler'
 import { binaryResponse, toArrayBuffer } from './binary'
-import { hardenUploadResponse, serveAdminApp, serveStaticFile } from './static'
+import { hardenUploadResponse, openPluginUploadResponse, serveAdminApp, serveStaticFile } from './static'
 import { registry } from '@core/module-engine'
 import type { CssBundleFile, SiteCssBundleId } from '@core/publisher'
 import { buildPublishedSiteCssBundle } from './publish/siteCssBundle'
@@ -434,7 +434,7 @@ async function tryServeMediaRedirect(
  *   - `/favicon.svg`               — the site favicon copied from `public/`.
  *   - `/runtime/<shim>.js`         — plugin-runtime ESM shims that the
  *                                    admin's import map re-exports
- *                                    `react`, `react-dom`, `@instatic/*`
+ *                                    `react`, `react-dom`, the SDK and host modules
  *                                    from. Without these, plugin bundles
  *                                    fail to fetch on a production install
  *                                    (the dev server hides this because
@@ -460,7 +460,7 @@ async function tryServeStaticAsset(
 async function tryServeUpload(
   req: Request,
   runtime: ServerRuntime,
-  _url: URL,
+  url: URL,
   pathname: string,
 ): Promise<Response | null> {
   if (!runtime.uploadsDir || !pathname.startsWith('/uploads/')) return null
@@ -479,22 +479,7 @@ async function tryServeUpload(
   // file in the uploads dir can never be top-level navigated and rendered as
   // HTML on the admin origin. See `INERT_UPLOAD_MIMES` in `static.ts`.
   const hardened = hardenUploadResponse(upload)
-  // Plugin bundles live under `/uploads/plugins/<id>/<version>/...`. The
-  // editor's preview iframe loads them with `sandbox="allow-scripts"` (no
-  // `allow-same-origin`), which puts the iframe in an opaque origin —
-  // module fetches across that boundary need CORS. Plugin assets are
-  // distribution code (frontend bundles, plugin-shipped images), so
-  // allow-all is correct here. Non-plugin uploads stay default-deny.
-  if (pathname.startsWith('/uploads/plugins/')) {
-    const headers = new Headers(hardened.headers)
-    headers.set('access-control-allow-origin', '*')
-    headers.set('cross-origin-resource-policy', 'cross-origin')
-    return new Response(hardened.body, {
-      status: hardened.status,
-      statusText: hardened.statusText,
-      headers,
-    })
-  }
+  if (pathname.startsWith('/uploads/plugins/')) return openPluginUploadResponse(hardened, runtime.uploadsDir, pathname, url)
   return hardened
 }
 

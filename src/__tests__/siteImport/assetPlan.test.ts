@@ -270,6 +270,19 @@ describe('buildAssetPlan — CSS url() normalisation', () => {
     expect(assets.some((a) => a.sourcePath === 'images/bg.png')).toBe(true)
   })
 
+  it('keeps a $ in the file name when it rewrites url()', () => {
+    const css = `body { background-image: url('../images/bg$1.png') }`
+    const fileMap = makeFileMap({
+      'styles/main.css': { bytes: txt(css), mimeType: 'text/css' },
+      'images/bg$1.png': { bytes: MINIMAL_PNG, mimeType: 'image/png' },
+    })
+    const { rules, assetRefs } = cssToStyleRules(css)
+    const cssFileResults: CssFileResult[] = [{ cssPath: 'styles/main.css', rules, assetRefs }]
+    const { normalizedStyleRules } = buildAssetPlan([], cssFileResults, fileMap)
+    const bodyRule = normalizedStyleRules.find((r) => r.selector === 'body')
+    expect((bodyRule!.styles as Record<string, string>)['backgroundImage']).toBe(`url('images/bg$1.png')`)
+  })
+
   it('normalises a url() inside a custom-condition context (@media) and records the asset', () => {
     // Regression: background-image inside an @media block lives in a
     // per-context override bag, whose url() must be rewritten (else the asset

@@ -50,6 +50,7 @@ function namespacedLayoutId(pluginId: string, id: string): string {
   return id.startsWith(`${pluginId}/`) ? id : `${pluginId}/${id}`
 }
 
+/** @experimental May change in any minor release. */
 export function compilePackLayout(pluginId: string, entry: LayoutPackEntry): SavedLayout {
   if (typeof DOMParser === 'undefined') {
     throw new Error(

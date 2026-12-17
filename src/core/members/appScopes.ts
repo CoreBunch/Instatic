@@ -20,9 +20,6 @@ export function isMemberAppScope(value: string): value is MemberAppScope {
   return (MEMBER_APP_SCOPES as readonly string[]).includes(value)
 }
 
-/** The `name` half of a plugin scope: lowercase kebab-case, as a plugin writes it in its manifest. */
-export const PLUGIN_APP_SCOPE_NAME_PATTERN = '^[a-z][a-z0-9-]{0,39}$'
-
 const PLUGIN_APP_SCOPE = /^plugin:([a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+):([a-z][a-z0-9-]{0,39})$/
 
 /** `plugin:<pluginId>:<name>`: the scope that lets an app call that plugin's opted-in member routes. */

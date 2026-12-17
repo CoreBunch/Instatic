@@ -38,12 +38,13 @@ Every event has a typed `action` string. The closed union is the source of truth
 | Group           | Actions                                                                                   |
 |-----------------|-------------------------------------------------------------------------------------------|
 | Authentication  | `login.success`, `login.failure`, `login.locked`, `login.unlocked`, `login.rate_limited`, `logout` |
-| Users           | `user.create`, `user.update`, `user.delete`, `user.suspend`, `password.change`            |
+| Users           | `user.invite`, `user.invite.accept`, `user.create`, `user.update`, `user.delete`, `user.suspend`, `password.change`            |
 | Roles           | `role.create`, `role.update`, `role.delete`, `role.assign`                                |
-| Data            | `data.table.create`, `data.table.update`, `data.table.delete`, `data.row.create`, `data.row.update`, `data.row.delete`, `data.row.publish`, `data.row.schedule`, `data.row.schedule.cancel`, `data.row.status`, `data.row.move`, `data.author.assign` |
+| Data            | `data.table.create`, `data.table.update`, `data.table.delete`, `data.row.create`, `data.row.update`, `data.row.delete`, `data.row.publish`, `data.row.schedule`, `data.row.schedule.cancel`, `data.row.publishedAt`, `data.row.status`, `data.row.move`, `data.author.assign` |
 | Publishing      | `publish`                                                                                 |
 | Plugins         | `plugin.install`, `plugin.update`, `plugin.enable`, `plugin.disable`, `plugin.delete`, `plugin.pack.install`, `plugin.settings.update` |
 | AI              | `ai.credential.created`, `ai.credential.updated`, `ai.credential.deleted`, `ai.credential.tested`, `ai.default.updated`, `ai.default.cleared`, `ai.chat.started`, `ai.chat.completed`, `ai.chat.failed`, `ai.mcp_connector.created`, `ai.mcp_connector.revoked` |
+| CLI connections | `service_account.created`, `service_account.authorized`, `service_account.renewed` (new `expiresAt`), `service_account.revoked` |
 | Branches        | `branch.create`, `branch.rename`, `branch.delete`, `branch.merge`, `branch.update`, `branch.preview.share`, `branch.preview.revoke`, `branch.review.request`, `branch.review.withdraw`, `branch.review.decline`, `branch.review.comment` |
 | Members         | `member.invite`, `member.create`, `member.suspend`, `member.unsuspend`, `member.signout`, `member.export`, `member.app.disconnect`, `member.delete`, `member.tag.grant`, `member.tag.revoke`, `member.settings.update` — changes an administrator makes to site members, an administrator downloading a member's data (`member.export`), and members a plugin creates (`member.create`, no actor, metadata `pluginId`) (metadata: `email`, `tag` / `source` for tag changes, `app` for an app sign-out) |
 | Versions        | `version.restore` — a published version copied back into a row's draft (metadata: `versionId`, `versionNumber`, `branchId`) |

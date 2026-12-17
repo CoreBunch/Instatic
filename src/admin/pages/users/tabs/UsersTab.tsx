@@ -11,16 +11,19 @@
  * has no fresh window. Cancelling the step-up dialog resolves silently
  * (we match on `StepUpCancelledMessage`).
  */
-import { useEffect, useEffectEvent, useState, type FormEvent } from 'react'
-import { consumePendingAction } from '@admin/spotlight/pendingAction'
+import { useId, useState, type FormEvent } from 'react'
 import { Button } from '@ui/components/Button'
 import { SearchBar } from '@ui/components/SearchBar'
+import { useDebouncedValue } from '@admin/lib/useDebouncedValue'
+import { useDirectoryPage } from '../hooks/useDirectoryPage'
 import { AccountDirectory } from '../components/AccountDirectory'
-import directory from '../components/AccountDirectory.module.css'
+import directory from '@admin/shared/Directory/Directory.module.css'
 import { TrashSolidIcon } from 'pixel-art-icons/icons/trash-solid'
 import { EditSolidIcon } from 'pixel-art-icons/icons/edit-solid'
 import { PlusIcon } from 'pixel-art-icons/icons/plus'
 import {
+  listCmsUsers,
+  inviteCmsUser,
   createCmsUser,
   deleteCmsUser,
   updateCmsUser,
@@ -44,9 +47,19 @@ import { getErrorMessage } from '@core/utils/errorMessage'
 import { EmptyState } from '@ui/components/EmptyState'
 import { UsersSolidIcon } from 'pixel-art-icons/icons/users-solid'
 
+import { InvitationLinkDialog } from '../components/InvitationLinkDialog'
+import { InviteAccountDialog } from '../components/InviteAccountDialog'
+import { Select } from '@ui/components/Select'
+import { pushToast } from '@ui/components/Toast'
+import { useCurrentAdminUser } from '@admin/sessionContext'
+import dialogStyles from '@admin/shared/dialogs/SiteCreateDialog/SiteCreateDialog.module.css'
+
 interface UsersTabProps {
   data: UsersPageData
   canManageUsers: boolean
+  inviting: boolean
+  onOpenInvite: () => void
+  onCloseInvite: () => void
 }
 
 const STATUS_OPTIONS = [
@@ -59,7 +72,6 @@ async function saveUser(
   editingUserId: string | null,
   userForm: UserFormState,
   runStepUp: <T>(action: () => Promise<T>) => Promise<T>,
-  setUsers: (updater: (current: CmsCurrentUser[]) => CmsCurrentUser[]) => void,
   closeDialog: () => void,
   refresh: () => void,
   setBusy: (busy: boolean) => void,
@@ -73,22 +85,20 @@ async function saveUser(
       await runStepUp(() => updateCmsUser(editingUserId, { password: userForm.password }))
     } else if (dialogMode === 'edit') {
       if (!editingUserId) throw new Error('No user selected')
-      const user = await runStepUp(() => updateCmsUser(editingUserId, {
+      await runStepUp(() => updateCmsUser(editingUserId, {
         email: userForm.email,
         displayName: userForm.displayName,
         roleId: userForm.roleId,
         status: userForm.status,
         ...(userForm.password ? { password: userForm.password } : {}),
       }))
-      setUsers((current) => current.map((candidate) => candidate.id === user.id ? user : candidate))
     } else {
-      const user = await runStepUp(() => createCmsUser({
+      await runStepUp(() => createCmsUser({
         email: userForm.email,
         displayName: userForm.displayName,
         password: userForm.password,
         roleId: userForm.roleId,
       }))
-      setUsers((current) => [...current, user])
     }
     closeDialog()
     void refresh()
@@ -104,7 +114,6 @@ async function toggleUserStatus(
   userId: string,
   currentStatus: string,
   runStepUp: <T>(action: () => Promise<T>) => Promise<T>,
-  setUsers: (updater: (current: CmsCurrentUser[]) => CmsCurrentUser[]) => void,
   refresh: () => void,
   setBusy: (busy: boolean) => void,
   setError: (error: string | null) => void,
@@ -112,10 +121,9 @@ async function toggleUserStatus(
   setBusy(true)
   setError(null)
   try {
-    const updated = await runStepUp(() => updateCmsUser(userId, {
+    await runStepUp(() => updateCmsUser(userId, {
       status: currentStatus === 'active' ? 'suspended' : 'active',
     }))
-    setUsers((current) => current.map((candidate) => candidate.id === updated.id ? updated : candidate))
     void refresh()
   } catch (err) {
     if (err instanceof Error && err.message === StepUpCancelledMessage) return
@@ -128,7 +136,6 @@ async function toggleUserStatus(
 async function deleteUser(
   userId: string,
   runStepUp: <T>(action: () => Promise<T>) => Promise<T>,
-  setUsers: (updater: (current: CmsCurrentUser[]) => CmsCurrentUser[]) => void,
   refresh: () => void,
   setBusy: (busy: boolean) => void,
   setError: (error: string | null) => void,
@@ -137,7 +144,6 @@ async function deleteUser(
   setError(null)
   try {
     await runStepUp(() => deleteCmsUser(userId))
-    setUsers((current) => current.filter((candidate) => candidate.id !== userId))
     void refresh()
   } catch (err) {
     if (err instanceof Error && err.message === StepUpCancelledMessage) return
@@ -147,8 +153,8 @@ async function deleteUser(
   }
 }
 
-export function UsersTab({ data, canManageUsers }: UsersTabProps) {
-  const { users, roles, defaultAssignableRoleId, setUsers, setError, refresh, error } = data
+export function UsersTab({ data, canManageUsers, inviting, onOpenInvite, onCloseInvite }: UsersTabProps) {
+  const { roles, defaultAssignableRoleId, setError, error } = data
   const { runStepUp } = useStepUp()
   const confirmDelete = useConfirmDelete()
   const [busy, setBusy] = useState(false)
@@ -159,18 +165,36 @@ export function UsersTab({ data, canManageUsers }: UsersTabProps) {
   const [dialogMode, setDialogMode] = useState<UserDialogMode | null>(null)
   const [editingUserId, setEditingUserId] = useState<string | null>(null)
 
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteRole, setInviteRole] = useState('')
+  const [invitationLink, setInvitationLink] = useState<{ email: string; link: string } | null>(null)
+  const roleFieldId = useId()
+  const currentUser = useCurrentAdminUser()
+  const inviteRoles = roles.filter((role) => role.id !== 'owner' &&
+    (!currentUser || role.capabilities.every((cap) => currentUser.capabilities.includes(cap))))
+  const roleId = inviteRole || (inviteRoles.length === 1 ? inviteRoles[0].id : '')
+
   const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const query = search.trim().toLowerCase()
-  const visible = users.filter((user) => [user.displayName, user.email].some((value) => value.toLowerCase().includes(query)))
-  const selected = visible.find((user) => user.id === selectedId)
-  const accounts = visible.map((user) => ({
+  const query = useDebouncedValue(search.trim(), 250)
+  const list = useDirectoryPage(query, (offset, signal) => listCmsUsers({ offset, search: query, signal }), 'Could not load users')
+  const users = list.data?.users ?? []
+  const selected = users.find((user) => user.id === selectedId)
+  const invitations = list.data?.invitations
+  // Only a site that does not know its own address cannot make a link at all.
+  const inviteBlocked = !invitations
+    ? 'Loading'
+    : !invitations.link
+      ? 'The site does not know its public address yet, so it cannot make invitation links. Set PUBLIC_ORIGIN on the server.'
+      : undefined
+  const canReinviteSelected = inviteRoles.some((role) => role.id === selected?.role.id)
+  const accounts = users.map((user) => ({
     id: user.id,
     name: userDisplayLabel(user),
     email: user.email,
     avatar: <UserAvatar className={directory.avatar} user={user} size={32} alt={null} />,
     access: <Badge label={user.role.name} muted />,
-    status: user.status,
+    status: user.invitationPending ? 'pending' as const : user.status,
     lastLogin: user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Never',
   }))
 
@@ -192,27 +216,33 @@ export function UsersTab({ data, canManageUsers }: UsersTabProps) {
     setError(null)
   }
 
-  // Auto-open the invite dialog when the spotlight queued a `users.invite`
-  // action while the user was on a different workspace. Only consume the
-  // action once `canManageUsers` is true — otherwise openCreate's capability
-  // guard would swallow the action and we'd have spent it for nothing.
-  // We use queueMicrotask (not setTimeout) so the setState fires on the same
-  // task: setTimeout(0) cleanup can race the timer when a fast navigation
-  // tears the tab back down before the macrotask runs, which would lose
-  // the dialog.
-  // useEffectEvent reads the latest openCreate without putting it in the
-  // effect's dep array — openCreate is recreated each render, but the
-  // effect should only fire when canManageUsers flips on.
-  const consumeInvitePending = useEffectEvent(() => {
-    const pending = consumePendingAction('users.invite')
-    if (!pending) return
-    queueMicrotask(() => openCreate())
-  })
+  function openInvite(email = '', role = '') {
+    setInviteRole(role)
+    setInviteEmail(email)
+    onOpenInvite()
+  }
 
-  useEffect(() => {
-    if (!canManageUsers) return
-    consumeInvitePending()
-  }, [canManageUsers])
+  function closeInvite() {
+    setInviteEmail('')
+    setInviteRole('')
+    onCloseInvite()
+  }
+
+  async function invite(email: string, delivery: 'email' | 'link') {
+    setBusy(true)
+    try {
+      const result = await runStepUp(() => inviteCmsUser({ email, roleId, delivery }))
+      closeInvite()
+      list.refresh()
+      if ('link' in result) setInvitationLink({ email, link: result.link })
+      else pushToast({ kind: 'success', title: 'Invitation queued', body: `To ${email}.` })
+    } catch (err) {
+      if (err instanceof Error && err.message === StepUpCancelledMessage) return
+      pushToast({ kind: 'error', title: 'Could not invite user', body: getErrorMessage(err, 'Unknown invitation error') })
+    } finally {
+      setBusy(false)
+    }
+  }
 
   function openEdit(user: CmsCurrentUser) {
     if (!canManageUsers || isOwnerUser(user)) return
@@ -249,12 +279,12 @@ export function UsersTab({ data, canManageUsers }: UsersTabProps) {
       setError('Password must be at least 12 characters')
       return
     }
-    await saveUser(dialogMode, editingUserId, userForm, runStepUp, setUsers, closeDialog, refresh, setBusy, setError)
+    await saveUser(dialogMode, editingUserId, userForm, runStepUp, closeDialog, list.refresh, setBusy, setError)
   }
 
   async function toggleStatus(user: CmsCurrentUser) {
     if (!canManageUsers || isOwnerUser(user)) return
-    await toggleUserStatus(user.id, user.status, runStepUp, setUsers, refresh, setBusy, setError)
+    await toggleUserStatus(user.id, user.status, runStepUp, list.refresh, setBusy, setError)
   }
 
   function remove(user: CmsCurrentUser) {
@@ -264,30 +294,33 @@ export function UsersTab({ data, canManageUsers }: UsersTabProps) {
       description: 'This user will lose access to the CMS and their current sessions will end.',
       confirmLabel: 'Delete user',
       alwaysConfirm: true,
-      commit: () => void deleteUser(user.id, runStepUp, setUsers, refresh, setBusy, setError),
+      commit: () => void deleteUser(user.id, runStepUp, list.refresh, setBusy, setError),
     })
   }
 
   return (
     <section className={styles.section} aria-labelledby="all-users-title">
       <div className={styles.sectionHeader}>
-        <div>
-          <h1 id="all-users-title">Admin users</h1>
-          <p>People who can sign in to the CMS.</p>
-        </div>
+        <h1 id="all-users-title">Admin users</h1>
         {canManageUsers && (
-          <Button type="button" variant="primary" size="md" onClick={openCreate}>
-            <PlusIcon size={14} aria-hidden="true" />
-            <span>Create User</span>
-          </Button>
+          <div className={styles.groupActions}>
+            <Button type="button" variant="secondary" size="md" disabled={inviteBlocked !== undefined}
+              tooltip={invitations ? inviteBlocked : undefined} onClick={() => openInvite()}>Invite user</Button>
+            <Button type="button" variant="primary" size="md" onClick={openCreate}>
+              <PlusIcon size={14} aria-hidden="true" />
+              <span>Create User</span>
+            </Button>
+          </div>
         )}
       </div>
+      {list.error && <p className={styles.error} role="alert">{list.error}</p>}
       <AccountDirectory
         kind="User"
         accounts={accounts}
         selectedId={selectedId}
         onSelect={setSelectedId}
-        loading={data.loading}
+        loading={list.loading && !list.data}
+        pagination={list.pagination}
         toolbar={<SearchBar className={directory.search} value={search} onValueChange={setSearch} onClear={() => setSearch('')}
           placeholder="Search name or email" aria-label="Search name or email" />}
         empty={<EmptyState variant="centered" icon={<UsersSolidIcon size={28} />}
@@ -306,15 +339,25 @@ export function UsersTab({ data, canManageUsers }: UsersTabProps) {
             </section>
             {isOwnerUser(selected) ? <p className={styles.secondaryText}>Owner account</p> : canManageUsers && (
               <div className={directory.actions} role="group" aria-label="User actions">
-                <Button variant="secondary" size="md" disabled={busy} onClick={() => openEdit(selected)}>
-                  <EditSolidIcon size={14} aria-hidden="true" /> Edit user
-                </Button>
-                <Button variant="secondary" size="md" disabled={busy} onClick={() => openResetPassword(selected)}>
-                  Reset password
-                </Button>
-                <Button variant="ghost" size="md" disabled={busy} onClick={() => void toggleStatus(selected)}>
-                  {selected.status === 'active' ? 'Suspend' : 'Activate'}
-                </Button>
+                {selected.invitationPending ? (
+                  <Button variant="secondary" size="md"
+                    disabled={busy || inviteBlocked !== undefined || !canReinviteSelected}
+                    tooltip={(invitations ? inviteBlocked : undefined)
+                      ?? (canReinviteSelected ? undefined : 'Your role cannot assign this user’s role')}
+                    onClick={() => openInvite(selected.email, selected.role.id)}>Invite again</Button>
+                ) : (
+                  <>
+                    <Button variant="secondary" size="md" disabled={busy} onClick={() => openEdit(selected)}>
+                      <EditSolidIcon size={14} aria-hidden="true" /> Edit user
+                    </Button>
+                    <Button variant="secondary" size="md" disabled={busy} onClick={() => openResetPassword(selected)}>
+                      Reset password
+                    </Button>
+                    <Button variant="ghost" size="md" disabled={busy} onClick={() => void toggleStatus(selected)}>
+                      {selected.status === 'active' ? 'Suspend' : 'Activate'}
+                    </Button>
+                  </>
+                )}
                 <Button variant="ghost" size="md" tone="danger" disabled={busy} onClick={() => remove(selected)}>
                   <TrashSolidIcon size={14} aria-hidden="true" /> Delete user
                 </Button>
@@ -323,6 +366,20 @@ export function UsersTab({ data, canManageUsers }: UsersTabProps) {
           </>
         )}
       </AccountDirectory>
+
+      {inviting && invitations?.link !== false && (
+        <InviteAccountDialog title="Invite user" initialEmail={inviteEmail} busy={busy} canInvite={Boolean(roleId) && inviteBlocked === undefined}
+          mailAvailable={Boolean(invitations?.email)} onClose={closeInvite} onInvite={invite}>
+          <div className={dialogStyles.field}>
+            <label className={dialogStyles.label} htmlFor={roleFieldId}>Role</label>
+            <Select id={roleFieldId} value={roleId} disabled={busy}
+              options={[{ value: '', label: 'Choose a role', textValue: 'Choose a role' },
+                ...inviteRoles.map((role) => ({ value: role.id, label: role.name, textValue: role.name }))]}
+              onChange={(event) => setInviteRole(event.currentTarget.value)} />
+          </div>
+        </InviteAccountDialog>
+      )}
+      {invitationLink && <InvitationLinkDialog {...invitationLink} onClose={() => setInvitationLink(null)} />}
 
       {canManageUsers && dialogMode && (
         <UserDialog

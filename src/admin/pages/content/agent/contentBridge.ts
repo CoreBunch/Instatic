@@ -48,6 +48,7 @@ const SetDocumentStatusSchema = Type.Object({
   documentId: Type.String({ minLength: 1 }),
   status: StatusUnion,
   scheduledAt: Type.Optional(Type.String({ minLength: 1 })),
+  publishedAt: Type.Optional(Type.String({ minLength: 1 })),
 })
 
 const SetDocumentFieldSchema = Type.Object({
@@ -149,10 +150,14 @@ async function handleSetDocumentStatus(
   if (input.status === 'scheduled' && !input.scheduledAt) {
     return aiToolError("scheduledAt is required when status='scheduled'.")
   }
+  if (input.publishedAt !== undefined && input.status !== 'published') {
+    return aiToolError("publishedAt is only accepted with status='published'.")
+  }
   await handle.setDocumentStatus({
     documentId: input.documentId,
     status: input.status,
     scheduledAt: input.scheduledAt,
+    publishedAt: input.publishedAt,
   })
   return aiToolOk()
 }

@@ -208,6 +208,7 @@ function makeFakeDb() {
     // queued email and limit counters. No plugin in these tests declares or sends email.
     if (
       normalized.includes('from mail_templates') ||
+      normalized.includes('from disabled_mail_templates') ||
       normalized.includes('from mail_queue') ||
       normalized.includes('delete from mail_counters')
     ) {
@@ -522,6 +523,14 @@ describe('CMS plugin handlers', () => {
     const unchanged = await putSettings({ apiKey: '***', mode: 'slow' })
     expect(unchanged.status).toBe(200)
     expect(storedSettings()).toEqual({ mode: 'slow' })
+    expect(ciphertextBefore.equals(Buffer.from(secretRow()!.ciphertext as Uint8Array))).toBe(true)
+
+    const partial = await putSettings({ mode: 'fast' })
+    expect(partial.status).toBe(200)
+    expect(await partial.json()).toEqual({
+      settings: { apiKey: '***', mode: 'fast' },
+      secretsNeedingReentry: [],
+    })
     expect(ciphertextBefore.equals(Buffer.from(secretRow()!.ciphertext as Uint8Array))).toBe(true)
 
     // A deliberate new value rotates the encrypted row…

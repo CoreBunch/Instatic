@@ -80,7 +80,7 @@ The Data workspace is split from the Content workspace: Content owns row-level e
 | `data.system.tables.read`     | See + open the four **system** tables (`posts`/`pages`/`components`/`layouts`). | Owner, Admin |
 | `data.system.tables.manage`   | On a system table: add/edit/remove **custom** fields and set the primary field. The table's identity (name, slug, route base, labels, kind) and its **built-in fields** are frozen for everyone — `assertSystemTableUpdateAllowed` rejects those edits server-side. Built-in field *values* on the structural system tables (pages/components/layouts) are read-only in the grid; `posts` built-ins stay editable. | Owner, Admin |
 | `data.rows.move`       | `PATCH /data/rows/:id/table` — move a row to a different table (changes its public URL because route base differs per table). | Owner, Admin |
-| `data.export`          | `GET /export` and `POST /import/preview` (read-only bundle ops). Row visibility is filtered against `canSeeAllDataRows`. | Owner, Admin |
+| `data.export`          | `GET /export` and `POST /import/preview` (read-only bundle ops). Export tables and rows are filtered through `canReadTable` and `canReadDataRow`; `data.export` does not grant read access to private attachments or otherwise unreadable content. | Owner, Admin |
 | `data.import`          | `POST /import` (write). **`replace` strategy ALSO requires `content.manage` AND step-up.** Bundles carrying a site shell ALSO require `site.structure.edit`. | Owner, Admin |
 
 ### Media (granular split)
@@ -290,7 +290,7 @@ For workspace-level gating, `canAccessWorkspace(user, section)` is the single so
    const user = await requireCapability(req, db, 'analytics.read')
    if (user instanceof Response) return user
    ```
-5. Add a `CAPABILITY_META` entry + a `CAPABILITY_GROUPS` section in `src/admin/pages/users/utils/capabilities.ts` so the role-edit dialog renders a checkbox for it. The picker-coverage test fails until you do.
+5. Add a `CAPABILITY_META` entry + a `CAPABILITY_GROUPS` section in `src/admin/shared/CapabilityPicker/` so the role-edit dialog renders a checkbox for it. The picker-coverage test fails until you do.
 6. Existing **custom roles** will NOT have the new capability until users grant it through the Roles admin page.
 7. Update this doc (table + adjacent docs) so agents and humans can find the new capability.
 
@@ -345,6 +345,6 @@ if (userHasAnyCapability(user, SITE_WRITE_CAPABILITIES)) { /* allow save */ }
   - `server/auth/authz.ts` — `requireCapability`, `requireAnyCapability`, `userHasCapability`, `requireStepUp`
   - `server/repositories/roles.ts` — role persistence + `syncSystemRoles`
   - `src/admin/access.ts` — `canAccessWorkspace`, `firstAccessibleWorkspace`, per-workspace helpers
-  - `src/admin/pages/users/utils/capabilities.ts` — `CAPABILITY_META`, `CAPABILITY_GROUPS`
+  - `src/admin/shared/CapabilityPicker/` — `CAPABILITY_META`, `CAPABILITY_GROUPS`
   - `server/handlers/cms/roles.ts` — `/admin/api/cms/roles` (gated by `roles.manage`)
   - Architecture tests: `src/__tests__/architecture/capability-picker-coverage.test.ts`, `src/__tests__/architecture/cms-handlers-capability-gated.test.ts`

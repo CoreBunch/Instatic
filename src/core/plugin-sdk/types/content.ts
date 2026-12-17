@@ -65,6 +65,7 @@ const PluginRepeaterItemFieldSchema = Type.Union([
 
 export type PluginRepeaterItemField = Static<typeof PluginRepeaterItemFieldSchema>
 
+/** @experimental May change in any minor release. */
 export const PluginContentFieldSchema = Type.Union([
   Type.Object({
     type: Type.Literal('text'),
