@@ -29,6 +29,7 @@ describe('HTML tool import notices', () => {
     expect(result.error).toContain('no importable elements')
     expect(result.error).toContain('<link>')
     expect(result.error).toContain('<head>')
+    expect(result.error).toContain('site_set_page_seo')
   })
 
   it('replaceNodeHtml reports a stripped <script> as a warning while still inserting the rest', async () => {

@@ -91,7 +91,6 @@ import { runInsertHtml, runReplaceNodeHtml } from './htmlTools'
 import { runUpdateNodeProps } from './nodePropsTool'
 import {
   activeRenderPage,
-  findNodeInActiveDoc,
   focusNodeDocument,
   nodeNotInActiveDocError,
   runOpenDocument,

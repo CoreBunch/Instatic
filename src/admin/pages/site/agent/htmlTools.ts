@@ -49,8 +49,8 @@ function importNotices(result: ImportResult): string[] {
   }
   if (headOnly.length > 0) {
     notices.push(
-      `Ignored ${headOnly.map((tag) => `<${tag}>`).join(', ')}: these belong in the document <head>, which the site generates `
-      + 'from its settings (favicon, title, meta), so they cannot be inserted as page nodes.',
+      `Ignored ${headOnly.map((tag) => `<${tag}>`).join(', ')}: these belong in the document <head>, which is not made of page nodes. `
+      + 'Set the favicon, title, meta and link tags with site_set_page_seo instead.',
     )
   }
   return notices
