@@ -2,6 +2,7 @@
 // Permission constants
 // ---------------------------------------------------------------------------
 
+/** @experimental May change in any minor release. */
 export const PLUGIN_PERMISSION_VALUES = [
   // Admin / nav
   'admin.navigation',

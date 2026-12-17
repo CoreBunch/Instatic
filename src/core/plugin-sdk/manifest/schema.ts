@@ -227,6 +227,7 @@ export type PluginResource = Static<typeof PluginResourceSchema>
 // `api.cms.content.*` surface.
 // ---------------------------------------------------------------------------
 
+/** @experimental May change in any minor release. */
 export const ContentAccessModeSchema = Type.Union([
   Type.Literal('read'),
   Type.Literal('write'),
@@ -240,6 +241,8 @@ export type ContentAccessMode = Static<typeof ContentAccessModeSchema>
  * requires the permission for every declared mode and `instatic-plugin lint`
  * warns about a permission no entry's mode consumes. Both read this one
  * table, so the two checks cannot drift apart.
+ *
+ * @experimental May change in any minor release.
  */
 export const CONTENT_ACCESS_MODE_PERMISSIONS: Readonly<Record<ContentAccessMode, PluginPermission>> = {
   read: 'cms.content.read',
@@ -257,9 +260,12 @@ export const CONTENT_ACCESS_MODE_PERMISSIONS: Readonly<Record<ContentAccessMode,
  *
  * Orthogonal to the mode table above: that decides WHICH PERMISSION a mode
  * needs, this decides WHICH TABLES an entry addresses.
+ *
+ * @experimental May change in any minor release.
  */
 export const OWN_CREATED_TABLES_MARKER = '@own-created'
 
+/** @experimental May change in any minor release. */
 export const ContentAccessEntrySchema = Type.Object({
   /**
    * A table slug, or `OWN_CREATED_TABLES_MARKER` for the tables the plugin
@@ -665,6 +671,8 @@ export type PluginPackManifest = Static<typeof PluginPackManifestSchema>
 /**
  * `plugin.json` as an author's build writes it. `PluginManifestSchema` below
  * adds the fields the host stamps on at install.
+ *
+ * @experimental May change in any minor release.
  */
 export const PluginManifestFileSchema = Type.Object({
   /** Namespaced as `<vendor>.<name>`: `acme.newsletter`. */
@@ -685,7 +693,11 @@ export const PluginManifestFileSchema = Type.Object({
   author: Type.Optional(PluginAuthorMetadataSchema),
   /** SPDX license identifier (e.g. `MIT`, `Apache-2.0`). */
   license: Type.Optional(Type.String({ pattern: SPDX_PATTERN.source })),
-  /** Raw Ed25519 public key for signed package updates, encoded as base64. */
+  /**
+   * Raw Ed25519 public key for signed package updates, encoded as base64.
+   *
+   * @experimental May change in any minor release.
+   */
   updatePublicKey: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9+/]{43}=$' })),
   /** Marketing / docs URL. */
   homepage: Type.Optional(Type.String({ pattern: URL_PATTERN.source, maxLength: 500 })),
@@ -767,7 +779,11 @@ export const PluginManifestFileSchema = Type.Object({
   resources: Type.Array(PluginResourceSchema, { maxItems: 20, default: [] }),
   /** Pages the plugin adds to the CMS sidebar (markdown / map / resource / app). Requires `admin.navigation`. */
   adminPages: Type.Array(PluginAdminPageFileSchema, { maxItems: 20, default: [] }),
-  /** Optional Visual Component / template / class pack. Written by `instatic-plugin build`. */
+  /**
+   * Optional Visual Component / template / class pack. Written by `instatic-plugin build`.
+   *
+   * @experimental May change in any minor release.
+   */
   pack: Type.Optional(PluginPackManifestSchema),
   /**
    * Declarative settings: the host renders a form for them and persists
@@ -786,6 +802,8 @@ export type PluginManifestFile = Static<typeof PluginManifestFileSchema>
  * `parsePluginManifest` validates and returns, and what an installed
  * plugin's database row stores. Every host-stamped field is optional, so a
  * bare `plugin.json` is a valid input too.
+ *
+ * @experimental May change in any minor release.
  */
 export const PluginManifestSchema = Type.Object({
   ...PluginManifestFileSchema.properties,

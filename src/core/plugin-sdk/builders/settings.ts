@@ -18,12 +18,16 @@ export type PluginSettingsValues = Record<string, PluginSettingValue>
  * treats an incoming secret equal to this sentinel as "unchanged" and
  * keeps the stored encrypted row; a new string rotates it and the empty
  * string clears it. Consequence: a secret can never be literally `'***'`.
+ *
+ * @experimental May change in any minor release.
  */
 export const SECRET_SETTING_MASK = '***'
 
 /**
  * Validate a settings array at definePlugin time — surfaces shape errors
  * before the manifest hits the host parser.
+ *
+ * @experimental May change in any minor release.
  */
 export function validatePluginSettingsDefinitions(
   pluginId: string,
@@ -57,6 +61,8 @@ export function validatePluginSettingsDefinitions(
  * Pure helper: derive an initial settings record from a settings schema.
  * Used by the host on plugin install, and by the admin form when rendering
  * a freshly-installed plugin's empty Settings panel.
+ *
+ * @experimental May change in any minor release.
  */
 export function pluginSettingsDefaults(
   settings: ReadonlyArray<PluginSettingDefinition>,
@@ -75,6 +81,8 @@ export function pluginSettingsDefaults(
  * Validate a runtime settings record against a settings schema. Used by
  * the host's HTTP route before persisting changes. Returns the cleaned
  * record (extra keys dropped, missing required fields throw).
+ *
+ * @experimental May change in any minor release.
  */
 export function validatePluginSettingsRecord(
   settings: ReadonlyArray<PluginSettingDefinition>,

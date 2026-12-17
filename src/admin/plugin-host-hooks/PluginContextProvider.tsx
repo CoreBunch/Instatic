@@ -18,6 +18,8 @@ interface PluginContextProviderProps {
  * Host-owned mount boundary shared by every plugin React surface.
  * Centralizing the value construction keeps identity, permission, settings,
  * route, and command behavior consistent wherever plugin code renders.
+ *
+ * @experimental May change in any minor release.
  */
 export function PluginContextProvider({
   pluginId,

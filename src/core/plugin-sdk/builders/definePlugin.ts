@@ -49,7 +49,11 @@ export interface DefinePluginConfig
   /** Canvas modules registered via `defineModule()`. */
   modules?: PluginModuleDefinition[]
 
-  /** Visual Component / page / class pack from `definePack()`. */
+  /**
+   * Visual Component / page / class pack from `definePack()`.
+   *
+   * @experimental May change in any minor release.
+   */
   pack?: PluginPackContents
 }
 

@@ -67,11 +67,11 @@ const RUNTIME_DEPENDENCIES = ['jsdom', 'happy-dom'] as const
 
 /**
  * Packages the declaration files import, installed so a plugin typechecks
- * without `skipLibCheck`. TypeBox types the manifest and content shapes;
- * zustand, mutative and zustand-mutative type the editor store that
- * `useEditorStore` returns. None of them is loaded at runtime.
+ * without `skipLibCheck`. TypeBox types the manifest and content shapes. It
+ * is not loaded at runtime. The build fails when a package listed here is no
+ * longer imported by any declaration, so the list cannot outlive its reason.
  */
-const TYPE_DEPENDENCIES = ['@sinclair/typebox', 'zustand', 'mutative', 'zustand-mutative'] as const
+const TYPE_DEPENDENCIES = ['@sinclair/typebox'] as const
 
 /**
  * Packages the declaration files import that are peers, not dependencies.
@@ -319,7 +319,10 @@ async function buildDeclarations(typesDir: string): Promise<DeclarationBuild> {
   // empty interface that every store slice extends with
   // `declare module '@site/store/types'`. Those slice files are not imported
   // by anything the entries reach, so they are added as roots until no new
-  // augmenter of an included module turns up.
+  // augmenter of an included module turns up. The public declarations do not
+  // reach `EditorStore` today (plugins see `ExperimentalEditorState`), so its
+  // files are pruned again below; this keeps a type that is built this way
+  // from shipping empty if one becomes reachable.
   const augmenters = await findModuleAugmenters(resolveInSource)
   const rootNames = new Set(Object.values(TYPE_ENTRIES).map((entry) => join(ROOT, entry)))
   let program = ts.createProgram({ rootNames: [...rootNames], options })
@@ -527,6 +530,10 @@ function assertDependenciesAreDeclared(
     problems.push(`declarations import "${name}", which is neither a dependency nor the @types/react peer`)
   }
   if (problems.length > 0) throw new Error(`[sdk:pack] undeclared imports:\n  ${problems.join('\n  ')}`)
+  const unused = TYPE_DEPENDENCIES.filter((name) => !typePackages.has(name))
+  if (unused.length > 0) {
+    throw new Error(`[sdk:pack] no declaration imports ${unused.join(', ')} any more: remove it from TYPE_DEPENDENCIES`)
+  }
 }
 
 async function packTarball(outRoot: string, version: string): Promise<string> {

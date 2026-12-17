@@ -22,11 +22,10 @@ import {
  * when called, which is the correct behaviour (no editor → no editor
  * store).
  *
- * The plugin SDK is a public-looking contract today, but pre-release
- * stability lets us flip this to a different shape later if needed
- * without ceremony. Note for plugin authors: the `editor.store.*` API is
- * only valid inside the editor canvas (Site / Content / Data / Media
- * pages).
+ * `api.editor.store.*` is Experimental (`PLUGIN_SURFACE`): plugins see the
+ * store as `ExperimentalEditorState`, not as the internal `EditorStore`, so
+ * its shape can still change. Note for plugin authors: the API is only valid
+ * inside the editor canvas (Site / Content / Data / Media pages).
  */
 let editorStoreApi: EditorStoreApi | null = null
 
@@ -74,6 +73,7 @@ import type {
 } from '@core/plugin-sdk'
 import { assertFragmentPlanInput, assertFragmentInsertInput, assertThemePlanInput, assertThemeApplyInput } from './fragmentInputs'
 import { clearPluginLivePreviews, requestPluginLivePreview } from './livePreview'
+import { toPluginEditorState } from './editorState'
 import { assertPluginPermission } from '@core/plugin-sdk'
 import { dashboardWidgetRegistry } from '@core/dashboard'
 
@@ -535,7 +535,7 @@ export function createEditorPluginApi(
       store: {
         read() {
           assertPluginPermission(manifest, 'editor.store.read')
-          return requireEditorStore().getState()
+          return toPluginEditorState(requireEditorStore().getState())
         },
         transaction(mutate) {
           // `editor.store.write` is a deliberately BROAD grant: it hands the
@@ -551,7 +551,7 @@ export function createEditorPluginApi(
           // changes must reach the collab write path (or they are never
           // persisted, and the next remote projection reverts them) and undo
           // as one step.
-          return requireEditorStore().getState().transaction(mutate)
+          return requireEditorStore().getState().transaction((draft) => mutate(toPluginEditorState(draft)))
         },
       },
       fragments: {

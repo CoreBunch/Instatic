@@ -46,6 +46,7 @@ const defaultRunCommand: PluginContextValue['runCommand'] = async () => {
   throw new Error('useEditorCommand called outside a plugin surface')
 }
 
+/** @experimental May change in any minor release. */
 export const PluginContext = createContext<PluginContextValue>({
   pluginId: '',
   pluginVersion: '',

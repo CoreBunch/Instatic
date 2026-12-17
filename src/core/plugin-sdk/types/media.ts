@@ -19,6 +19,7 @@ import { Type, type Static } from '@sinclair/typebox'
 
 const PLUGIN_ASSET_PATH_PATTERN = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[a-zA-Z0-9._/-]+$/
 
+/** @experimental May change in any minor release. */
 export const MediaUpsertSourceSchema = Type.Union([
   Type.Object({
     kind: Type.Literal('remote'),
@@ -38,6 +39,7 @@ export const MediaUpsertSourceSchema = Type.Union([
 
 export type MediaUpsertSource = Static<typeof MediaUpsertSourceSchema>
 
+/** @experimental May change in any minor release. */
 export const MediaUpsertInputSchema = Type.Object({
   /** Stable source identity scoped to the calling plugin. */
   sourceKey: Type.String({ minLength: 1, maxLength: 500 }),
@@ -54,6 +56,7 @@ export const MediaUpsertInputSchema = Type.Object({
 
 export type MediaUpsertInput = Static<typeof MediaUpsertInputSchema>
 
+/** @experimental May change in any minor release. */
 export const UpsertedMediaAssetSchema = Type.Object({
   id: Type.String({ minLength: 1 }),
   filename: Type.String(),
@@ -66,6 +69,7 @@ export const UpsertedMediaAssetSchema = Type.Object({
 
 export type UpsertedMediaAsset = Static<typeof UpsertedMediaAssetSchema>
 
+/** @experimental May change in any minor release. */
 export const MediaUpsertResultSchema = Type.Object({
   status: Type.Union([
     Type.Literal('created'),
@@ -130,6 +134,7 @@ export interface MediaStorageBeginWriteInput {
   variantOf?: string
 }
 
+/** @experimental May change in any minor release. */
 export const MediaStorageUploadStepSchema = Type.Object({
   method: Type.Union([Type.Literal('PUT'), Type.Literal('POST')]),
   url: Type.String({ minLength: 1 }),
@@ -147,6 +152,7 @@ export const MediaStorageUploadStepSchema = Type.Object({
  */
 export type MediaStorageUploadStep = Static<typeof MediaStorageUploadStepSchema>
 
+/** @experimental May change in any minor release. */
 export const MediaStorageUploadPlanSchema = Type.Object({
   storagePath: Type.String({ minLength: 1 }),
   steps: Type.Array(MediaStorageUploadStepSchema),
@@ -359,6 +365,8 @@ export interface ServerPluginMediaApi {
    * Requires `media.import`. Remote sources additionally require
    * `network.outbound` and a matching `networkAllowedHosts` entry for every
    * redirect hop.
+   *
+   * @experimental May change in any minor release.
    */
   upsert: (input: MediaUpsertInput) => Promise<MediaUpsertResult>
   /**
@@ -369,18 +377,24 @@ export interface ServerPluginMediaApi {
    * Requires the `media.storage.adapter` permission. Adapter id MUST be
    * `<pluginId>.<rest>`. Re-registering an adapter with the same id
    * (e.g. on plugin re-activation) replaces the previous definition.
+   *
+   * @experimental May change in any minor release.
    */
   registerStorageAdapter: (adapter: MediaStorageAdapter) => void
   /**
    * Register a URL transformer. Chained with every other registered
    * transformer (registration order = chain order). Requires the
    * `media.url.transform` permission.
+   *
+   * @experimental May change in any minor release.
    */
   registerUrlTransformer: (transformer: MediaUrlTransformer) => void
   /**
    * Register a variant delegate. Only one delegate is active per host —
    * the admin picks the winner. Requires the `media.variant.delegate`
    * permission. Delegate id MUST be `<pluginId>.<rest>`.
+   *
+   * @experimental May change in any minor release.
    */
   registerVariantDelegate: (delegate: MediaVariantDelegate) => void
 }

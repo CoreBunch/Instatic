@@ -8,6 +8,7 @@ function hasPluginPermission(
   return new Set(manifest.grantedPermissions ?? []).has(permission)
 }
 
+/** @experimental May change in any minor release. */
 export function assertPluginPermission(
   manifest: Pick<PluginManifest, 'id' | 'grantedPermissions'>,
   permission: PluginPermission,
