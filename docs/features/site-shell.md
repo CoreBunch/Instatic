@@ -142,7 +142,7 @@ type SiteSettings = {
 
 `emitRootFontSize` is optional with no fallback, and absent means off: sites saved before the field existed never had the rule and their pages were tuned to the larger rendering, so they keep rendering byte for byte as before. The Core preset (`buildCoreFrameworkSettings`) sets it to `true`, so a framework created through onboarding or **Manage framework** gets it. `mergeCoreFrameworkSettings` keeps an existing framework's preferences, and when it has none it adopts the preset's with `emitRootFontSize: false`. Site settings → Publishing → **Set the root font size** toggles it per site.
 
-The Colors / Framework Scale / Typography panels write to these sub-trees. All values are emitted into the published `framework.css` by `buildSiteFrameworkCss(site)` via `buildFrameworkPlan(settings)`, which returns the merged `:root` variable block and the locked utility classes from a single ordered traversal per family. (`generateFrameworkRootCss` / `generateFrameworkUtilityClasses` remain for single-output callers such as the canvas preview and the editor's class reconciler.)
+The Colors / Framework Scale / Typography panels write to these sub-trees. All values are emitted into the published `framework.css` by `buildSiteFrameworkCss(site)` via `buildFrameworkPlan(settings)`, which returns the merged `:root` variable block and the locked utility classes from a single ordered traversal per family. (`generateFrameworkRootCss` / `generateFrameworkUtilityClasses` remain for single-output callers such as the canvas preview and the editor's class reconciler.) The canvas has no `framework.css`: the utility classes a page uses reach it through the class registry, where the reconciler keeps them, and `treeShakeStyleRulesBySignature` keeps the used ones (the publisher's `treeShakeStyleRules` leaves them out, since `framework.css` already carries them). `generateCanvasClassCSS` emits them right after the framework root CSS and before the site's own classes, the same order as `framework.css` before `style.css`.
 
 `fonts` is the installed font library and font-token contract (`src/core/fonts/`). `fonts.items` is the installed self-hosted font asset library (Google downloads and custom media-backed font files). `fonts.tokens` is the editable builder-facing contract: each token owns a stable CSS variable such as `font-heading`, an optional assigned `FontEntry` id, and a fallback stack. The publisher emits those as `:root { --font-heading: "Family", sans-serif; }`; editor controls should prefer `font-family: var(--font-heading)` over raw family names when the design should follow future font swaps.
 
@@ -599,6 +599,11 @@ doc resident and retries; explicit publish/reset flushes fail instead of
 continuing against stale derived JSON. Normal shutdown and final-client
 release flush synchronously. A hard process/host crash can still lose the
 bounded debounce window (at most ~800 ms with the default).
+
+Direct SQL writes are the one writer the reset seam cannot see. After changing
+editor-owned data with the app stopped, an operator removes the affected stored
+documents with `bun run collab:reset` so the next session reseeds from the
+rows: see [Resetting editor documents after offline SQL changes](../reference/database-dialects.md#resetting-editor-documents-after-offline-sql-changes).
 
 **Wire** (`server/collab/socket.ts` + `@core/collab/protocol`): binary
 frames `docId | frameType | payload` multiplex every doc over ONE WebSocket

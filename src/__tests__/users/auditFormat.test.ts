@@ -41,6 +41,28 @@ describe('audit event formatting', () => {
     const cases: Array<{ event: CmsAuditEvent; expected: string }> = [
       {
         event: auditEvent({
+          actorUserId: null,
+          action: 'password.reset.offline',
+          targetType: 'user',
+          targetId: testUser.id,
+          targetLabel: 'Test User',
+          metadata: { email: testUser.email, revokedSessions: 2, mfaCleared: false },
+        }),
+        expected: 'Password of Test User was reset from the server command line',
+      },
+      {
+        event: auditEvent({
+          actorUserId: null,
+          action: 'password.reset.offline',
+          targetType: 'user',
+          targetId: testUser.id,
+          targetLabel: 'Test User',
+          metadata: { email: testUser.email, revokedSessions: 0, mfaCleared: true },
+        }),
+        expected: 'Password of Test User was reset and two-factor sign-in turned off from the server command line',
+      },
+      {
+        event: auditEvent({
           action: 'login.locked',
           targetType: 'user',
           targetId: testUser.id,

@@ -22,18 +22,13 @@ import {
 } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import type { Editor } from '@tiptap/core'
-import { StarterKit } from '@tiptap/starter-kit'
 import { Placeholder } from '@tiptap/extensions'
-import { Table } from '@tiptap/extension-table'
-import { TableRow } from '@tiptap/extension-table-row'
-import { TableHeader } from '@tiptap/extension-table-header'
-import { TableCell } from '@tiptap/extension-table-cell'
-import { TextAlign } from '@tiptap/extension-text-align'
 import {
   markdownToProseMirrorDoc,
   proseMirrorDocToMarkdown,
 } from '@core/markdown/markdownDocument'
-import { MediaNode, type MediaAttributes } from './nodes/MediaNode'
+import type { MediaAttributes } from './nodes/MediaNode'
+import { bodyDocumentExtensions } from './bodyDocumentExtensions'
 import { MediaUploadPlaceholder } from './nodes/MediaUploadPlaceholder'
 import { useEditorMediaDrop } from './hooks/useEditorMediaDrop'
 import {
@@ -135,18 +130,7 @@ export function TiptapBodyEditor({
     immediatelyRender: false,
     editable: !readOnly,
     extensions: [
-      StarterKit.configure({
-        heading: { levels: [2, 3, 4] },
-        // The link extension's "open on click" handler is helpful in
-        // read-only mode; in the editor we leave the default which
-        // doesn't auto-navigate so the user can click into a link to
-        // place the caret.
-        link: {
-          openOnClick: false,
-          autolink: true,
-          linkOnPaste: true,
-        },
-      }),
+      ...bodyDocumentExtensions(),
       Placeholder.configure({
         placeholder: ({ node }) => {
           if (node.type.name === 'heading') return 'Heading'
@@ -154,27 +138,6 @@ export function TiptapBodyEditor({
         },
         showOnlyCurrent: true,
       }),
-      Table.configure({ resizable: true }),
-      TableRow,
-      TableHeader,
-      TableCell,
-      // Text alignment for paragraphs + headings. Markdown has no
-      // native alignment syntax, so alignment is a session-only
-      // affordance for v1 (resets on save+reload); persisting it would
-      // need inline HTML wrappers + a publisher CSS rule, both a
-      // separate follow-up.
-      //
-      // `defaultAlignment: null` matches the extension's own default so
-      // every existing doc loaded from markdown stays valid against
-      // the schema. Passing 'left' here was the cause of the test
-      // regression — the schema gained a required attr that the
-      // markdown parser doesn't populate, and PM rejected the doc.
-      TextAlign.configure({
-        types: ['paragraph', 'heading'],
-        alignments: ['left', 'center', 'right', 'justify'],
-        defaultAlignment: null,
-      }),
-      MediaNode,
       // Paste/drop placeholder + its cancel button wiring. The cancel
       // handler comes from the same hook that registers the editorProps
       // paste/drop handlers, so the X button on a placeholder NodeView

@@ -5,7 +5,7 @@
  * it inside the host-owned panel chrome (`PanelHeader` + scrollable body).
  *
  * The plugin's component is a real React component (`definePluginPanel`)
- * that imports `react`, `@instatic/host-ui`, and `@instatic/host-hooks`
+ * that imports `react`, `@instatic-cms/plugin-sdk/host-ui`, and `@instatic-cms/plugin-sdk/host-hooks`
  * as externals. The host's import map resolves those bare specifiers to
  * its own React instance + design system primitives at mount time, so
  * plugin bundles share host React without bundling a copy.

@@ -21,7 +21,8 @@ import { __resetSuspectRecipientsForTesting, MailNotConfiguredError, type MailCa
 import { sendViaBrevo, sendViaMailgun, sendViaPostmark, sendViaResend } from '../../../server/mail/apiDrivers'
 import { retryForSesError, sendViaSes } from '../../../server/mail/sesDriver'
 import { MailDeliveryError, retryForHttpStatus, retryForSmtpFailure } from '../../../server/mail/smtpDriver'
-import { flushMemberMail, queueMemberMail } from '../../../server/members/mail'
+import { flushBackgroundMail } from '../../../server/mail/background'
+import { queueMemberMail } from '../../../server/members/mail'
 
 const SMTP = {
   kind: 'smtp' as const,
@@ -314,7 +315,7 @@ describe('mail queue', () => {
     it('are queued by the request and delivered by the worker', async () => {
       await readyConnector()
       queueMemberMail(h.db, { kind: 'reset', to: 'member@example.com', link: LINK })
-      await flushMemberMail()
+      await flushBackgroundMail()
       expect((await listMailActivity(h.db)).entries[0]).toMatchObject({ kind: 'member.reset', status: 'queued' })
 
       let text = ''
@@ -335,13 +336,13 @@ describe('mail queue', () => {
     it('gives a member email the life of the link in it, and a notice a day', async () => {
       await readyConnector()
       queueMemberMail(h.db, { kind: 'magic', to: 'm@example.com', link: LINK })
-      await flushMemberMail()
+      await flushBackgroundMail()
       queueMemberMail(h.db, { kind: 'reset', to: 'm@example.com', link: LINK })
-      await flushMemberMail()
+      await flushBackgroundMail()
       queueMemberMail(h.db, { kind: 'invite', to: 'm@example.com', link: LINK })
-      await flushMemberMail()
+      await flushBackgroundMail()
       queueMemberMail(h.db, { kind: 'password_changed', to: 'm@example.com' })
-      await flushMemberMail()
+      await flushBackgroundMail()
       expect(await deliverBefore()).toEqual([
         { kind: 'member.magic', inMinutes: 15 },
         { kind: 'member.reset', inMinutes: 60 },
@@ -845,7 +846,7 @@ describe('mail queue', () => {
       process.env.NODE_ENV = 'production'
       try {
         queueMemberMail(h.db, { kind: 'reset', to: 'member@example.com', link: LINK })
-        await flushMemberMail()
+        await flushBackgroundMail()
       } finally {
         process.env.NODE_ENV = before
       }

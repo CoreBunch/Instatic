@@ -32,7 +32,7 @@ import { createHash } from 'node:crypto'
 import type { Page, SiteDocument } from '@core/page-tree'
 import type { IModuleRegistry } from '@core/module-engine'
 import {
-  PUBLISHER_RESET_CSS,
+  PUBLISHER_LAYERED_RESET_CSS,
   collectClassCSS,
   collectSiteStyleBackgroundImagePaths,
   buildSiteFrameworkCss,
@@ -118,7 +118,7 @@ function computePageInvariantBundles(
   options: ResponsiveCssOptions,
 ): PageInvariantBundles {
   return {
-    reset: makeBundleFile('reset', PUBLISHER_RESET_CSS),
+    reset: makeBundleFile('reset', PUBLISHER_LAYERED_RESET_CSS),
     framework: makeBundleFile('framework', buildFrameworkCss(site, registry)),
     style: makeBundleFile('style', collectClassCSS(site, registry, options)),
   }
@@ -171,7 +171,9 @@ function styleMediaSignature(site: SiteDocument, options: ResponsiveCssOptions):
 
 /**
  * Build the `framework.css` body: site-wide platform CSS plus any plugin
- * module CSS used anywhere on the site.
+ * module CSS used anywhere on the site. Fonts and tokens arrive in the
+ * `instatic-framework` cascade layer; utilities and module CSS are unlayered
+ * (see `baselineLayers.ts` in `@core/publisher`).
  */
 function buildFrameworkCss(site: SiteDocument, registry: IModuleRegistry): string {
   const frameworkCss = buildSiteFrameworkCss(site)

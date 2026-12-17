@@ -9,7 +9,7 @@
  *
  * File split
  * ──────────
- *   reset.<hash>.css       — The publisher reset (`PUBLISHER_RESET_CSS`).
+ *   reset.<hash>.css       — The publisher reset in its cascade layer (`PUBLISHER_LAYERED_RESET_CSS`).
  *                            Constant across every project; aggressive
  *                            shared-cache hit across the whole CMS install.
  *
@@ -49,7 +49,8 @@
  *   reset → framework → style → userStyles
  * Source-order resolves specificity ties: user-authored global CSS wins over
  * the class registry, the class registry wins over framework, and the reset
- * wins nothing.
+ * wins nothing. The reset and the framework tokens also sit in cascade layers,
+ * below every layer a stylesheet declares (see `baselineLayers.ts`).
  */
 
 /**

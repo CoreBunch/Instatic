@@ -367,7 +367,7 @@ server/manager/
   loginLinks.ts  One-time sign-in links for the site owner
   database.ts    SQLite copy / inspect helpers (bun:sqlite)
   fsUtil.ts      Safe paths, file walk, hashing, ranged responses
-server/version.ts  Server version reported by /info
+src/core/version.ts  Release version reported by /info (also shown in admin Settings)
 ```
 
 Tests: `src/__tests__/server/managerApi.test.ts`.

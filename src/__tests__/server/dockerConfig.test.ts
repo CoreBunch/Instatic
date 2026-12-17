@@ -32,6 +32,40 @@ describe('self-host docker config', () => {
     expect(dockerfile).not.toContain('vite build && bun run server/index.ts')
   })
 
+  it('publishes amd64 and arm64 images on native release runners', () => {
+    const workflow = readFileSync('.github/workflows/release.yml', 'utf8')
+
+    expect(workflow).toContain('runner: ubuntu-latest')
+    expect(workflow).toContain('runner: ubuntu-24.04-arm')
+    expect(workflow).toContain('platform: linux/amd64')
+    expect(workflow).toContain('platform: linux/arm64')
+    expect(workflow).toContain('push-by-digest=true')
+    expect(workflow).toContain('docker buildx imagetools create')
+    expect(workflow).not.toContain('docker/setup-qemu-action')
+  })
+
+  it('tags the merged manifest once, after both architectures are built', () => {
+    const workflow = Bun.YAML.parse(readFileSync('.github/workflows/release.yml', 'utf8')) as {
+      jobs: Record<string, { needs?: string | string[]; steps: { id?: string; with?: { tags?: string } }[] }>
+    }
+    const metaTags = (job: string) =>
+      workflow.jobs[job].steps.find((step) => step.id === 'meta')?.with?.tags ?? ''
+
+    expect(workflow.jobs['image-build'].needs).toBe('verify')
+    expect(workflow.jobs.image.needs).toBe('image-build')
+    expect(workflow.jobs.release.needs).toBe('image')
+
+    const published = metaTags('image')
+    expect(published).toContain('type=semver,pattern={{version}}')
+    expect(published).toContain('type=semver,pattern={{major}}.{{minor}}')
+    expect(published).toContain("type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}")
+    expect(published).toContain('type=raw,value=latest')
+
+    // The per-architecture builds push by digest only; a tag there would point
+    // at a single-architecture image until the merge job overwrote it.
+    expect(metaTags('image-build')).not.toContain('latest')
+  })
+
   it('keeps TypeScript path aliases available in the runtime image', () => {
     const dockerfile = readFileSync('Dockerfile', 'utf8')
 

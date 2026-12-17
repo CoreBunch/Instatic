@@ -4,7 +4,7 @@ import { DEFAULT_MEMBER_SETTINGS, type CurrentMember } from '@core/members'
 import { configurePublicOrigins, resetPublicOrigins, stampSocketIp } from '../../../server/auth/security'
 import { handleMemberRequest, safeRedirectPath } from '../../../server/members/handlers'
 import { resetMemberLimits } from '../../../server/members/limits'
-import { flushMemberMail } from '../../../server/members/mail'
+import { flushBackgroundMail } from '../../../server/mail/background'
 import {
   createMember,
   findMemberByEmail,
@@ -138,14 +138,14 @@ describe('site members', () => {
   })
 
   afterEach(async () => {
-    await flushMemberMail()
+    await flushBackgroundMail()
     resetPublicOrigins()
     await t.cleanup()
   })
 
   /** The newest captured email of a kind, and the token in its link. */
   async function lastMail(kind: string, to?: string): Promise<{ body: string; token: string } | null> {
-    await flushMemberMail()
+    await flushBackgroundMail()
     const { rows } = await t.db<{ body_text: string; to_address: string }>`
       select body_text, to_address from mail_outbox
        where kind = ${`member.${kind}`}
@@ -158,7 +158,7 @@ describe('site members', () => {
   }
 
   async function mailCount(kind: string): Promise<number> {
-    await flushMemberMail()
+    await flushBackgroundMail()
     const { rows } = await t.db<{ n: number }>`
       select count(*) as n from mail_outbox where kind = ${`member.${kind}`}
     `

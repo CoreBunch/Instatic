@@ -147,6 +147,7 @@ export async function handleRowPreview(
       html: published.html,
       pageId: merged.id,
       slug: merged.slug,
+      path: syntheticUrl.pathname,
       siteId: snapshot.site.id,
       moduleScripts: resolveModuleScripts(published.jsModuleIds, moduleJsMap),
     },

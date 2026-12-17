@@ -63,6 +63,7 @@ import {
   removeQueuedMail,
   rescheduleQueuedMail,
   type QueuedMail,
+  type QueueTemplateMailInput,
 } from './queue'
 import {
   assertSendable,
@@ -92,32 +93,6 @@ const RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000, 3_600_000
 /** Each wait is moved by up to this share either way, so retries do not arrive in step. */
 const RETRY_JITTER = 0.2
 
-export interface QueueTemplateMailInput {
-  key: string
-  to: string
-  variables: Record<string, string>
-  /**
-   * After this moment (milliseconds since the epoch) the email is not sent
-   * any more. Pass the expiry of the link it carries. Without one the email
-   * has a day.
-   */
-  deliverBefore?: number
-  /** Who asks: omitted for the core's own mail, a plugin's id otherwise. */
-  source?: string
-  /** The asking plugin's name, kept in the activity log. */
-  sourceLabel?: string
-  /** The sender's own name for this email, handed back with the outcome. */
-  reference?: string
-  /**
-   * The site member the email is for, when the sender named a member and
-   * the host looked the address up. The outcome then names the member, never
-   * the address: a sender that was not given the address does not learn it.
-   */
-  memberId?: string
-  /** The sending plugin's install; its outcome is told to that install only. */
-  installId?: string
-}
-
 /**
  * Accept an email for delivery. Resolves `queued` once it is safely stored,
  * `captured` on a development server with no connector, or `disabled` when
@@ -129,7 +104,10 @@ export interface QueueTemplateMailInput {
 export async function queueTemplateMail(
   db: DbClient,
   input: QueueTemplateMailInput,
-  deps: Pick<SendDeps, 'env'> = {},
+  deps: Pick<SendDeps, 'env'> & {
+    /** Commit together with real delivery. Capture is unavailable because it exposes the body in Activity. */
+    onQueued?: (tx: DbClient) => Promise<void>
+  } = {},
 ): Promise<'queued' | 'captured' | 'disabled'> {
   // Rendering now proves the template exists and gives the log its subject.
   // The email is rendered again when it is sent, with the wording of then.
@@ -144,7 +122,7 @@ export async function queueTemplateMail(
   const log = {
     kind: mail.kind,
     to: mail.to,
-    subject: mail.subject,
+    subject: subjectForLog(input, mail.subject),
     source: input.source,
     sourceLabel: input.sourceLabel,
   }
@@ -157,8 +135,9 @@ export async function queueTemplateMail(
   const recipient = input.memberId !== undefined ? { member: input.memberId } : { address: input.to }
   const defaults = await getMailDefaults(db)
   if (!readyToSend(defaults)) {
-    if (!captureAllowed(deps.env ?? process.env)) throw new MailNotConfiguredError()
+    if (deps.onQueued || !captureAllowed(deps.env ?? process.env)) throw new MailNotConfiguredError()
     await db.transaction(async (tx) => {
+      if (input.acceptOnce && !(await input.acceptOnce(tx))) return
       if (limited) await reserveRecipientSlot(tx, limited, recipient)
       await recordMail(tx, { ...log, status: 'captured', body: mail.text, error: mail.note })
     })
@@ -173,10 +152,12 @@ export async function queueTemplateMail(
   const deliverBefore = input.deliverBefore ?? Date.now() + MAIL_DELIVERY_WINDOW_MS
   // One transaction: the log never shows a waiting email the queue does not hold.
   await db.transaction(async (tx) => {
+    if (input.acceptOnce && !(await input.acceptOnce(tx))) return
     if (limited) {
       await reserveRecipientSlot(tx, limited, recipient)
       await reserveBacklogSlot(tx, limited)
     }
+    await deps.onQueued?.(tx)
     const outboxId = await recordMail(tx, { ...log, status: 'queued', error: waitingFor })
     await enqueueMail(tx, {
       outboxId,
@@ -192,6 +173,22 @@ export async function queueTemplateMail(
   })
   wakeMailQueue()
   return 'queued'
+}
+
+/**
+ * The subject as the activity log keeps it. A customised subject may carry
+ * the email's link, and a core template's link is a single-use credential
+ * (invitation, password reset): the log must never hold it.
+ */
+function subjectForLog(input: QueueTemplateMailInput, subject: string): string {
+  // A plugin's template never receives such a link: its subject is logged as sent.
+  if (input.source !== undefined && input.source !== CORE_MAIL_SOURCE) return subject
+  let logged = subject
+  for (const variable of getMailTemplateDefinition(input.key)?.variables ?? []) {
+    const value = input.variables[variable.name]
+    if (variable.kind === 'link' && value) logged = logged.replaceAll(value, '[link]')
+  }
+  return logged
 }
 
 /** What the activity log says of an email accepted while its connector is paused. */

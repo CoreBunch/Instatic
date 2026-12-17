@@ -1,10 +1,12 @@
 /**
  * ReplaceFileDialog — confirm + upload UI for swapping an asset's binary.
  *
- * Opens with a clear warning that the public URL stays the same (so every
- * existing reference auto-updates), then lets the user pick a replacement
- * file via `<FileUpload>`. Submitting calls back into the workspace which
- * runs the multipart POST to /replace.
+ * Explains that the public URL stays the same (so every existing reference
+ * picks up the new file), then lets the user pick a replacement of the same
+ * type via `<FileUpload>`. The URL ends in the file's extension, so the
+ * server refuses a different type; the dialog says so before the upload.
+ * Submitting calls back into the workspace which runs the multipart POST to
+ * /replace.
  */
 import { useState, type ChangeEvent } from 'react'
 import { Button } from '@ui/components/Button'
@@ -12,7 +14,7 @@ import { Dialog } from '@ui/components/Dialog'
 import { FileUpload } from '@ui/components/FileUpload'
 import { UploadIcon } from 'pixel-art-icons/icons/upload'
 import type { CmsMediaAsset } from '@core/persistence/cmsMedia'
-import { formatBytes } from '@admin/lib/formatBytes'
+import { formatBytes } from '@core/utils/formatBytes'
 import styles from './ReplaceFileDialog.module.css'
 import { getErrorMessage } from '@core/utils/errorMessage'
 
@@ -61,8 +63,12 @@ export function ReplaceFileDialog({ asset, open, onClose, onReplace }: ReplaceFi
     setError(null)
   }
 
+  // Browsers leave `type` empty for formats they don't know (some fonts);
+  // the server checks those.
+  const wrongType = picked !== null && picked.type !== '' && picked.type !== asset.mimeType
+
   async function handleConfirm() {
-    if (!picked) return
+    if (!picked || wrongType) return
     await confirmReplace(picked, onReplace, setPicked, onClose, setError, setBusy)
   }
 
@@ -88,7 +94,7 @@ export function ReplaceFileDialog({ asset, open, onClose, onReplace }: ReplaceFi
           <Button
             variant="primary"
             onClick={() => void handleConfirm()}
-            disabled={!picked || busy}
+            disabled={!picked || wrongType || busy}
           >
             {busy ? 'Replacing…' : 'Replace file'}
           </Button>
@@ -96,9 +102,9 @@ export function ReplaceFileDialog({ asset, open, onClose, onReplace }: ReplaceFi
       )}
     >
       <p className={styles.body}>
-        The new file inherits the same public URL — every page and content entry that
-        already references this asset will switch to the new binary instantly. The
-        previous file is removed from disk.
+        The new file keeps this asset's public URL, so every page and content entry
+        that uses it shows the new file straight away. It must be the same file type
+        as the current one. The previous file is removed.
       </p>
 
       <dl className={styles.current}>
@@ -108,6 +114,7 @@ export function ReplaceFileDialog({ asset, open, onClose, onReplace }: ReplaceFi
 
       <div className={styles.picker}>
         <FileUpload
+          accept={asset.mimeType}
           onChange={handlePick}
           buttonProps={{
             variant: 'secondary',
@@ -122,6 +129,12 @@ export function ReplaceFileDialog({ asset, open, onClose, onReplace }: ReplaceFi
         {picked && (
           <p className={styles.picked} role="status">
             New file: <strong>{picked.name}</strong> · {formatBytes(picked.size)}
+          </p>
+        )}
+        {wrongType && (
+          <p className={styles.error} role="alert">
+            This file is {picked?.type}. Choose one of type {asset.mimeType}, or upload
+            it as a new asset instead.
           </p>
         )}
       </div>

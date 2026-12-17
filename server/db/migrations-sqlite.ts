@@ -1997,4 +1997,107 @@ export const sqliteMigrations: Migration[] = [
       );
     `,
   },
+  {
+    // Each full publish prunes the site snapshots no active page version
+    // references. Deleting one sets `site_snapshot_id` to null on the older
+    // version rows that pointed at it (`on delete set null`); without this
+    // index every deleted snapshot scanned the whole versions table.
+    id: '047_data_row_versions_site_snapshot_idx',
+    sql: `
+      create index if not exists data_row_versions_site_snapshot_idx
+        on data_row_versions (site_snapshot_id);
+    `,
+  },
+  {
+    id: '048_page_trees',
+    sql: `
+      create table if not exists page_trees (
+        hash text primary key,
+        tree_json text not null,
+        created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+
+      alter table data_row_versions add column page_tree_hash text references page_trees(hash);
+    `,
+  },
+  {
+    id: '049_user_password_resets',
+    sql: `
+      create table if not exists user_password_resets (
+        id_hash text primary key,
+        user_id text not null references users(id) on delete cascade,
+        created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        expires_at text not null,
+        used_at text
+      );
+
+      create index if not exists user_password_resets_user_idx
+        on user_password_resets (user_id);
+    `,
+  },
+  {
+    // Private files submitted with a row (form uploads). The bytes live in
+    // `data_attachments`, owned by a logical row; `data_row_attachments`
+    // links them to each branch copy of that row. The trigger removes the
+    // bytes once the last copy of the owning row is gone.
+    id: '050_private_row_attachments',
+    sql: `
+      create table if not exists data_attachments (
+        id text primary key,
+        owner_row_id text not null,
+        name text not null,
+        filename text not null,
+        mime_type text not null,
+        size_bytes integer not null,
+        content_bytes blob not null
+      );
+      create index if not exists data_attachments_owner_idx on data_attachments (owner_row_id);
+      create table if not exists data_row_attachments (
+        row_id text not null references data_rows(id) on delete cascade,
+        attachment_id text not null references data_attachments(id),
+        primary key (row_id, attachment_id)
+      );
+      create index if not exists data_row_attachments_file_idx on data_row_attachments (attachment_id);
+
+      create trigger if not exists delete_owned_attachments after delete on data_rows
+      begin
+        delete from data_attachments where owner_row_id = old.logical_id
+          and not exists (select 1 from data_rows where logical_id = old.logical_id);
+      end;
+    `,
+  },
+  {
+    id: '051_admin_user_invitations',
+    sql: `
+      alter table users add column invitation_hash text;
+      alter table users add column invitation_expires_at text;
+      create unique index if not exists users_invitation_hash_idx
+        on users (invitation_hash) where invitation_hash is not null;
+    `,
+  },
+  {
+    // Which form upload storage warning the owner was last emailed, so a
+    // warning is sent once per crossing and not again after a restart.
+    id: '052_form_upload_storage_alert',
+    sql: `
+      create table if not exists form_upload_storage_alert (
+        id text primary key,
+        level text not null,
+        updated_at text not null
+      );
+    `,
+  },
+  {
+    // `if not exists`: sites that ran a pre-release build of this feature
+    // already have the table under an older migration id.
+    id: '053_plugin_member_sign_in_requests',
+    sql: `
+      create table if not exists plugin_member_sign_in_requests (
+        plugin_id text not null references installed_plugins(id) on delete cascade,
+        member_id text not null references members(id) on delete cascade,
+        reference text not null,
+        primary key (plugin_id, member_id, reference)
+      );
+    `,
+  },
 ]
