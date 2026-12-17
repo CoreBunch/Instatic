@@ -536,7 +536,8 @@ async function readChunk(req: Request): Promise<Uint8Array | null> {
     if (done) break
     total += value.byteLength
     if (total > TRANSFER_CHUNK_BYTES) {
-      await reader.cancel()
+      // Released, not cancelled: the refusal waits for the rest to arrive.
+      reader.releaseLock()
       return null
     }
     parts.push(value)

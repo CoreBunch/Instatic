@@ -77,6 +77,9 @@ describe('public form submission transport', () => {
     req.headers.set('content-type', 'multipart/form-data; boundary=test')
     req.headers.set('content-length', '1')
     await expect(readFormSubmissionBody(req)).rejects.toBeInstanceOf(RequestBodyTooLargeError)
-    expect(cancelled).toBe(true)
+    // The stream is handed back, not cancelled: the server reads on up to its
+    // limit for an anonymous caller before the 413 goes out (`settleUnreadUpload`).
+    expect(cancelled).toBe(false)
+    expect(req.body?.locked).toBe(false)
   })
 })

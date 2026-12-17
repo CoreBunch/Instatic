@@ -37,6 +37,7 @@ import {
 import { insertBranch } from '../../../server/repositories/branches'
 import { handleImportArchiveRoute } from '../../../server/handlers/cms/importArchive'
 import { handleImportRoute } from '../../../server/handlers/cms/import'
+import { discardRequestBody } from '../../../server/http'
 import { mediaStorageRegistry } from '@core/plugins/mediaStorageRegistry'
 import { BUNDLE_ARCHIVE_MANIFEST_PATH } from '@core/data/bundleArchive'
 import { ImportResultSchema } from '@core/data/bundleSchema'
@@ -196,6 +197,35 @@ describe('replace import removes the previous site media', () => {
     if (!res) throw new Error('archive import route did not handle the request')
     return res
   }
+
+  test('hands the upload back when it refuses an archive, so the rest can arrive before the reply', async () => {
+    // The refusal is decided on the first bytes; the rest is still on its way.
+    let sent = 0
+    let finished = false
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent === 4) {
+          finished = true
+          controller.close()
+          return
+        }
+        sent += 1
+        controller.enqueue(new Uint8Array(64 * 1024).fill(7))
+      },
+    })
+    const req = new Request('http://localhost/admin/api/cms/import/archive?strategy=replace', {
+      method: 'POST',
+      headers: { 'content-type': 'application/zip' },
+      body,
+    })
+    req.headers.set('cookie', cookie)
+    const res = await handleImportArchiveRoute(req, db, MAIN_SCOPE, { uploadsDir })
+    expect(res?.status).toBe(400)
+    expect(finished).toBe(false)
+    expect(req.body?.locked).toBe(false)
+    await discardRequestBody(req, Number.POSITIVE_INFINITY)
+    expect(finished).toBe(true)
+  })
 
   async function mediaIds(): Promise<string[]> {
     const active = await listMediaAssets(db)

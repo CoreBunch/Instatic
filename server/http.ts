@@ -117,9 +117,9 @@ export async function readBytesWithLimit(req: Request, maxBytes: number): Promis
     if (done) break
     received += value.byteLength
     if (received > maxBytes) {
-      await reader.cancel().catch((_err) => {
-        // A broken source may reject cancellation; the size violation still wins.
-      })
+      // Hand the stream back unread instead of cancelling it: the 413 goes
+      // out once `discardRequestBody` has let the rest of the upload arrive.
+      reader.releaseLock()
       throw new RequestBodyTooLargeError(maxBytes)
     }
     chunks.push(value)
@@ -132,6 +132,68 @@ export async function readBytesWithLimit(req: Request, maxBytes: number): Promis
     offset += chunk.byteLength
   }
   return bytes
+}
+
+/**
+ * Read and throw away whatever is left of a request body, so the reply goes
+ * out after the upload has arrived. Every reply the server sends passes
+ * through here (`settleUnreadUpload`, called from `server/index.ts`).
+ *
+ * A reply sent while the browser is still uploading never reaches it over
+ * HTTP/3 behind a reverse proxy: Bun closes a connection whose large body it
+ * did not read, the proxy stops reading, and the browser keeps the request
+ * open with no response. That is any refusal of an upload decided before the
+ * body was read: not signed in, step-up required, missing capability, too
+ * large. Over HTTP/1.1 and HTTP/2 the early reply arrives, so the fault only
+ * shows on installs served over HTTP/3.
+ *
+ * Nothing is kept, so memory stays flat. Past `maxBytes`, or when no data
+ * arrives for `stallMs`, the stream is cancelled and the reply goes out as it
+ * did before. A handler that took the
+ * stream itself and stops early must release its lock
+ * (`reader.releaseLock()`) for the rest to be read here. Never throws.
+ */
+export async function discardRequestBody(
+  req: Request,
+  maxBytes: number,
+  stallMs: number = UNREAD_UPLOAD_STALL_MS,
+): Promise<void> {
+  if (req.bodyUsed || !req.body || req.body.locked) return
+  const reader = req.body.getReader()
+  let received = 0
+  try {
+    while (true) {
+      const next = await readOrStall(reader, stallMs)
+      if (next === 'stalled') break
+      if (next.done) return
+      received += next.value.byteLength
+      if (received > maxBytes) break
+    }
+    await reader.cancel()
+  } catch (_err) {
+    // The client went away mid-upload: nothing left to wait for.
+  }
+}
+
+/**
+ * Longest the server waits for the next piece of an unread upload. A client
+ * that stops sending, or sends a trickle, does not hold the reply open.
+ */
+const UNREAD_UPLOAD_STALL_MS = 30_000
+
+async function readOrStall(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  stallMs: number,
+): Promise<Awaited<ReturnType<typeof reader.read>> | 'stalled'> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stalled = new Promise<'stalled'>((resolve) => {
+    timer = setTimeout(() => resolve('stalled'), stallMs)
+  })
+  try {
+    return await Promise.race([reader.read(), stalled])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export async function readTextBodyWithLimit(req: Request, maxBytes: number): Promise<string> {

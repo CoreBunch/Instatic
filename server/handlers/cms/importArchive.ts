@@ -25,6 +25,7 @@ import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import type { DbClient } from '../../db/client'
+import type { AuthUser } from '../../repositories/users'
 import { requireCapability, userHasCapability } from '../../auth/authz'
 import { jsonResponse, badRequest } from '../../http'
 import { importMediaAsset, assignAssetToFolders } from '../../repositories/media'
@@ -96,6 +97,24 @@ export async function handleImportArchiveRoute(
   if (!req.body) return badRequest('Import archive request body is required')
 
   const reader = new ZipBodyReader(req.body.getReader())
+  try {
+    return await importArchive(req, db, scope, options, url, user, reader)
+  } finally {
+    // Refused or finished, the body goes back so the server can let the rest
+    // of the upload arrive before the reply (`discardRequestBody`).
+    reader.release()
+  }
+}
+
+async function importArchive(
+  req: Request,
+  db: DbClient,
+  scope: BranchScope,
+  options: CmsHandlerOptions,
+  url: URL,
+  user: AuthUser,
+  reader: ZipBodyReader,
+): Promise<Response> {
   let manifest: SiteBundleArchiveManifest
   try {
     manifest = await readArchiveManifest(reader)
