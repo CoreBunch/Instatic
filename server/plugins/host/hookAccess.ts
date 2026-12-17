@@ -12,7 +12,7 @@
  */
 
 import type { HookRecipientCheck, MemberHookEvent } from '@core/plugins/hookBus'
-import type { ContentAccessMode } from '@core/plugin-sdk/contentSchemas'
+import type { ContentAccessMode } from '@core/plugin-sdk'
 import {
   HOST_EVENT_RULES,
   HOST_FILTER_RULES,

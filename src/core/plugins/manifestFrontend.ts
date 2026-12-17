@@ -1,37 +1,17 @@
 /**
- * The manifest's `frontend` block: the tags a plugin has the host inject into
- * published pages (`assets`) and the third-party origins those pages may load
- * scripts and frames from (`origins`).
+ * The host's rules for the manifest's `frontend` block: the tags a plugin has
+ * the host inject into published pages (`assets`) and the third-party origins
+ * those pages may load scripts and frames from (`origins`).
  *
- * Split out of `manifest.ts` (which owns the rest of manifest parsing): the
- * schema, its coherence rules and the origin-matching helpers are one
- * responsibility, shared by the parser, the publisher's injection pipeline and
- * the lint CLI.
+ * The block's shape is the SDK's (`src/core/plugin-sdk/manifest/schema.ts`).
+ * This module holds what a schema cannot express, the coherence rules, and
+ * the origin-matching helpers shared by the parser, the publisher's injection
+ * pipeline and the lint CLI.
  */
 
-import { Type, type Static } from '@core/utils/typeboxHelpers'
-import type { PluginManifest } from '@core/plugin-sdk'
-import { SAFE_ASSET_PATH_PATTERN } from './manifestPatterns'
+import type { PluginFrontendDeclarations } from '@core/plugin-sdk'
 
-// A third-party origin a plugin's published-page code may load scripts or
-// frames from (`frontend.origins`). Same host grammar as
-// `networkAllowedHosts`, but stricter where a browser policy is at stake: the
-// name must have a registrable-looking shape (at least two labels, three with
-// a leading `*.`), so neither `*.com` nor a bare `localhost` can be allowed,
-// and the last label must be alphabetic, which rules out IPv4 literals. There
-// is no scheme, port, path or keyword to write: the host always emits
-// `https://<host>`.
-const FRONTEND_ORIGIN_HOST_PATTERN =
-  /^(?:\*\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.))(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z]{2,}$/
-
-// An absolute script address on a declared `frontend.origins.scripts` host.
-// https only, a plain hostname (no credentials, port or IP literal), and a
-// path made of URL-safe characters; a query string is allowed, a fragment is
-// not.
-const EXTERNAL_SCRIPT_URL_PATTERN =
-  /^https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?:\/[a-zA-Z0-9._~!$&'()*+,;=:@%/-]*)?(?:\?[a-zA-Z0-9._~!$&'()*+,;=:@%/?-]*)?$/
-
-// Names that are not one site's to give away. The grammar above cannot tell
+// Names that are not one site's to give away. The schema's host grammar cannot tell
 // `*.example.com` from `*.co.uk`, and vendoring the Public Suffix List for a
 // consent-screen field is out of proportion, so two cheap rules cover the
 // cases that matter:
@@ -103,116 +83,11 @@ function frontendOriginRejection(origin: string): string | null {
   return null
 }
 
-// Inline `<script>` / `<style>` text may hold anything but U+0000. The HTML
-// parser replaces a NUL with U+FFFD, so the text a browser runs (and hashes
-// for the page policy) would differ from the text declared here.
-// eslint-disable-next-line no-control-regex
-const INLINE_CONTENT_PATTERN = /^[^\u0000]+$/
-
-const FrontendOriginHostsSchema = Type.Array(
-  Type.String({ pattern: FRONTEND_ORIGIN_HOST_PATTERN.source, maxLength: 253 }),
-  { maxItems: 20 },
-)
-
-// ---------------------------------------------------------------------------
-// Frontend assets
-// ---------------------------------------------------------------------------
-
-const FrontendAssetPlacementSchema = Type.Union([
-  Type.Literal('head'),
-  Type.Literal('head-end'),
-  Type.Literal('body-start'),
-  Type.Literal('body-end'),
-])
-
-// HTML attribute name: lowercase letters / digits / dashes / colon / underscore.
-// Restricts what plugins can spell so a malformed declaration can't smuggle
-// in arbitrary HTML by setting an attribute named `>`. Values are
-// HTML-escaped at render time.
-const FRONTEND_ATTR_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_:-]*$/
-
-const FrontendAssetAttrsSchema = Type.Record(
-  Type.String({ pattern: FRONTEND_ATTR_NAME_PATTERN.source, maxLength: 64 }),
-  Type.String({ maxLength: 4096 }),
-)
-
-/**
- * Declarative frontend tag list — scripts, styles, meta, link — that the host
- * injects into every published page on behalf of the plugin, plus the
- * third-party origins those pages may use. Validated structurally here; the
- * frontend injection pipeline reads it at publish time and emits the tags.
- * Requires the `frontend.assets` permission (`assertFrontendCoherent`).
- */
-export const frontendSchema = Type.Object({
-  assets: Type.Array(
-    Type.Union([
-      Type.Object({
-        kind: Type.Literal('script'),
-        // A package-relative path, or an absolute https address whose host
-        // is declared in `frontend.origins.scripts` (checked below).
-        src: Type.Union([
-          Type.String({ pattern: SAFE_ASSET_PATH_PATTERN.source }),
-          Type.String({ pattern: EXTERNAL_SCRIPT_URL_PATTERN.source, maxLength: 2048 }),
-        ]),
-        placement: Type.Optional(FrontendAssetPlacementSchema),
-        strategy: Type.Optional(Type.Union([
-          Type.Literal('defer'),
-          Type.Literal('async'),
-          Type.Literal('module'),
-          Type.Literal('sync'),
-        ])),
-        attrs: Type.Optional(FrontendAssetAttrsSchema),
-      }, { additionalProperties: false }),
-      Type.Object({
-        kind: Type.Literal('script-inline'),
-        content: Type.String({ minLength: 1, maxLength: 64 * 1024, pattern: INLINE_CONTENT_PATTERN.source }),
-        placement: Type.Optional(FrontendAssetPlacementSchema),
-        attrs: Type.Optional(FrontendAssetAttrsSchema),
-      }, { additionalProperties: false }),
-      Type.Object({
-        kind: Type.Literal('style'),
-        href: Type.String({ pattern: SAFE_ASSET_PATH_PATTERN.source }),
-        placement: Type.Optional(FrontendAssetPlacementSchema),
-        attrs: Type.Optional(FrontendAssetAttrsSchema),
-      }, { additionalProperties: false }),
-      Type.Object({
-        kind: Type.Literal('style-inline'),
-        content: Type.String({ minLength: 1, maxLength: 64 * 1024, pattern: INLINE_CONTENT_PATTERN.source }),
-        placement: Type.Optional(FrontendAssetPlacementSchema),
-        attrs: Type.Optional(FrontendAssetAttrsSchema),
-      }, { additionalProperties: false }),
-      Type.Object({
-        kind: Type.Literal('link'),
-        attrs: FrontendAssetAttrsSchema,
-        placement: Type.Optional(FrontendAssetPlacementSchema),
-      }, { additionalProperties: false }),
-      Type.Object({
-        kind: Type.Literal('meta'),
-        attrs: FrontendAssetAttrsSchema,
-        placement: Type.Optional(FrontendAssetPlacementSchema),
-      }, { additionalProperties: false }),
-    ]),
-    { maxItems: 50 },
-  ),
-  /**
-   * Third-party origins this plugin's published-page code may load scripts
-   * from (`scripts` → `script-src`) or embed frames from (`frames` →
-   * `frame-src`). Shown on the install / upgrade review and granted with
-   * the `frontend.assets` permission.
-   */
-  origins: Type.Optional(Type.Object({
-    scripts: Type.Optional(FrontendOriginHostsSchema),
-    frames: Type.Optional(FrontendOriginHostsSchema),
-  }, { additionalProperties: false })),
-})
-
-type FrontendRaw = Static<typeof frontendSchema>
-
 /**
  * Cross-field rules the schema cannot express. Throws an
  * `Invalid plugin manifest: …` error on the first violation.
  */
-export function assertFrontendCoherent(frontend: FrontendRaw, permissions: readonly string[]): void {
+export function assertFrontendCoherent(frontend: PluginFrontendDeclarations, permissions: readonly string[]): void {
   const declaredScriptOrigins = frontend.origins?.scripts ?? []
   const declaredFrameOrigins = frontend.origins?.frames ?? []
   if (declaredScriptOrigins.length + declaredFrameOrigins.length > 0) {
@@ -270,27 +145,6 @@ export function assertFrontendCoherent(frontend: FrontendRaw, permissions: reado
         )
       }
     }
-  }
-}
-
-/**
- * The parsed block as the manifest carries it: fresh arrays, no shared
- * references. The return type is the SDK's hand-written manifest type, and
- * there is no cast: this function compiles only while the schema's static type
- * is assignable to it, which is what keeps the two from drifting.
- */
-export function frontendDeclarations(frontend: FrontendRaw): PluginManifest['frontend'] {
-  const origins = frontend.origins
-  return {
-    assets: frontend.assets.map((asset) => ({ ...asset })),
-    ...(origins
-      ? {
-          origins: {
-            ...(origins.scripts ? { scripts: [...origins.scripts] } : {}),
-            ...(origins.frames ? { frames: [...origins.frames] } : {}),
-          },
-        }
-      : {}),
   }
 }
 
