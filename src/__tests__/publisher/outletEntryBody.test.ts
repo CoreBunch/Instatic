@@ -118,7 +118,7 @@ function publishedBody(markdown: string): string {
 }
 
 function anchorFor(html: string, href: string): string {
-  return html.match(new RegExp(`<a [^>]*href="${href.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>`))?.[0] ?? ''
+  return (html.match(/<a [^>]*>/g) ?? []).find((tag) => tag.includes(`href="${href}"`)) ?? ''
 }
 
 function savedBody(...inline: JSONNode[]): string {
