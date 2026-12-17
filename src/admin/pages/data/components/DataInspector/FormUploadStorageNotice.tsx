@@ -1,5 +1,5 @@
 import { formUploadStorageLevel, type FormUploadStorage } from '@core/data/attachments'
-import { formatBytes } from '@admin/lib/formatBytes'
+import { formatBytes } from '@core/utils/formatBytes'
 import { Alert } from '@ui/components/Alert'
 
 const REMEDY = 'Delete submissions you no longer need, or raise INSTATIC_FORM_UPLOAD_STORAGE_MB on the server.'

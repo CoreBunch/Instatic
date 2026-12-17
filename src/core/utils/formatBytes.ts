@@ -1,6 +1,6 @@
 /**
- * Human-readable byte size for admin surfaces: media assets, the upload
- * queue, package sizes in the Dependencies panel.
+ * Human-readable byte size: media assets, the upload queue, package sizes
+ * in the Dependencies panel, and form upload storage in the admin and in email.
  *
  * Binary units (1 KB = 1024 B). KB/MB show one decimal, GB shows two.
  * Surfaces with different needs (estimate ranges, MB-capped font sizes)
