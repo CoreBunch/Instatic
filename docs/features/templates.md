@@ -299,6 +299,14 @@ Neither mode has a Confirm step — a single click is the action.
 
 Loop nodes supply `availableFields` / `sourceLabel` props to show loop-specific synthetic fields in a `"<SourceLabel> fields"` group in the same single-pane layout.
 
+**Field eligibility:** `bindingCompatibility.ts` (`src/admin/shared/DataBindingPicker/`) decides what the picker does with each field for the control it was opened from, through `metaFieldEligibility` (data-table fields) and `loopFieldEligibility` (loop and system fields). Three outcomes:
+
+- `offered`: a clickable row.
+- `hidden`: no row. The field has nothing to do with the control (a number for an image, a media file for a text).
+- `unavailable`: a disabled row with the reason shown beneath it. Used for a **rich text field under a plain-text control** (`text`, `textarea`). A plain-text prop is published as text, so `{currentEntry.body}` there would print the markdown source (`**bold**`, `[link](url)`). The row points the author to the Content Outlet, which is what renders the entry body as HTML.
+
+The rule lives in the picker only. `resolveDynamicProps` is unchanged, so a `{currentEntry.body}` token already stored in a plain-text prop keeps resolving to the markdown source as before. The Content workspace's body picker (`fieldSelectionMode="token"`) offers every field, because the body it inserts into is itself rich text.
+
 DataMeta is fetched once from `/data/_meta` and cached module-level in `cache.ts`; import `clearDataMetaCache()` in tests to reset between cases.
 
 ---
