@@ -287,7 +287,10 @@ Media-library background images are optimized in the same publish pass as
 `<img srcset>`. `mediaPrefetch.ts` collects `/uploads/...` URLs from
 image/media module props, literal Visual Component param overrides bound to image/media props, node `inlineStyles.backgroundImage`, and StyleRule
 `backgroundImage` values (including breakpoint/context overrides), then
-batch-fetches their media rows. During CSS emission,
+batch-fetches their media rows. The hole and loop fragment endpoints run the
+same prefetch for their own subtree (`rootNodeId`), with the route's entry
+stack and the fragment's loop items, so an image inside a lazily fetched
+fragment keeps its srcset, alt text and intrinsic size. During CSS emission,
 `responsiveBackground.ts` rewrites each matched `url('/uploads/original.png')`
 to two `background-image` declarations: an optimized variant URL fallback and
 an `image-set(...)` ladder built only from `media_assets.variants_json`. The
