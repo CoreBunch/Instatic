@@ -156,9 +156,32 @@ describe('sanitizeRichtext() — safe markup preservation', () => {
   })
 
   it('adds rel="noopener noreferrer" and target="_blank" to all links', () => {
-    const result = sanitizeRichtext('<a href="https://example.com">Link</a>')
-    expect(result).toContain('rel="noopener noreferrer"')
-    expect(result).toContain('target="_blank"')
+    for (const href of ['https://example.com', '/about', '#top']) {
+      const result = sanitizeRichtext(`<a href="${href}">Link</a>`)
+      expect(result).toContain('rel="noopener noreferrer"')
+      expect(result).toContain('target="_blank"')
+    }
+  })
+
+  it('opens only links to another site in a new tab for published content', () => {
+    const stay = ['/about', 'about', '#top', '?page=2', 'mailto:hi@example.com', 'tel:+1', '']
+    for (const href of stay) {
+      expect(sanitizeRichtext(`<a href="${href}">Link</a>`, RICHTEXT_CONTENT_CONFIG)).toBe(`<a href="${href}">Link</a>`)
+    }
+    const leave = ['https://example.com', 'HTTP://example.com', '//example.com/x', '/\\example.com/x', ' https://example.com']
+    for (const href of leave) {
+      const result = sanitizeRichtext(`<a href="${href}">Link</a>`, RICHTEXT_CONTENT_CONFIG)
+      expect(result).toContain('target="_blank"')
+      expect(result).toContain('rel="noopener noreferrer"')
+    }
+  })
+
+  it('keeps and guards a target the published markup set itself', () => {
+    for (const target of ['_blank', 'preview']) {
+      const result = sanitizeRichtext(`<a href="/terms" target="${target}" rel="opener">Terms</a>`, RICHTEXT_CONTENT_CONFIG)
+      expect(result).toContain(`target="${target}"`)
+      expect(result).toContain('rel="noopener noreferrer"')
+    }
   })
 
   it('preserves <br> line breaks', () => {

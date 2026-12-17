@@ -13,6 +13,8 @@ import { publishPage } from '@core/publisher'
 import { effectiveNodeBindings, resolveDynamicProps } from '@core/templates/dynamicBindings'
 import type { DynamicPropBinding } from '@core/page-tree'
 import type { LoopItem } from '@core/loops/types'
+import { markdownToProseMirrorDoc, proseMirrorDocToMarkdown } from '@core/markdown/markdownDocument'
+import type { JSONMark, JSONNode } from '@core/markdown/proseMirrorJson'
 
 const bodyModule = makeModule('base.body', {
   canHaveChildren: true,
@@ -100,6 +102,107 @@ describe('entry outlet body binding', () => {
 
     expect(html).toContain('data-instatic-content-region')
     expect(html).not.toContain('Hello world')
+  })
+})
+
+/** The body exactly as the content editor saves it, published through an outlet. */
+function publishedBody(markdown: string): string {
+  const page = makePage({
+    root: { moduleId: 'base.body', children: ['outlet'] },
+    outlet: { moduleId: 'base.outlet' },
+  })
+  const { html } = publishPage(page, makeSite(), registry, {
+    templateContext: { entryStack: [entry(markdown)] },
+  })
+  return html.match(/<section data-instatic-content-region>([\s\S]*?)<\/section>/)?.[1] ?? ''
+}
+
+function anchorFor(html: string, href: string): string {
+  return (html.match(/<a [^>]*>/g) ?? []).find((tag) => tag.includes(`href="${href}"`)) ?? ''
+}
+
+function savedBody(...inline: JSONNode[]): string {
+  return proseMirrorDocToMarkdown({ type: 'doc', content: [{ type: 'paragraph', content: inline }] })
+}
+
+function text(value: string, ...marks: JSONMark[]): JSONNode {
+  return marks.length > 0 ? { type: 'text', text: value, marks } : { type: 'text', text: value }
+}
+
+describe('entry body links (#687, point G)', () => {
+  const body = [
+    '[Imprint](/legal/impressum)',
+    '[Top](#top)',
+    '[Mail](mailto:hi@example.com)',
+    '[Call](tel:+420123456789)',
+    '[Elsewhere](https://example.com/page)',
+    '[Protocol relative](//cdn.example.com/file)',
+  ].join('\n\n')
+
+  it('opens only links to another site in a new tab', () => {
+    const html = publishedBody(body)
+    for (const href of ['/legal/impressum', '#top', 'mailto:hi@example.com', 'tel:+420123456789']) {
+      const anchor = anchorFor(html, href)
+      expect(anchor).not.toBe('')
+      expect(anchor).not.toContain('target=')
+    }
+    for (const href of ['https://example.com/page', '//cdn.example.com/file']) {
+      const anchor = anchorFor(html, href)
+      expect(anchor).toContain('target="_blank"')
+      expect(anchor).toContain('rel="noopener noreferrer"')
+    }
+  })
+
+  it('shows the same link targets on the editor canvas as on the published page', () => {
+    const resolved = resolveDynamicProps({ html: '' }, effectiveNodeBindings({ moduleId: 'base.outlet' }), {
+      entryStack: [entry(body)],
+    })
+    expect(String(resolved.html)).toBe(publishedBody(body))
+  })
+
+  it('keeps a new tab the author asked for in raw HTML, and guards it', () => {
+    const html = publishedBody('Read <a href="/terms" target="_blank">the terms</a> first.')
+    const anchor = anchorFor(html, '/terms')
+    expect(anchor).toContain('target="_blank"')
+    expect(anchor).toContain('rel="noopener noreferrer"')
+  })
+})
+
+describe('overlapping marks publish as the editor shows them (#687, point F)', () => {
+  const bold: JSONMark = { type: 'bold' }
+  const link: JSONMark = { type: 'link', attrs: { href: 'https://e.com' } }
+
+  it('does not spread bold over the rest of a link that starts inside it', () => {
+    // Editor: "fett halb" is bold, "halb link" is the link.
+    const markdown = savedBody(text('fett ', bold), text('halb', bold, link), text(' link', link))
+    const html = publishedBody(markdown)
+    expect(html.replace(/<a [^>]*>/g, '<a>')).toBe('<p><strong>fett</strong> <a><strong>halb</strong> link</a></p>')
+  })
+
+  it('does not spread a link over bold text that continues after it', () => {
+    const markdown = savedBody(text('a ', link), text('b', bold, link), text(' c', bold))
+    const html = publishedBody(markdown)
+    expect(html.replace(/<a [^>]*>/g, '<a>')).toBe('<p><a>a <strong>b</strong></a> <strong>c</strong></p>')
+  })
+
+  it('reloads overlapping marks into the editor unchanged', () => {
+    const italic: JSONMark = { type: 'italic' }
+    const inline = [text('one', italic), text('two', bold, italic), text('three', bold)]
+    const reloaded = markdownToProseMirrorDoc(savedBody(...inline)).content?.[0]?.content
+    expect(reloaded).toEqual(inline)
+  })
+})
+
+describe('link titles (#687, point H)', () => {
+  it('publishes the title of a markdown link', () => {
+    const html = publishedBody('[Docs](https://e.com "Read the docs")')
+    expect(anchorFor(html, 'https://e.com')).toContain('title="Read the docs"')
+  })
+
+  it('keeps the title when the body is opened and saved in the editor', () => {
+    for (const markdown of ['[Docs](https://e.com "Read the docs")', '[Docs](</a b> "Say \\"hi\\"")']) {
+      expect(proseMirrorDocToMarkdown(markdownToProseMirrorDoc(markdown))).toBe(markdown)
+    }
   })
 })
 

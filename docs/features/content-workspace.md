@@ -57,7 +57,7 @@ Round-trip functions live in `src/core/markdown/markdownDocument.ts`:
 - `markdownToProseMirrorDoc(md)` — parse markdown → ProseMirror node tree
 - `proseMirrorDocToMarkdown(doc)` — serialize ProseMirror node tree → markdown
 
-The inline serializer (`src/core/markdown/inlineMarkdown.ts`) emits mark delimiters between text runs. Whitespace at the edge of a bold, italic or strike span is moved outside its delimiters (`**word** `, never `**word **`), since CommonMark ignores a delimiter next to whitespace. A link URL that CommonMark cannot read back as a bare destination (whitespace, unbalanced parentheses, a backslash, or a leading `<`) is written between angle brackets (`[PDF](<https://e.com/a b.pdf>)`); every other URL is written bare.
+The inline serializer (`src/core/markdown/inlineMarkdown.ts`) writes the marks of a block as nested markdown. Editor marks can overlap (bold over "one two", a link over "two three") but markdown delimiters only nest, so at each text run the mark that continues furthest is opened outermost, and a span is closed early where a mark that outlives it begins, then reopened inside that mark: `**one** [**two** three](url)`. A link is never split in two. Two limits remain, both in how CommonMark reads delimiters. It ignores a `**`, `*` or `~~` that has a letter on one side and punctuation such as `[`, `)` or `<u>` on the other, so emphasis that ends on a link and is followed directly by a letter (`**a [b](url)**c`) reads back as literal asterisks. And bold and italic that share an edge meet as `***`, which does not always read back the way it was written (`***one* two *three***`). Whitespace at the edge of a bold, italic or strike span is moved outside its delimiters (`**word** `, never `**word **`), since CommonMark ignores a delimiter next to whitespace. A link URL that CommonMark cannot read back as a bare destination (whitespace, unbalanced parentheses, a backslash, or a leading `<`) is written between angle brackets (`[PDF](<https://e.com/a b.pdf>)`); every other URL is written bare. A link title is kept as `[text](url "title")`; the editor has no control for it, so it only comes from markdown written or imported elsewhere.
 
 The serializer produces stable, idempotent output. Existing entries load with no migration; the grammar is a strict superset of what was stored before.
 
@@ -83,7 +83,7 @@ Raw HTML is editable source text. Serialization preserves complete HTML blocks a
 
 | Surface | How |
 |---------|-----|
-| Bubble menu | Appears on text selection — bold / italic / code / strike / link |
+| Bubble menu | Appears on text selection — bold / italic / code / strike / link. A bare web address typed into the link field (`www.example.com`, `example.com/pricing`) is stored with `https://` in front (`utils/linkInput.ts`); paths, `#anchors`, `?queries`, `{tokens}` and URLs with a scheme are stored as typed |
 | Slash menu (`/`) | Contextual command menu at the caret — headings, lists, quote, code block, divider, table, media, data token |
 | Canvas notch | Top-center quick-action buttons — Heading, Text, Media, Insert data token. It does not show the Site editor's module picker. |
 | Input rules | `# ` → H1 (normalised), `## ` → H2, `**x**` → bold, `- ` → bullet, `` ``` `` → code block, etc. |
