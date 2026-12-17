@@ -131,6 +131,41 @@ A template normally contains exactly one `base.outlet`. Having **no outlet** is 
 
 The composer remains defensive for data that pre-dates or bypasses the guard: no outlet → the template is skipped; multiple → the first wins.
 
+### Styling the entry body
+
+On an entry route the outlet publishes the entry body as plain semantic HTML: the elements below as direct children of the outlet element, with no wrapper and no classes of their own.
+
+```html
+<main data-instatic-content-region class="post-body">
+  <h2>Heading</h2>
+  <p>Text with a <a href="/pricing">link</a>.</p>
+  <ul><li>Item</li></ul>
+</main>
+```
+
+Nothing styles these elements unless the site does. The site reset (`PUBLISHER_RESET_CSS`, `src/core/publisher/reset.ts`) removes every margin and padding, removes list markers, and makes links inherit their colour and decoration. A body in an unstyled outlet therefore publishes with no space between paragraphs, no bullets, and links that look like the text around them. This is by design: the output carries no opinionated prose stylesheet.
+
+The Content workspace's **write mode** is not a preview of this. Its spacing, underlined links and bullets come from admin CSS (`TiptapBodyEditor.module.css`) that is never published. **Live mode** renders the entry inside its template with the site's real CSS, and is the view to check the body's styling in. One difference remains: while editing there, the body sits in one extra wrapper element inside the outlet (the editor's own `div`), so a direct-child selector such as `.post-body > * + *` applies on the published page but not in Live mode.
+
+To style the body, give the Outlet a class in the Site editor (`post-body` here) and add selector rules scoped to it in the Selectors panel. The body's elements have no classes, so the rules are descendant selectors:
+
+| What | Selector |
+|---|---|
+| Space between blocks | `.post-body > * + *` |
+| Paragraphs | `.post-body p` |
+| Headings (the body uses `h2` to `h4`; `h1` is the entry title) | `.post-body h2`, `.post-body h3`, `.post-body h4` |
+| Links | `.post-body a`, `.post-body a:hover` |
+| Lists and their markers (set `list-style` and a left padding) | `.post-body ul`, `.post-body ol`, `.post-body li` |
+| Nested lists | `.post-body li > ul`, `.post-body li > ol` |
+| Quotes | `.post-body blockquote` |
+| Inline code and code blocks | `.post-body code`, `.post-body pre` |
+| Bold, italic, underline, strikethrough | `.post-body strong`, `.post-body em`, `.post-body u`, `.post-body del` |
+| Images (each sits alone in a `<p>`) | `.post-body img` |
+| Tables (browsers draw no borders by default) | `.post-body table`, `.post-body th`, `.post-body td` |
+| Dividers | `.post-body hr` |
+
+Without a class, `[data-instatic-content-region]` selects the outlet on entry routes only: the marker is not published where a page fills the outlet.
+
 ---
 
 ## Routing — templates are not directly accessible
@@ -298,6 +333,14 @@ Neither mode has a Confirm step — a single click is the action.
 **Unscoped state:** when the node is outside a loop or template context, table fields are not offered. A footer hint reads: *"Wrap in a Loop or open a postType template to bind to row fields."*
 
 Loop nodes supply `availableFields` / `sourceLabel` props to show loop-specific synthetic fields in a `"<SourceLabel> fields"` group in the same single-pane layout.
+
+**Field eligibility:** `bindingCompatibility.ts` (`src/admin/shared/DataBindingPicker/`) decides what the picker does with each field for the control it was opened from, through `metaFieldEligibility` (data-table fields) and `loopFieldEligibility` (loop and system fields). Three outcomes:
+
+- `offered`: a clickable row.
+- `hidden`: no row. The field has nothing to do with the control (a number for an image, a media file for a text).
+- `unavailable`: a disabled row with the reason shown beneath it. Used for a **rich text field under a plain-text control** (`text`, `textarea`). A plain-text prop is published as text, so `{currentEntry.body}` there would print the markdown source (`**bold**`, `[link](url)`). The row points the author to the Content Outlet, which is what renders the entry body as HTML.
+
+The rule lives in the picker only. `resolveDynamicProps` is unchanged, so a `{currentEntry.body}` token already stored in a plain-text prop keeps resolving to the markdown source as before. The Content workspace's body picker (`fieldSelectionMode="token"`) offers every field, because the body it inserts into is itself rich text.
 
 DataMeta is fetched once from `/data/_meta` and cached module-level in `cache.ts`; import `clearDataMetaCache()` in tests to reset between cases.
 
