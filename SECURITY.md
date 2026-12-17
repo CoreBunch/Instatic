@@ -1,10 +1,14 @@
 # Security Policy
 
-Instatic is pre-1.0 and not yet recommended for hostile multi-user environments without careful operator review. Security reports are still taken seriously.
+Instatic is self-hosted software. Security reports are taken seriously and handled privately until a fix is released.
 
 ## Supported Versions
 
-Security fixes target the latest `main` branch and the latest tagged release. Before 1.0, older tags are not maintained as long-term supported branches.
+Security fixes are released in the latest version. All new work, security fixes included, ships there, and older versions do not receive separate fixes, so everyone is encouraged to run the latest release.
+
+Upgrading within a major version is always safe: it keeps your content and settings, and plugins built on the stable SDK, working. Before a new major version ships, we will say how long the previous one keeps receiving security fixes.
+
+How to upgrade each install type: [docs/deployment/upgrading.md](docs/deployment/upgrading.md).
 
 ## Reporting A Vulnerability
 

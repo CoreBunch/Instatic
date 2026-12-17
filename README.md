@@ -194,18 +194,21 @@ So we built Instatic. And we brought Core Framework along, wired in as a core sy
 
 <br>
 
-## Early, on purpose
+## Stable, and still moving
 
-Here's the honest part: this is version 0.0.x.
+Instatic is at 1.0. The canvas, Core Framework, the universal content model, the sandboxed plugins and their SDK, the AI agent, forms, loops, templates, media, MFA, the audit log, one-click deploy, the clean publisher: this is the foundation, and it is the one we stand behind.
 
-Everything above — the canvas, Core Framework, the universal content model, the sandboxed plugins, the AI agent, forms, loops, templates, media, MFA, the audit log, one-click deploy, the clean publisher — is the starting line, not the finish. What's coming:
+What 1.0 means for you:
 
-- **Real analytics.** First-party and privacy-respecting, to round out the Analyze pillar.
+- **Upgrades are safe.** Within a major version, an upgrade keeps your content and settings, and plugins built on the stable SDK, working. Database changes are additive and run on their own when the new version starts.
+- **The plugin SDK is a contract.** What it marks as stable stays stable until the next major version.
+- **The latest release is the one to run.** All new work, security fixes included, ships in the latest release, so we encourage everyone to stay on it. See [SECURITY.md](SECURITY.md).
+
+What's coming:
+
 - **A bigger module and plugin ecosystem.** More first-party blocks, more SDK surface, more examples to copy from.
 - **A sharper AI agent.** More tools, deeper awareness of your actual site.
-- **Everything tighter.** We're pre-1.0 on purpose. It's the cheapest time to throw out bad ideas and keep the architecture clean.
-
-APIs and workflows can still shift before 1.0. If that makes you nervous, wait for 1.0 — no hard feelings. If you'd rather help shape what site ownership looks like for the next twenty years, now's the good seat.
+- **Everything tighter.** Faster, cleaner, and with fewer steps between an idea and a published page.
 
 <br>
 
