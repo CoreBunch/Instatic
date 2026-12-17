@@ -1,8 +1,8 @@
 /**
  * `definePluginPanel` — type-safe plugin editor panel entrypoint.
  *
- *   import { definePluginPanel } from '@instatic/plugin-sdk'
- *   import { Stack, Button, Card, Text } from '@instatic/host-ui'
+ *   import { definePluginPanel } from '@instatic-cms/plugin-sdk'
+ *   import { Stack, Button, Card, Text } from '@instatic-cms/plugin-sdk/host-ui'
  *   import { useState } from 'react'
  *
  *   function ReviewPanel() {
@@ -31,8 +31,8 @@
  *
  * The plugin's bundle has zero React imports relative to the runtime — at
  * build time, `instatic-plugin build` externalizes `react`, `react/jsx-runtime`,
- * `@instatic/host-ui`, `@instatic/host-hooks`, and
- * `@instatic/plugin-sdk`. The host's import map resolves those names at
+ * `@instatic-cms/plugin-sdk/host-ui`, `@instatic-cms/plugin-sdk/host-hooks`, and
+ * `@instatic-cms/plugin-sdk`. The host's import map resolves those names at
  * mount time to its own React instance and design-system primitives, so
  * plugins share host React + host UI without bundling a copy.
  *

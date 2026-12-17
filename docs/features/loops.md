@@ -488,7 +488,7 @@ export function activate(api) {
 Plugin config:
 
 ```ts
-import { definePlugin, permissions } from '@instatic/plugin-sdk'
+import { definePlugin, permissions } from '@instatic-cms/plugin-sdk'
 
 export default definePlugin({
   id: 'acme.catalog',

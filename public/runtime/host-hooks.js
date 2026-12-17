@@ -2,7 +2,7 @@
 // Loaded at runtime by plugin bundles via the import map in index.html.
 // Fallow cannot see this static-asset path; the file is live in production.
 /**
- * Plugin-runtime shim for `@instatic/host-hooks`.
+ * Plugin-runtime shim for `@instatic-cms/plugin-sdk/host-hooks`.
  *
  * Plugins import editor + plugin-runtime hooks from this package:
  *   useEditorStore, usePluginSettings, usePluginContext,

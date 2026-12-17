@@ -2,7 +2,7 @@
  * Typed permission constants — gives plugin authors autocomplete instead of
  * having to remember the exact string literal.
  *
- *   import { permissions } from '@instatic/plugin-sdk'
+ *   import { permissions } from '@instatic-cms/plugin-sdk'
  *   permissions: [permissions.modulesRegister, permissions.cmsHooks]
  *
  * Keys are camelCased; values are the canonical permission identifiers used

@@ -31,6 +31,8 @@ describe('shouldIgnoreChange', () => {
     'dist',
     ...bothSeparators('server/__sandbox-facade-1795384207186.ts'),
     '__modules-facade.ts',
+    // `instatic-plugin build` writes the zip inside the plugin folder.
+    'my-plugin.plugin.zip',
     ...bothSeparators('node_modules/pkg/index.js'),
     ...bothSeparators('.git/index'),
     '.DS_Store',

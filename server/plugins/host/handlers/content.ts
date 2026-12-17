@@ -23,7 +23,7 @@
 import type { ApiCallFor } from '../../protocol/apiCallSchema'
 import type { ContentTableSummary, PublishedSnapshot } from '@core/plugin-sdk/contentSchemas'
 import type { DataRow, DataTable } from '@core/data/schemas'
-import type { ContentAccessMode } from '@core/plugin-sdk/contentSchemas'
+import type { ContentAccessMode } from '@core/plugin-sdk'
 import {
   listDataTables,
   listDataTablesWithCounts,

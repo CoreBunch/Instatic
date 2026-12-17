@@ -152,7 +152,7 @@ function PluginPageContent({ page, importModule }: PluginPageRendererProps) {
         {page.content.centerLabel && (
           <div className={styles.mapCenterLabel}>{page.content.centerLabel}</div>
         )}
-        {page.content.pins.map((pin) => (
+        {(page.content.pins ?? []).map((pin) => (
           <article
             key={`${pin.label}-${pin.x}-${pin.y}`}
             className={styles.mapPin}

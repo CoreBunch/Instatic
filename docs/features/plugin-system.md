@@ -13,8 +13,8 @@ A plugin is a zip package containing a `plugin.json` manifest and one or more bu
 - **SDK:** every API call goes through `api` — `api.plugin.*` for metadata + logging, `api.cms.*` for routes, storage, hooks, loops, settings, schedule, content, and media; `api.editor.*` for editor extensions; `api.dashboard.*` for dashboard widgets.
 - **Lifecycle:** `install` → `activate` → (optionally `deactivate` / `migrate`) → `uninstall`. Each hook is async-capable and isolated; if one throws, the host rolls back and parks the plugin in `error`.
 - **Permissions:** declared in `instatic-plugin.config.ts` / `plugin.json`, approved by the site owner at install time, enforced by the SDK at runtime. Outbound network also requires a `networkAllowedHosts` allowlist.
-- **CLI:** `bun instatic-plugin init|lint|build|dev` covers scaffolding, manifest/source validation, bundle build, zip creation, and hot-sync to a running CMS.
-- **Source of truth for permissions:** `src/core/plugin-sdk/capabilities.ts`. Source of truth for manifest shape: `src/core/plugins/manifest.ts`.
+- **CLI:** `instatic-plugin init|lint|build|dev` covers scaffolding, manifest/source validation, bundle build, zip creation, and hot-sync to a running CMS.
+- **Source of truth for permissions:** `src/core/plugin-sdk/capabilities.ts`. Source of truth for manifest shape: the schema in `src/core/plugin-sdk/manifest/schema.ts`; `parsePluginManifest` in `src/core/plugins/manifest.ts` validates against it.
 
 ---
 
@@ -24,7 +24,9 @@ A plugin is a zip package containing a `plugin.json` manifest and one or more bu
 |--------------------------------|-------------------------------------------|
 | SDK (author-facing API surface)| `src/core/plugin-sdk/`                    |
 | `instatic-plugin` CLI                | `src/core/plugin-sdk/cli/`                |
-| Manifest schema + parser       | `src/core/plugins/manifest.ts`            |
+| `@instatic-cms/plugin-sdk` package build | `scripts/lib/pluginSdkPackage.ts`   |
+| Manifest schema + derived types | `src/core/plugin-sdk/manifest/`          |
+| Manifest parser + coherence rules | `src/core/plugins/manifest.ts`         |
 | Admin-page route helpers       | `src/core/plugins/manifestAdminPages.ts`  |
 | Host-side plugin runtime       | `src/core/plugins/`                       |
 | Lifecycle event schema + types | `src/core/plugins/events.ts`              |
@@ -76,7 +78,7 @@ pack/site.json           <- Visual Components / pages / classes / layouts pack (
 assets/                  <- static assets shipped in the zip (optional)
 ```
 
-`bun instatic-plugin build` produces this runtime layout from `instatic-plugin.config.ts`. Bundle formats are intentionally different per surface:
+`instatic-plugin build` produces this runtime layout from `instatic-plugin.config.ts`. Bundle formats are intentionally different per surface:
 
 | Bundle | Format | Loaded by |
 |---|---|---|
@@ -92,7 +94,16 @@ Sandboxed bundles are scanned for forbidden literals during `build`, during `lin
 
 ## Manifest (`plugin.json`)
 
-Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the CLI emits the runtime `plugin.json`. The runtime manifest is still the install-time contract, and `parsePluginManifest` in `src/core/plugins/manifest.ts` is the source of truth.
+Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the CLI emits the runtime `plugin.json`. The runtime manifest is still the install-time contract.
+
+The manifest is defined once, as a TypeBox schema in the SDK (`src/core/plugin-sdk/manifest/schema.ts`):
+
+- `PluginManifestFileSchema` is `plugin.json` as a build writes it. Its type, `PluginManifestFile`, is what `definePlugin` returns; `DefinePluginConfig` is that type minus what the build writes (`entrypoints`, `pack`), with `apiVersion`, `resources` and `adminPages` optional, plus the `modules` and `pack` builder objects.
+- `PluginManifestSchema` is the same manifest as the host holds it: the file plus the fields the host sets at install (`grantedPermissions`, `assetBasePath`, each admin page's `route`, an app page's `assetPath`). Its type is `PluginManifest`.
+- Every manifest type (`PluginManifest`, `PluginResource`, `PluginAdminPage`, `FrontendAsset`, `PluginSettingDefinition`, `PluginMailDeclarations`, ...) is `Static<>` of its schema. There is no hand-written interface. Field documentation is written as `/** */` comments on the schema's properties and shows up in editor hovers on the derived types. All the sub-schemas live in that one file on purpose: when `tsc` emits the published package's declarations it inlines a nested schema's type and keeps the doc comments only of properties declared in the same file, so a sub-schema moved to its own file would lose its field docs for everyone who installs the package.
+- The schema folder imports nothing from the host. `parsePluginManifest` (`src/core/plugins/manifest.ts`) validates an input against `PluginManifestSchema`, then applies the rules a schema cannot express (a field that needs a permission, unique ids, paths pinned to the plugin's own folder). It returns the validated value itself with each admin page's `route` filled in; it does not rebuild the manifest field by field.
+
+To add a manifest field, add one property (with its doc comment) to the schema. `definePlugin` and the parser carry it through without a change; add a coherence rule to `parsePluginManifest` only if the field needs one, and extend the fixture in `pluginManifest.test.ts`, which fails until it covers every schema field.
 
 ```jsonc
 {
@@ -212,7 +223,7 @@ Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the
 | Pack `classes[].id`         | Namespaced under the plugin ID                             | `acme.workflow/hero-root` |
 | Pack `layouts[].id`         | Namespaced under the plugin ID                             | `acme.workflow/hero-section` |
 
-`parsePluginManifest` validates all of these and produces a clear error message. `bun instatic-plugin lint` runs the same checks before upload. Coherence checks also enforce permission-dependent shape:
+`parsePluginManifest` validates all of these and produces a clear error message. `instatic-plugin lint` runs the same checks before upload. Coherence checks also enforce permission-dependent shape:
 
 - `entrypoints.editor` and app-kind admin pages require `editor.code`.
 - `entrypoints.modules` requires `modules.register`.
@@ -223,7 +234,7 @@ Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the
 - Server `fetch()` requires `network.outbound` and a matching `networkAllowedHosts[]` entry.
 - `memberDataExport: true` requires `members.read` (see "Site members" → `exportProvider`).
 - `appScopes[]` requires `members.read`, and each `name` (lowercase kebab-case) is declared once. A `description` must say something once cleaned for display (not only spaces), contain no control or invisible formatting characters, and not repeat the text of a built-in app scope. `definePlugin({ appScopes })` writes the field; `instatic-plugin lint` additionally reports a server source that opens a route under a scope `appScopes` does not declare (`{ app: { scope: 'x' } }` written as a string literal).
-- Any `cms.content.*` permission requires a non-empty `contentAccess[]`, and every mode an entry declares requires its permission (`CONTENT_ACCESS_MODE_PERMISSIONS` in `src/core/plugin-sdk/contentSchemas.ts` is the one mode-to-permission table both checks read). `instatic-plugin lint` additionally warns when a `cms.content.*` permission is requested but no entry declares its mode, since the host fails closed per table and mode and every call under it would be rejected.
+- Any `cms.content.*` permission requires a non-empty `contentAccess[]`, and every mode an entry declares requires its permission (`CONTENT_ACCESS_MODE_PERMISSIONS` in `src/core/plugin-sdk/manifest/schema.ts` is the one mode-to-permission table both checks read). `instatic-plugin lint` additionally warns when a `cms.content.*` permission is requested but no entry declares its mode, since the host fails closed per table and mode and every call under it would be rejected.
 
 ---
 
@@ -334,7 +345,7 @@ That trust level is gated by one permission: **`editor.code`** (risk: dangerous)
 - `adminPages[].content.assetPath` is pinned to the plugin's own `/uploads/plugins/{id}/{version}` subtree so a manifest can't point the dynamic import at foreign code.
 - The install review dialog (always shown — even for zero-permission plugins) calls out `editor.code` with a dedicated unsandboxed-code warning.
 
-Inside the admin window, plugin React surfaces (panels, app pages, canvas overlays, and dashboard widgets) mount under a `PluginContext` carrying the granted permission set; permission-gated host hooks enforce against it — `useEditorStore` from `@instatic/host-hooks` requires `editor.store.read` and exposes no write accessor (writes go through `api.editor.store.transaction`, which requires `editor.store.write`). Dashboard widgets receive the same context in the grid, Customize mode, and the Block Library preview.
+Inside the admin window, plugin React surfaces (panels, app pages, canvas overlays, and dashboard widgets) mount under a `PluginContext` carrying the granted permission set; permission-gated host hooks enforce against it — `useEditorStore` from `@instatic-cms/plugin-sdk/host-hooks` requires `editor.store.read` and exposes no write accessor (writes go through `api.editor.store.transaction`, which requires `editor.store.write`). Dashboard widgets receive the same context in the grid, Customize mode, and the Block Library preview.
 
 ### What's available inside
 
@@ -471,7 +482,7 @@ api.plugin.assetUrl(p)     // '/uploads/plugins/<id>/<version>/<path>'
 
 An app-kind admin page owns its whole page: the host draws the toolbar and nothing else, so the app renders its own header. `content.heading` is not shown; it is the accessible name of the page region. The other page kinds (`markdown`, `map`, `resource`) get the host's title header (`src/admin/pages/plugins/PluginPage.tsx`).
 
-Panels, overlays and admin pages use `@instatic/host-ui` (`src/admin/plugin-host-ui/index.ts`) to render shared editor primitives, including `SegmentedControl`, `TagPill`, `Kbd`, and `ShortcutKeys`. Add new exports to the index, `src/admin/pluginRuntimeBootstrap.ts`, and `public/runtime/host-ui.js` together. `plugin-host-ui-runtime-parity.test.ts` checks all three surfaces.
+Panels, overlays and admin pages use `@instatic-cms/plugin-sdk/host-ui` (`src/admin/plugin-host-ui/index.ts`) to render shared editor primitives, including `SegmentedControl`, `TagPill`, `Kbd`, and `ShortcutKeys`. Add new exports to the index, `src/admin/pluginRuntimeBootstrap.ts`, and `public/runtime/host-ui.js` together. `plugin-host-ui-runtime-parity.test.ts` checks all three surfaces.
 
 ```js
 export function activate(api) {
@@ -583,7 +594,7 @@ if (preview.ok) {
 Dashboard widgets are registered from the same unsandboxed browser entrypoint through `api.dashboard.widgets.register(...)` and require `dashboard.widgets.register`:
 
 ```jsx
-import { StatValue, Widget } from '@instatic/host-ui'
+import { StatValue, Widget } from '@instatic-cms/plugin-sdk/host-ui'
 
 function ApprovalWidget({ span, editing }) {
   return (
@@ -612,7 +623,7 @@ export function activate(api) {
 }
 ```
 
-Widget ids must be namespaced under the plugin id (`<pluginId>.<rest>`). The component should compose the host `Widget` primitive so plugin tiles use the same card chrome, drag handle, menu, loading state, and tint behavior as first-party widgets. It may use `usePluginContext`, `usePluginSettings`, `usePluginRoutes`, and the other `@instatic/host-hooks`; the host supplies the registering plugin's context at every widget mount.
+Widget ids must be namespaced under the plugin id (`<pluginId>.<rest>`). The component should compose the host `Widget` primitive so plugin tiles use the same card chrome, drag handle, menu, loading state, and tint behavior as first-party widgets. It may use `usePluginContext`, `usePluginSettings`, `usePluginRoutes`, and the other `@instatic-cms/plugin-sdk/host-hooks`; the host supplies the registering plugin's context at every widget mount.
 
 ### CMS routes — requires `cms.routes` (public routes also require `cms.routes.public`)
 
@@ -845,7 +856,7 @@ Record data is a JSON object, at most 512 levels deep. Text Postgres cannot stor
 
 **Unreadable records.** A stored row whose data is not a JSON object (or nests deeper than 512 levels) does not fail the list: it comes back with `data: {}` and `unreadable: true`, and is logged once as `[plugin:<id>]`. The admin resource page says the record could not be read. `update` on such a record is refused (`PluginRecordUnreadableError`), because it would silently replace whatever the row held; `delete` works. On Postgres, a row still in the old string form (see `036_plugin_records_json_repair` in `docs/reference/database-dialects.md`) is not unreadable: it reads and updates normally. `list` filters do not match it until it is saved again; the server log gives the count of such rows after the migration (`[migrations]`).
 
-**Unique keys.** A resource may name one `text` field as its `uniqueField`. The host copies that field's value into an indexed column with a unique index over `(plugin, resource, key)`. The key is the value with surrounding whitespace trimmed and nothing else changed, at most 512 characters: it is case-sensitive and compares by code point, so `Evt_1` and `evt_1` are two keys, and so are a precomposed and a decomposed accent. Normalise in the plugin if you need otherwise. A record that leaves the field empty has no key and never collides. `getByKey` trims its argument the same way (`deriveRecordUniqueKey` in `src/core/plugins/resourceRecords.ts` is the one derivation). `parsePluginManifest` and `bun instatic-plugin lint` reject a `uniqueField` that is not a declared `text` field.
+**Unique keys.** A resource may name one `text` field as its `uniqueField`. The host copies that field's value into an indexed column with a unique index over `(plugin, resource, key)`. The key is the value with surrounding whitespace trimmed and nothing else changed, at most 512 characters: it is case-sensitive and compares by code point, so `Evt_1` and `evt_1` are two keys, and so are a precomposed and a decomposed accent. Normalise in the plugin if you need otherwise. A record that leaves the field empty has no key and never collides. `getByKey` trims its argument the same way (`deriveRecordUniqueKey` in `src/core/plugins/resourceRecords.ts` is the one derivation). `parsePluginManifest` and `instatic-plugin lint` reject a `uniqueField` that is not a declared `text` field.
 
 ```ts
 resources: [{
@@ -1492,22 +1503,34 @@ Full descriptions and labels live in `src/core/plugin-sdk/capabilities.ts` — t
 
 ## CLI workflow
 
-`bun instatic-plugin <command>` runs the SDK CLI at `src/core/plugin-sdk/cli/` (`bun run instatic-plugin <command>` works too inside this repo). The CLI's primary input is `instatic-plugin.config.ts`.
+The SDK CLI lives at `src/core/plugin-sdk/cli/`. Its primary input is `instatic-plugin.config.ts`. How it is run depends on where the plugin lives:
 
 ```sh
-bun instatic-plugin init acme.hero    # scaffold a module plugin
-bun instatic-plugin init acme.seo --kind content-editor
-bun instatic-plugin lint              # validate config + manifest + sources + bundles
-bun instatic-plugin build             # produce dist/ + .plugin.zip
-bun instatic-plugin dev               # watch + sync into a running CMS
+# Inside this checkout: the root `instatic-plugin` script. `bun run` always
+# starts it from the checkout root, so every command takes the plugin's path.
+bun run instatic-plugin init acme.hero                       # scaffold a module plugin
+bun run instatic-plugin init acme.seo --kind content-editor
+bun run instatic-plugin lint hero     # validate config + manifest + sources + bundles
+bun run instatic-plugin build hero    # write hero/dist/ + hero/hero.plugin.zip
+bun run instatic-plugin dev hero      # watch + sync into a running CMS
+
+# In a plugin project of its own, after installing the SDK package there
+# (see "Working outside the Instatic checkout"):
+bun run instatic-plugin init acme.hero
+cd hero && bun install
+bun run lint && bun run build && bun run dev
 ```
+
+Both forms are `bun run instatic-plugin`: the checkout's script, or the bin of the installed `@instatic-cms/plugin-sdk`. `bun run` only runs what is already there and stops with "Script not found" otherwise. Never use a bare `bunx instatic-plugin`: without a local install it downloads and runs whatever npm serves under that unscoped name, which is not ours.
+
+`build` writes `dist/` and `<folder>.plugin.zip` inside the plugin folder; the scaffolded `.gitignore` covers both.
 
 The default scaffold kind is `module` (one canvas module). `--kind content-editor` scaffolds a server plugin that subscribes to content events and uses `api.cms.content.*`.
 
 Minimal typed config:
 
 ```ts
-import { definePlugin, permissions } from '@instatic/plugin-sdk'
+import { definePlugin, permissions } from '@instatic-cms/plugin-sdk'
 
 export default definePlugin({
   id: 'acme.workflow',
@@ -1546,40 +1569,65 @@ The build script auto-wires entrypoints from source folders: `server/index.{ts,j
 
 `instatic-plugin dev` writes built files **directly** into the host's `uploads/plugins/<id>/<version>/`. Subsequent rebuilds are picked up on the next activation cycle.
 
-When running inside the instatic monorepo, the CLI auto-detects the host's `uploads/` by walking up the tree. From a separate plugin repo:
+Inside this checkout the CLI finds the host's `uploads/` by walking up from the plugin folder. From a plugin project of its own, tell it where the CMS keeps them:
 
 ```sh
-INSTATIC_UPLOADS_DIR=../instatic/uploads bun instatic-plugin dev
+INSTATIC_UPLOADS_DIR=../instatic/uploads bun run dev
 # or
-bun instatic-plugin dev --uploads ../instatic/uploads
+bun run dev --uploads ../instatic/uploads
 ```
 
 First install still goes through the admin UI (`/admin/plugins` → Upload Plugin) so the owner approves permissions. Every `instatic-plugin dev` rebuild after that flows in without another upload.
 
-**The SDK import specifier is monorepo-only today.** `@instatic/plugin-sdk` is not a published package, and `@core/plugin-sdk` (what `instatic-plugin init` scaffolds) resolves through this repo's `tsconfig.json` `paths`, so neither works from a plugin repo that does not sit inside an Instatic checkout. Until the SDK ships to a registry, an out-of-tree plugin has to point at the SDK itself — for example a single indirection module re-exporting `<instatic>/src/core/plugin-sdk/index.ts`, with the path written from an env var at build time so it lives in exactly one place. The CLI, the lint pass and the sandbox scan all work fine that way; only the bare specifier does not resolve.
+### Working outside the Instatic checkout
+
+`@instatic-cms/plugin-sdk` is an installable package: the same SDK and CLI, bundled so that nothing in it depends on this repo. `bun run sdk:pack` builds it (`scripts/lib/pluginSdkPackage.ts`) and every Instatic release attaches it as `instatic-cms-plugin-sdk-<version>.tgz`.
+
+```sh
+mkdir plugins && cd plugins
+bun add -d https://github.com/CoreBunch/Instatic/releases/download/v<version>/instatic-cms-plugin-sdk-<version>.tgz
+bun run instatic-plugin init acme.hero
+cd hero && bun install
+bun run typecheck && bun run lint && bun run build
+```
+
+Install the SDK version of the CMS release the plugin targets. The package states the plugin `apiVersion` it writes in `package.json` → `instatic.pluginApiVersion`.
+
+- **The dependency is the release asset.** `init` writes that URL into the scaffold's `package.json`. It is not a registry name: `@instatic-cms/plugin-sdk` is not on npm yet, so a bare version would fail to install, and an unclaimed name could be answered by someone else's package. Publishing to npm is wired into the release but switched off (see [release-workflow.md](../deployment/release-workflow.md)); scaffolds move to the npm version in a later change, once it is live.
+- **A version with no release yet.** Working from a checkout whose version has not been released, there is no asset to download. Run `bun run sdk:pack` in the checkout and depend on the file it writes: `"@instatic-cms/plugin-sdk": "file:../instatic/.tmp/plugin-sdk/instatic-cms-plugin-sdk-<version>.tgz"`.
+- **What the package holds.** `dist/index.js` (the runtime builders), `dist/cli/index.js` (the `instatic-plugin` bin, which needs Bun) and `dist/chunks/` (code the two share, so the config the CLI evaluates and the CLI itself use one module registry). jsdom and happy-dom are dependencies because the CLI builds a DOM with them. `@sinclair/typebox`, `zustand`, `mutative` and `zustand-mutative` are dependencies for their types only.
+- **Types.** `types/` holds the declarations `tsc` emits for the SDK, with every `@core/*`-style specifier rewritten to a relative path and everything the three type entries cannot reach removed. The `/host-ui` and `/host-hooks` subpaths carry the types of the two modules the editor supplies at runtime. Outside the editor both resolve to `dist/host.js`, which throws with that explanation, so a bundler other than the CLI fails with a reason. The icon component type comes from a copy of the vendored icon set's declarations. A plugin typechecks without `skipLibCheck`; the scaffold declares `@types/react`, a required peer because the host UI types are React components, and sets `"moduleResolution": "bundler"`, which the declarations need.
+- **Names in the editor.** Editor bundles keep `@instatic-cms/plugin-sdk`, `/host-ui` and `/host-hooks` as bare imports, and the editor's import map (`index.html`) points them at `public/runtime/*.js`. The map also keeps the three names used before 1.0 (`@instatic/plugin-sdk`, `@instatic/host-ui`, `@instatic/host-hooks`, listed in `PRE_1_0_HOST_SPECIFIERS`): plugin zips already installed on live sites import them, so they are never removed. The CLI leaves those names alone too, so a plugin whose source still uses them builds.
+- **Two scaffolds.** The packaged CLI writes a `package.json` and a `tsconfig.json`, so the plugin is a project of its own. Run from source inside this checkout, `init` writes neither: the checkout's root `tsconfig.json` maps `@instatic-cms/plugin-sdk` to `src/core/plugin-sdk`, and Bun reads only the nearest `tsconfig.json`, so one inside the plugin folder would hide that mapping.
+
+`src/__tests__/plugin-sdk/sdkPackage.test.ts` builds the package, unpacks it into a project under the OS temp directory and runs `init`, `tsc`, `lint`, `build` and `dev` there. It compares the manifest, the file set and the editor bundle with what the in-repo CLI builds from the same source.
 
 ---
 
 ## Adding a new plugin
 
-1. **Scaffold:**
+The commands below are for a plugin project of its own; inside this checkout use `bun run instatic-plugin <command> <plugin-folder>` instead.
+
+1. **Install the SDK, then scaffold.** Add the SDK package first, from the release that matches your CMS (or a locally packed `.tgz`, see above), so the CLI that runs is the installed one:
    ```sh
-   bun instatic-plugin init my-plugin
-   cd my-plugin
+   mkdir plugins && cd plugins
+   bun add -d https://github.com/CoreBunch/Instatic/releases/download/v<version>/instatic-cms-plugin-sdk-<version>.tgz
+   bun run instatic-plugin init my-plugin
+   cd my-plugin && bun install
    ```
 2. **Edit `instatic-plugin.config.ts`.** Pick a namespaced ID (`vendor.product`), declare only the permissions you use, and add resources, settings, admin pages, modules, frontend assets, content access, or packs there.
 3. **Write entrypoint source files.** Add `server/index.ts` for sandboxed server hooks/routes/schedules/media, `editor/index.tsx` for unsandboxed editor/dashboard surfaces, top-level `frontend/*.ts` files for published-page scripts, and app entries referenced by `adminPages[].content.entry` for custom admin pages.
-4. **Use SDK builders.** Import from `@instatic/plugin-sdk` for `definePlugin`, `permissions`, `defineModule`, `definePack`, controls, and types. The CLI emits `plugin.json` and runtime bundles into `dist/`.
+4. **Use SDK builders.** Import from `@instatic-cms/plugin-sdk` for `definePlugin`, `permissions`, `defineModule`, `definePack`, controls, and types. The CLI emits `plugin.json` and runtime bundles into `dist/`.
 5. **Lint:**
    ```sh
-   bun instatic-plugin lint
+   bun run lint
    ```
 6. **Build:**
    ```sh
-   bun instatic-plugin build
+   bun run build
    ```
 7. **Install via admin UI** (`/admin/plugins` → Upload Plugin), approve permissions.
-8. **Iterate** with `bun instatic-plugin dev`.
+8. **Iterate** with `bun run dev`.
 
 ### Cookbook: a server route + storage collection
 
@@ -1603,7 +1651,7 @@ Manifest:
 
 ```ts
 // instatic-plugin.config.ts
-import { definePlugin, permissions } from '@instatic/plugin-sdk'
+import { definePlugin, permissions } from '@instatic-cms/plugin-sdk'
 
 export default definePlugin({
   id: 'acme.subscribers',
@@ -1655,17 +1703,17 @@ export default definePlugin({
   - `src/core/plugin-sdk/` — SDK API surface
   - `src/core/plugin-sdk/capabilities.ts` — permission catalog
   - `src/core/plugin-sdk/types/editorApi.ts` — editor / dashboard browser API
-  - `src/core/plugin-sdk/types/frontend.ts` — published-page frontend asset declarations
-  - `src/core/plugins/manifestFrontend.ts` — `frontend` manifest schema, coherence rules, third-party origin matching
-  - `src/core/plugins/manifestMail.ts` — `mail` manifest schema, coherence rules, catalogue keys of a plugin's templates
+  - `src/core/plugin-sdk/manifest/schema.ts` — the manifest schema, its sub-schemas (settings, resources, content access, frontend, mail, admin pages) and every type derived from them
+  - `src/core/plugins/manifestFrontend.ts` — `frontend` coherence rules, third-party origin matching
+  - `src/core/plugins/manifestMail.ts` — `mail` coherence rules, catalogue keys of a plugin's templates
   - `server/plugins/host/handlers/mail.ts` — `cms.mail.*` and `cms.site.publicUrl`, outcome events
   - `server/mail/pluginTemplates.ts`, `server/mail/limits.ts` — a plugin's templates in the mail catalogue, the per-plugin limits
   - `src/core/plugin-sdk/types/media.ts` — media storage / URL / variant plugin API
   - `src/core/plugin-sdk/builders/definePlugin.ts` — typed config builder
   - `src/core/plugin-sdk/builders/permissions.ts` — permission aliases for plugin authors
-  - `src/core/plugin-sdk/builders/settings.ts` — setting field shapes and secret sentinel
+  - `src/core/plugin-sdk/builders/settings.ts` — setting value defaults and validation, secret sentinel
   - `src/core/plugin-sdk/cli/` — `instatic-plugin` CLI
-  - `src/core/plugins/manifest.ts` — manifest parser + validator
+  - `src/core/plugins/manifest.ts` — manifest parser and coherence rules
   - `src/core/plugins/events.ts` — `PluginEventSchema`, `PluginEvent` type, `PLUGIN_EVENT_KINDS`
   - `src/core/plugins/` — host-side runtime
   - `server/plugins/runtime.ts` — boot-time plugin activation

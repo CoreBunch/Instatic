@@ -126,6 +126,7 @@ The plugin SDK, runtime, and manifest format *look* like a public contract but c
 
 - If the SDK shape is wrong, change it. Update `examples/plugins/template/` and [`docs/features/plugin-system.md`](docs/features/plugin-system.md) in the same change.
 - The `apiVersion` field is not yet a stability promise. Don't invent legacy adapters for older `apiVersion` values.
+- **One exception: the three `@instatic/*` keys in the import map (`index.html`).** Plugin zips installed on live sites import `@instatic/plugin-sdk`, `@instatic/host-ui` and `@instatic/host-hooks` from their editor bundles. They are stored artefacts, like the database: never remove those keys. Gated by `plugin-import-map-names.test.ts`.
 
 ### Default disposition on every change
 
