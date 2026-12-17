@@ -1967,4 +1967,13 @@ export const pgMigrations: Migration[] = [
         on user_password_resets (user_id);
     `,
   },
+  {
+    id: '051_admin_user_invitations',
+    sql: `
+      alter table users add column if not exists invitation_hash text;
+      alter table users add column if not exists invitation_expires_at timestamptz;
+      create unique index if not exists users_invitation_hash_idx
+        on users (invitation_hash) where invitation_hash is not null;
+    `,
+  },
 ]

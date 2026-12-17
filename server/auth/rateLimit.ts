@@ -229,3 +229,13 @@ export const passwordResetPerIpRateLimit = new RateLimiter({
   limit: 20,
   windowMs: 60 * 60 * 1000,
 })
+
+/**
+ * Admin invitation traffic per IP: link checks and acceptances together, 20
+ * an hour. The token cannot be guessed; this keeps the unauthenticated
+ * endpoints from being used to make the server hash passwords at will.
+ */
+export const userInvitationPerIpRateLimit = new RateLimiter({
+  limit: 20,
+  windowMs: 60 * 60 * 1000,
+})

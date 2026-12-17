@@ -2035,4 +2035,13 @@ export const sqliteMigrations: Migration[] = [
         on user_password_resets (user_id);
     `,
   },
+  {
+    id: '051_admin_user_invitations',
+    sql: `
+      alter table users add column invitation_hash text;
+      alter table users add column invitation_expires_at text;
+      create unique index if not exists users_invitation_hash_idx
+        on users (invitation_hash) where invitation_hash is not null;
+    `,
+  },
 ]
