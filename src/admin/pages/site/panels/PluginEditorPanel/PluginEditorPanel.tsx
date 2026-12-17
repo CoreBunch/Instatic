@@ -19,13 +19,13 @@
 import { useEffect, useState } from 'react'
 import { ErrorBoundary } from '@ui/components/ErrorBoundary'
 import { Panel, type DockablePanelProps } from '@admin/shared/Panel'
-import { useEditorStore } from '@site/store/store'
 import { pluginRuntime } from '@core/plugins/runtime'
 import { PluginContextProvider } from '@admin/plugin-host-hooks'
 import styles from './PluginEditorPanel.module.css'
 
 interface PluginEditorPanelProps extends DockablePanelProps {
   panelId: string
+  onClose: () => void
 }
 
 export function PluginEditorPanel(props: PluginEditorPanelProps) {
@@ -44,6 +44,7 @@ function PluginEditorPanelContent({
   mode,
   dragHandleProps,
   onToggleMode,
+  onClose,
 }: PluginEditorPanelProps) {
   // Subscribe to the runtime so the panel re-renders if the plugin is
   // re-activated (e.g. after a hot reload from `instatic-plugin dev`).
@@ -53,14 +54,9 @@ function PluginEditorPanelContent({
     return unsubscribe
   }, [])
   void tick
-  const setActivePluginPanel = useEditorStore((s) => s.setActivePluginPanel)
 
   const panel = pluginRuntime.getPanel(panelId)
   const manifest = pluginRuntime.getPanelManifest(panelId)
-
-  const handleClose = () => {
-    setActivePluginPanel(null)
-  }
 
   if (!panel || !manifest) {
     return (
@@ -68,7 +64,7 @@ function PluginEditorPanelContent({
         panelId={`plugin-${panelId}`}
         title="Plugin panel"
         testId={`panel-plugin-${panelId}`}
-        onClose={handleClose}
+        onClose={onClose}
         mode={mode}
         dragHandleProps={dragHandleProps}
         onToggleMode={onToggleMode}
@@ -81,29 +77,37 @@ function PluginEditorPanelContent({
     )
   }
 
-  const PanelComponent = panel.component
+  const HeaderComponent = panel.headerComponent
   const settings = pluginRuntime.getPluginSettings(panel.pluginId)
+  const subtree = (Component: import('@core/plugin-sdk').PluginEditorPanelComponent) => (
+    <PluginPanelSubtree
+      panelId={panel.id}
+      pluginId={panel.pluginId}
+      pluginVersion={manifest.version}
+      grantedPermissions={manifest.grantedPermissions ?? []}
+      label={panel.label}
+      settings={settings}
+      PanelComponent={Component}
+    />
+  )
 
   return (
     <Panel
       panelId={`plugin-${panel.id}`}
       title={panel.label}
       testId={`panel-plugin-${panel.id}`}
-      onClose={handleClose}
+      onClose={onClose}
       mode={mode}
       dragHandleProps={dragHandleProps}
       onToggleMode={onToggleMode}
       dockLocation="left sidebar"
+      titleAccessory={HeaderComponent && (
+        <ErrorBoundary location="plugin-editor-panel-header" resetKeys={[panel.id]}>
+          {subtree(HeaderComponent)}
+        </ErrorBoundary>
+      )}
     >
-      <PluginPanelSubtree
-        panelId={panel.id}
-        pluginId={panel.pluginId}
-        pluginVersion={manifest.version}
-        grantedPermissions={manifest.grantedPermissions ?? []}
-        label={panel.label}
-        settings={settings}
-        PanelComponent={PanelComponent}
-      />
+      {subtree(panel.component)}
     </Panel>
   )
 }

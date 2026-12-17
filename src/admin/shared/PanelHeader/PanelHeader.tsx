@@ -54,13 +54,18 @@ interface PanelHeaderProps {
    */
   dragHandleProps?: PanelDragHandleProps
   /**
+   * Rendered right after the title, taking the rest of the row (e.g. a
+   * plugin panel's header controls). Scrolls sideways when it doesn't fit.
+   */
+  titleAccessory?: React.ReactNode
+  /**
    * Optional extra action buttons rendered between the title and the close button.
    * Example: AgentPanel's "clear conversation" button.
    */
   children?: React.ReactNode
 }
 
-export function PanelHeader({ title, titleContent, panelId, closeLabel, onClose, dragHandleProps, children }: PanelHeaderProps) {
+export function PanelHeader({ title, titleContent, titleAccessory, panelId, closeLabel, onClose, dragHandleProps, children }: PanelHeaderProps) {
   return (
     <div
       {...dragHandleProps}
@@ -69,7 +74,15 @@ export function PanelHeader({ title, titleContent, panelId, closeLabel, onClose,
       role="toolbar"
       aria-label={`${title} panel header`}
     >
-      <div className={styles.title}>{titleContent ?? title}</div>
+      <div className={styles.title} data-accessory={titleAccessory ? 'true' : undefined}>
+        {titleContent ?? title}
+      </div>
+      {titleAccessory && (
+        // Stop pointer presses here from starting a header drag.
+        <div className={styles.accessory} onPointerDown={(event) => event.stopPropagation()}>
+          {titleAccessory}
+        </div>
+      )}
 
       {/* Optional extra actions slot */}
       {children && (

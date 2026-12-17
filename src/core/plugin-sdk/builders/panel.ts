@@ -38,13 +38,15 @@
  *
  * The host owns the panel chrome (title + close button via `PanelHeader`).
  * Your component renders only the panel BODY — title and close are
- * injected automatically.
+ * injected automatically. `headerComponent` adds controls next to the title.
  */
 
 import type { ComponentType } from 'react'
-import type {
-  PluginEditorPanel,
-  PluginEditorPanelAccent,
+import {
+  PLUGIN_EDITOR_PANEL_PLACEMENTS,
+  type PluginEditorPanel,
+  type PluginEditorPanelAccent,
+  type PluginEditorPanelPlacement,
 } from '../types'
 
 /**
@@ -64,12 +66,19 @@ export interface DefinePluginEditorPanelConfig {
   iconName: string
   accent?: PluginEditorPanelAccent
   shortcutLabel?: string
+  /** `'left'` (default) for the left sidebar, `'bottom'` for the drawer below the canvas. */
+  placement?: PluginEditorPanelPlacement
   /**
    * React component rendered into the panel body. The host's `PanelHeader`
    * already renders the title + close button — this component renders the
    * body only.
    */
   component: PluginEditorPanelComponent
+  /**
+   * Optional compact controls rendered in the header, right after the title.
+   * They scroll sideways when the panel is narrow.
+   */
+  headerComponent?: PluginEditorPanelComponent
 }
 
 const PANEL_ID_PATTERN = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/
@@ -96,12 +105,19 @@ export function definePluginPanel(
   if (!config.iconName.trim()) {
     throw new Error(`[plugin-sdk] Editor panel "${config.id}" requires a non-empty iconName.`)
   }
+  if (config.placement !== undefined && !PLUGIN_EDITOR_PANEL_PLACEMENTS.includes(config.placement)) {
+    throw new Error(
+      `[plugin-sdk] Editor panel "${config.id}" has an unknown placement "${config.placement}" (expected ${PLUGIN_EDITOR_PANEL_PLACEMENTS.join(' or ')}).`,
+    )
+  }
   return {
     id: config.id,
     label: config.label,
     iconName: config.iconName,
     accent: config.accent,
     shortcutLabel: config.shortcutLabel,
+    placement: config.placement,
     component: config.component,
+    headerComponent: config.headerComponent,
   }
 }

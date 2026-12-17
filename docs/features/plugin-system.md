@@ -136,10 +136,10 @@ The lists below are generated from the registry by `bun run sdk:surface`.
 |---|---|
 | Permissions | `cms.content.tables.manage`, `editor.toolbar`, `editor.panels`, `editor.store.read`, `editor.store.write`, `visualComponents.register`, `media.import`, `media.storage.adapter`, `media.url.transform`, `media.variant.delegate`, `unstable.internals` |
 | Server `api` | `api.cms.content.tables.create`, `api.cms.content.tree`, `api.cms.content.getPublishedSnapshot`, `api.cms.content.republishAll`, `api.cms.media.upsert`, `api.cms.media.registerStorageAdapter`, `api.cms.media.registerUrlTransformer`, `api.cms.media.registerVariantDelegate` |
-| Editor `api` | `api.editor.fragments.canvasDropAt`, `api.editor.fragments.watchPreviewStyles`, `api.editor.toolbar.addButton`, `api.editor.panels.register`, `api.editor.store.read`, `api.editor.store.transaction`, `api.cms.storage.collection` |
+| Editor `api` | `api.editor.fragments.canvasDropAt`, `api.editor.fragments.watchPreviewStyles`, `api.editor.toolbar.addButton`, `api.editor.panels.register`, `api.editor.panels.placements`, `api.editor.panels.reveal`, `api.editor.store.read`, `api.editor.store.transaction`, `api.cms.storage.collection` |
 | Filters (`api.cms.hooks.filter`) | `content.entry.cells` |
 | `plugin.json` fields | `updatePublicKey`, `pack` |
-| `@instatic-cms/plugin-sdk` exports | `definePack`, `defineComponent`, `h`, `vc`, `definePluginPanel`, `definePluginCanvasOverlay`, `PLUGIN_SURFACE`, `PLUGIN_API_VERSION`, `MIN_SUPPORTED_PLUGIN_API_VERSION`, `isCompatiblePluginApiVersion`, `PLUGIN_PERMISSION_VALUES`, `PLUGIN_CAPABILITIES`, `isPluginPermission`, `permissionLabel`, `permissionDescription`, `permissionsForSurface`, `assertPluginPermission`, `SERVER_PLUGIN_LIFECYCLE_HOOKS`, `SECRET_SETTING_MASK`, `pluginSettingsDefaults`, `validatePluginSettingsDefinitions`, `validatePluginSettingsRecord`, `compilePackLayout`, `CONTENT_ACCESS_MODE_PERMISSIONS`, `OWN_CREATED_TABLES_MARKER`, `STORAGE_UNIQUE_KEY_MAX_LENGTH`, `STORAGE_DUPLICATE_PREFIX`, `STORAGE_CONFLICT_PREFIX`, `PluginManifestFileSchema`, `PluginManifestSchema`, `ContentAccessModeSchema`, `ContentAccessEntrySchema`, `PluginRecordSchema`, `StorageFilterOperatorSchema`, `StorageFilterValueSchema`, `StorageListOptionsSchema`, `StorageListResultSchema`, `StorageWriteOptionsSchema`, `StorageCreateIfAbsentResultSchema`, `PluginContentFieldSchema`, `ContentTableSummarySchema`, `ContentTableSchemaSchema`, `CreateContentTableInputSchema`, `ContentEntrySchema`, `CreateContentEntryInputSchema`, `UpdateContentEntryInputSchema`, `ContentListOptionsSchema`, `ContentListResultSchema`, `ContentSearchResultSchema`, `PublishedSnapshotSchema`, `TreeOperationSchema`, `TreeMutateResultSchema`, `MediaUpsertSourceSchema`, `MediaUpsertInputSchema`, `UpsertedMediaAssetSchema`, `MediaUpsertResultSchema`, `MediaStorageUploadStepSchema`, `MediaStorageUploadPlanSchema` |
+| `@instatic-cms/plugin-sdk` exports | `definePack`, `defineComponent`, `h`, `vc`, `definePluginPanel`, `definePluginCanvasOverlay`, `PLUGIN_SURFACE`, `PLUGIN_API_VERSION`, `MIN_SUPPORTED_PLUGIN_API_VERSION`, `isCompatiblePluginApiVersion`, `PLUGIN_EDITOR_PANEL_PLACEMENTS`, `PLUGIN_PERMISSION_VALUES`, `PLUGIN_CAPABILITIES`, `isPluginPermission`, `permissionLabel`, `permissionDescription`, `permissionsForSurface`, `assertPluginPermission`, `SERVER_PLUGIN_LIFECYCLE_HOOKS`, `SECRET_SETTING_MASK`, `pluginSettingsDefaults`, `validatePluginSettingsDefinitions`, `validatePluginSettingsRecord`, `compilePackLayout`, `CONTENT_ACCESS_MODE_PERMISSIONS`, `OWN_CREATED_TABLES_MARKER`, `STORAGE_UNIQUE_KEY_MAX_LENGTH`, `STORAGE_DUPLICATE_PREFIX`, `STORAGE_CONFLICT_PREFIX`, `PluginManifestFileSchema`, `PluginManifestSchema`, `ContentAccessModeSchema`, `ContentAccessEntrySchema`, `PluginRecordSchema`, `StorageFilterOperatorSchema`, `StorageFilterValueSchema`, `StorageListOptionsSchema`, `StorageListResultSchema`, `StorageWriteOptionsSchema`, `StorageCreateIfAbsentResultSchema`, `PluginContentFieldSchema`, `ContentTableSummarySchema`, `ContentTableSchemaSchema`, `CreateContentTableInputSchema`, `ContentEntrySchema`, `CreateContentEntryInputSchema`, `UpdateContentEntryInputSchema`, `ContentListOptionsSchema`, `ContentListResultSchema`, `ContentSearchResultSchema`, `PublishedSnapshotSchema`, `TreeOperationSchema`, `TreeMutateResultSchema`, `MediaUpsertSourceSchema`, `MediaUpsertInputSchema`, `UpsertedMediaAssetSchema`, `MediaUpsertResultSchema`, `MediaStorageUploadStepSchema`, `MediaStorageUploadPlanSchema` |
 | `@instatic-cms/plugin-sdk/host-ui` exports | `Sparkline`, `Bars`, `StackedBar`, `SkeletonBlock`, `SkeletonCards`, `SegmentedControl`, `TagPill`, `Kbd`, `ShortcutKeys` |
 | `@instatic-cms/plugin-sdk/host-hooks` exports | `useEditorStore`, `useEditorCommand`, `useCanvasNodeRect`, `useCanvasViewport`, `CANVAS_OVERLAY_LAYER_ATTRIBUTE`, `PluginContext`, `PluginContextProvider` |
 
@@ -624,6 +624,31 @@ transaction makes — do a multi-node change in one transaction to get one
 ⌘Z. Editor-state changes (selection, hover, …) apply live and are not
 undoable. Returns `false` when nothing changed or the collab connection
 refused the edit (the user sees why).
+
+#### Editor panels (`editor.panels`)
+
+A panel registered with `api.editor.panels.register` opens from its rail button.
+`placement` sets where:
+
+| `placement` | Opens in |
+|---|---|
+| `'left'` (default) | The left sidebar, one docked panel at a time. The user can undock it into a floating window. |
+| `'bottom'` | The drawer below the canvas, side by side with other open bottom panels. Suits wide content such as code views, logs or timelines. |
+
+A bottom panel stays open when the selection changes, so a panel about the
+selected element should render an empty state when nothing is selected.
+
+`headerComponent` adds compact controls to the panel header, right after the
+title (filters, the selected element's classes). Keep it to one short row; it
+scrolls sideways when the panel is narrow. It gets the same plugin context as
+the body, so share state between the two through your own store.
+
+`definePluginPanel` rejects an unknown placement. `api.editor.panels.placements`
+lists the ones the running editor supports.
+
+`api.editor.panels.reveal(panelId)` opens one of the plugin's own panels, or
+leaves it open. Call it right after an action that needs the panel next, such as
+adding a class whose CSS the author will write.
 
 #### Inserting site fragments and applying themes (`editor.fragments`)
 
@@ -1586,7 +1611,7 @@ Risk levels:
 | `editor.store.write`        | Editor               | High      | Mutate editor store state through a host transaction                    |
 | `editor.fragments`          | Editor               | High      | Insert site fragments into the open document (may add classes, tokens, components, media and data tables) and apply themes (replace the site's design variables) |
 | `editor.canvas`             | Editor               | High      | Register canvas overlay React components                                |
-| `editor.panels`             | Editor               | Medium    | Register left-sidebar panels. Use `definePluginPanel({ id, label, iconName, accent? })` from the SDK — `accent` pins a specific rail tint; omit it to let the host derive one automatically from the panel identity. |
+| `editor.panels`             | Editor               | Medium    | Register panels in the left sidebar or the bottom drawer. Use `definePluginPanel({ id, label, iconName, accent?, placement?, headerComponent? })` from the SDK — `accent` pins a specific rail tint; omit it to let the host derive one automatically from the panel identity. |
 | `modules.register`          | Editor / manifest    | High      | Ship new modules to the canvas module library                           |
 | `loops.register`            | Editor / server / manifest | Medium | Register custom `base.loop` sources                                  |
 | `visualComponents.register` | Admin / manifest     | Medium    | Ship VCs / page templates / class / layout packs (via `pack/site.json`). Experimental, with `definePack`, `defineComponent`, `h`, `vc` and the manifest's `pack` field |

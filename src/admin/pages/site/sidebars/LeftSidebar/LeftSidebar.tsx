@@ -65,6 +65,7 @@ export function LeftSidebar({
   const leftSidebarWidth = useEditorStore((s) => s.leftSidebarWidth)
   const setLeftSidebarWidth = useEditorStore((s) => s.setLeftSidebarWidth)
   const setPluginPanelMode = useEditorStore((s) => s.setPluginPanelMode)
+  const setActivePluginPanel = useEditorStore((s) => s.setActivePluginPanel)
   const explorerOpen = useEditorStore((s) => s.explorerPanelOpen)
   const selectorsOpen = useEditorStore((s) => s.selectorsPanelOpen)
   const frameworkOpen = useEditorStore((s) => s.frameworkPanelOpen)
@@ -137,7 +138,13 @@ export function LeftSidebar({
                   pluginPanelMode === 'docked' ? 'floating' : 'docked',
                 )}
               >
-                {(props) => <PluginEditorPanel panelId={activePluginPanelId} {...props} />}
+                {(props) => (
+                  <PluginEditorPanel
+                    panelId={activePluginPanelId}
+                    onClose={() => setActivePluginPanel(null)}
+                    {...props}
+                  />
+                )}
               </FloatingPanelHost>
             )}
           </>
