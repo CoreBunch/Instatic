@@ -147,27 +147,52 @@ export async function readBytesWithLimit(req: Request, maxBytes: number): Promis
  * large. Over HTTP/1.1 and HTTP/2 the early reply arrives, so the fault only
  * shows on installs served over HTTP/3.
  *
- * Nothing is kept, so memory stays flat. Past `maxBytes` the stream is
- * cancelled and the reply goes out as it did before. A handler that took the
+ * Nothing is kept, so memory stays flat. Past `maxBytes`, or when no data
+ * arrives for `stallMs`, the stream is cancelled and the reply goes out as it
+ * did before. A handler that took the
  * stream itself and stops early must release its lock
  * (`reader.releaseLock()`) for the rest to be read here. Never throws.
  */
-export async function discardRequestBody(req: Request, maxBytes: number): Promise<void> {
+export async function discardRequestBody(
+  req: Request,
+  maxBytes: number,
+  stallMs: number = UNREAD_UPLOAD_STALL_MS,
+): Promise<void> {
   if (req.bodyUsed || !req.body || req.body.locked) return
+  const reader = req.body.getReader()
+  let received = 0
   try {
-    const reader = req.body.getReader()
-    let received = 0
     while (true) {
-      const { done, value } = await reader.read()
-      if (done) return
-      received += value.byteLength
-      if (received > maxBytes) {
-        await reader.cancel()
-        return
-      }
+      const next = await readOrStall(reader, stallMs)
+      if (next === 'stalled') break
+      if (next.done) return
+      received += next.value.byteLength
+      if (received > maxBytes) break
     }
+    await reader.cancel()
   } catch (_err) {
     // The client went away mid-upload: nothing left to wait for.
+  }
+}
+
+/**
+ * Longest the server waits for the next piece of an unread upload. A client
+ * that stops sending, or sends a trickle, does not hold the reply open.
+ */
+const UNREAD_UPLOAD_STALL_MS = 30_000
+
+async function readOrStall(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  stallMs: number,
+): Promise<Awaited<ReturnType<typeof reader.read>> | 'stalled'> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stalled = new Promise<'stalled'>((resolve) => {
+    timer = setTimeout(() => resolve('stalled'), stallMs)
+  })
+  try {
+    return await Promise.race([reader.read(), stalled])
+  } finally {
+    clearTimeout(timer)
   }
 }
 

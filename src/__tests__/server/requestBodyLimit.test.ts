@@ -87,6 +87,18 @@ describe('discardRequestBody', () => {
     expect(upload.finished()).toBe(false)
   })
 
+  it('stops waiting for a client that stops sending', async () => {
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array(1024)) },
+      // Never closes and never sends more.
+      cancel() { cancelled = true },
+    })
+    const req = new Request('http://localhost/', { method: 'POST', body })
+    await discardRequestBody(req, Number.POSITIVE_INFINITY, 50)
+    expect(cancelled).toBe(true)
+  })
+
   it('does not throw when the client goes away mid-upload', async () => {
     const body = new ReadableStream<Uint8Array>({
       pull(controller) { controller.error(new Error('connection reset')) },
