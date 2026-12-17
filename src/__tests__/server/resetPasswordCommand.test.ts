@@ -15,7 +15,7 @@ import { listAuditEvents } from '../../../server/repositories/audit'
 import { issuePasswordResetToken, passwordResetTokenIsLive } from '../../../server/repositories/passwordResets'
 import { syncSystemRoles } from '../../../server/repositories/roles'
 import { createUserInvitationToken, storeUserInvitation } from '../../../server/repositories/userInvitations'
-import { createUser, findUserByEmail, softDeleteUser, updateUser } from '../../../server/repositories/users'
+import { createUser, softDeleteUser, updateUser } from '../../../server/repositories/users'
 import { createCapabilityTestHarness } from '../helpers/capabilityHarness'
 
 const OLD_PASSWORD = 'long-enough-password'
@@ -132,16 +132,32 @@ describe('recoverAccount', () => {
     const h = await createCapabilityTestHarness()
     try {
       await h.setupOwner()
-      const roleId = await h.createRole({ name: 'Writer', slug: 'writer', capabilities: [] })
-      await h.createUser({ email: 'writer@example.com', roleId })
-      const writer = (await findUserByEmail(h.db, 'writer@example.com'))!
-      await updateUser(h.db, writer.id, { status: 'suspended' })
+      const { rows: [owner] } = await h.db<{ id: string; email: string }>`select id, email from users limit 1`
+      await updateUser(h.db, owner.id, { status: 'suspended' })
 
-      const outcome = await recoverAccount(h.db, { email: 'writer@example.com', clearMfa: false })
+      const outcome = await recoverAccount(h.db, { email: owner.email, clearMfa: false })
       expect(outcome.suspended).toBe(true)
-      const stored = await storedUser(h.db, 'writer@example.com')
+      const stored = await storedUser(h.db, owner.email)
       expect(stored.status).toBe('suspended')
       expect(await verifyPassword(outcome.password, stored.password_hash)).toBe(true)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('recovers owner accounts only: any other role is refused and left as it was', async () => {
+    const h = await createCapabilityTestHarness()
+    try {
+      await h.setupOwner()
+      const passwordHash = await hashPassword(OLD_PASSWORD)
+      const writerRole = await h.createRole({ name: 'Writer', slug: 'writer', capabilities: [] })
+      for (const [email, roleId] of [['writer@example.com', writerRole], ['admin@example.com', 'admin']] as const) {
+        await createUser(h.db, { email, displayName: email, passwordHash, roleId })
+        await expect(recoverAccount(h.db, { email, clearMfa: true })).rejects.toThrow('is not an owner')
+        expect((await storedUser(h.db, email)).password_hash).toBe(passwordHash)
+      }
+      const actions = (await listAuditEvents(h.db)).map((entry) => entry.action)
+      expect(actions).not.toContain('password.reset.offline')
     } finally {
       await h.cleanup()
     }
@@ -214,7 +230,7 @@ describe('user:reset-password command', () => {
       const password = result.stdout.trim()
       expect(result.stdout).toBe(`${password}\n`)
       expect(password).toMatch(/^[A-Za-z0-9_-]{24}$/)
-      expect(result.stderr).toContain(`Password reset for ${OWNER} (Owner)`)
+      expect(result.stderr).toContain(`Password reset for ${OWNER}.`)
       expect(result.stderr).toContain('shown only this once')
       expect(result.stderr).not.toContain(password)
 

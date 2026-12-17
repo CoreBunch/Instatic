@@ -1,10 +1,11 @@
 /**
  * Offline account recovery: `bun run user:reset-password <email> [--clear-mfa]`.
  *
- * For an install that cannot email a reset link and whose owner (or any
- * administrator) cannot sign in. It sets a random password, prints it once
- * and leaves everything else to the ordinary sign-in: the person signs in
- * with it and chooses their own.
+ * For an install that cannot email a reset link and whose owner cannot sign
+ * in. It sets a random password, prints it once and leaves everything else
+ * to the ordinary sign-in: the owner signs in with it and chooses their own.
+ * Owner accounts only: an owner who is back in recovers everyone else from
+ * Users, so the command never has to touch another account. There is one owner per site.
  *
  * It runs solely when an operator invokes it on the server; nothing in the
  * server imports the entry point and no HTTP route reaches it. Whoever can
@@ -33,7 +34,6 @@ interface RecoveryRequest {
 
 export interface RecoveryOutcome {
   email: string
-  roleName: string
   /** The new password. Shown to the operator once and stored only as a hash. */
   password: string
   revokedSessions: number
@@ -80,6 +80,12 @@ export async function recoverAccount(db: DbClient, request: RecoveryRequest): Pr
         'Send the invitation again from Users, or delete it.',
       )
     }
+    if (user.role.id !== 'owner') {
+      throw new Error(
+        `${user.email} is not an owner. This command recovers owner accounts only: ` +
+        'recover an owner, then reset this password from Users.',
+      )
+    }
     if (!(await resetUserPassword(tx, user.id, passwordHash, { includeSuspended: true }))) {
       throw new Error(`The password of ${user.email} could not be reset.`)
     }
@@ -96,7 +102,6 @@ export async function recoverAccount(db: DbClient, request: RecoveryRequest): Pr
     })
     return {
       email: user.email,
-      roleName: user.role.name,
       password,
       revokedSessions,
       suspended: user.status === 'suspended',
@@ -122,7 +127,7 @@ async function main(): Promise<void> {
   const { db } = createDbClient(url)
   try {
     const outcome = await recoverAccount(db, request)
-    note(`Password reset for ${outcome.email} (${outcome.roleName}).`)
+    note(`Password reset for ${outcome.email}.`)
     note(`Signed out ${outcome.revokedSessions} session(s), withdrew pending reset links, cleared the sign-in lockout.`)
     if (outcome.mfaCleared) note('Two-factor sign-in was turned off. Set it up again after signing in.')
     if (outcome.mfaStillRequired) {

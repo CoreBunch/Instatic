@@ -68,8 +68,8 @@ that.
 
 ### Locked out of the admin
 
-When nobody can sign in and the site cannot email a reset link, set a new
-password from the server:
+When no owner can sign in and the site cannot email a reset link, set a new
+password for an owner account from the server:
 
 ```sh
 docker compose -f compose.prod.yml run --rm --no-deps app bun run user:reset-password owner@example.com

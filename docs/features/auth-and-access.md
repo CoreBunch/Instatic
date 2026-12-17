@@ -385,7 +385,7 @@ An install without email has no reset from the sign-in page. That is deliberate:
 
 ### Recovery without email
 
-An install that cannot send email recovers an account from the server, with `bun run user:reset-password <email>` (`server/auth/resetPasswordCommand.ts`). It is a command, not an endpoint: no HTTP route reaches it and nothing in the server imports it. Whoever can run it can already read and write the database, so it grants nothing new.
+An install that cannot send email recovers an owner account from the server, with `bun run user:reset-password <email>` (`server/auth/resetPasswordCommand.ts`). It is a command, not an endpoint: no HTTP route reaches it and nothing in the server imports it. Whoever can run it can already read and write the database, so it grants nothing new. It recovers **owner accounts only**: an owner who is back in resets anyone else from Users, so the command never touches another account.
 
 ```sh
 DATABASE_URL=sqlite:/path/to/site.db bun run user:reset-password owner@example.com
@@ -403,9 +403,10 @@ docker compose -f compose.prod.yml run --rm --no-deps app bun run user:reset-pas
 
 | Account | Result |
 |---|---|
-| Active | Password set. Exit `0`. |
-| Suspended | Password set, account stays suspended, and the output says so. The command never reactivates an account. |
+| Active owner | Password set. Exit `0`. |
+| Suspended owner | Password set, account stays suspended, and the output says so. The command never reactivates an account. |
 | Unknown address, deleted account, service account | Refused, exit `1`. |
+| Any role other than Owner | Refused, exit `1`. Recover an owner, then reset the password from Users. |
 | Invitation not accepted yet | Refused, exit `1`: there is no password to reset. Send the invitation again. |
 
 **Two-factor sign-in** is left alone by default; the output says when the account still needs its authenticator or a recovery code. `--clear-mfa` turns it off for someone who has lost both (`disableUserTotpMfa`: secret and recovery codes are removed, so it also works when the server secret that encrypted them is gone). It is never implied.
