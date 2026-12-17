@@ -66,6 +66,19 @@ both wherever the database itself is persistent. A restore makes the server
 exit with code 75 to be restarted; any restart-on-failure policy handles
 that.
 
+### Locked out of the admin
+
+When nobody can sign in and the site cannot email a reset link, set a new
+password from the server:
+
+```sh
+docker compose -f compose.prod.yml run --rm --no-deps app bun run user:reset-password owner@example.com
+```
+
+It prints a new random password once. See
+[Recovery without email](../features/auth-and-access.md#recovery-without-email)
+for what it changes and the `--clear-mfa` option.
+
 ## Image Availability
 
 Release bundles plus the published GHCR image are the default portable install path:

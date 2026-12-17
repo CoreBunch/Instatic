@@ -373,7 +373,7 @@ Someone who cannot sign in asks for a link on the sign-in page ("Forgot password
 
 **Tokens** (`user_password_resets`, migration `049`) are 32 random bytes with only the SHA-256 stored, single use, valid for one hour. Asking again leaves an earlier link usable, so a request made by someone else cannot cancel the link the owner is about to open. Every link of an account ends when one of them is used, and when the account's email, password or status changes or the account is deleted (`updateUser`, `updateUserPasswordHash`, `softDeleteUser`). The token is sent to the API in the request body, and the reset page removes it from the address bar as soon as it has read it.
 
-**A completed reset** sets the new hash, clears the sign-in lockout (`resetUserPassword`), revokes every session of the account and withdraws its other links. MFA is untouched: an account with TOTP still needs its code at the next sign-in. Audit events: `password.reset.request` (a link was sent) and `password.reset` (a password was set).
+**A completed reset** sets the new hash, clears the sign-in lockout (`resetUserPassword`), revokes every session of the account and withdraws its other links. MFA is untouched: an account with TOTP still needs its code at the next sign-in. Audit events: `password.reset.request` (a link was sent) and `password.reset` (a password was set by link).
 
 **Limits:** 3 requests an hour per email address typed, from any IP, so one inbox gets a few emails an hour at most; and 20 reset calls an hour per IP across the three endpoints.
 
@@ -382,6 +382,37 @@ Someone who cannot sign in asks for a link on the sign-in page ("Forgot password
 **The email** is the `admin.password_reset` template (group "Admin"), editable under Email → Templates like any other. It is queued with `queueMailInBackground`, after the response is decided, and never delivered past the link's expiry.
 
 An install without email has no reset from the sign-in page. That is deliberate: the page never offers an action that cannot work.
+
+### Recovery without email
+
+An install that cannot send email recovers an account from the server, with `bun run user:reset-password <email>` (`server/auth/resetPasswordCommand.ts`). It is a command, not an endpoint: no HTTP route reaches it and nothing in the server imports it. Whoever can run it can already read and write the database, so it grants nothing new.
+
+```sh
+DATABASE_URL=sqlite:/path/to/site.db bun run user:reset-password owner@example.com
+```
+
+With Docker, run it in the app's own Compose configuration, which already carries `DATABASE_URL`:
+
+```sh
+docker compose -f compose.prod.yml run --rm --no-deps app bun run user:reset-password owner@example.com
+```
+
+`DATABASE_URL` must be set explicitly, and a SQLite URL must point at an existing file; the command never creates a database. The app can stay running: passwords and sessions are read from the database on every request.
+
+**What it does.** It generates a random 24-character password, stores its hash and prints the password once, alone on stdout (the notes around it go to stderr). It takes no password argument, so none ends up in the shell history, and it never prints a hash. The write is the same one an emailed reset makes (`resetUserPassword`, with `includeSuspended`), in one transaction with its side effects: the sign-in lockout is cleared, every session of the account is revoked, and pending reset links are withdrawn. The person signs in with the printed password and chooses their own under Account.
+
+| Account | Result |
+|---|---|
+| Active | Password set. Exit `0`. |
+| Suspended | Password set, account stays suspended, and the output says so. The command never reactivates an account. |
+| Unknown address, deleted account, service account | Refused, exit `1`. |
+| Invitation not accepted yet | Refused, exit `1`: there is no password to reset. Send the invitation again. |
+
+**Two-factor sign-in** is left alone by default; the output says when the account still needs its authenticator or a recovery code. `--clear-mfa` turns it off for someone who has lost both (`disableUserTotpMfa`: secret and recovery codes are removed, so it also works when the server secret that encrypted them is gone). It is never implied.
+
+**Audit.** One `password.reset.offline` event with no actor, targeting the account, with `revokedSessions` and `mfaCleared` in its metadata. Activity shows it as a reset "from the server command line".
+
+**Why a password and not a reset link.** A link needs a public origin the command can trust and a reachable admin page, expires in an hour, and cannot serve a suspended account. A printed password needs none of that and works on an install with nothing configured, which is the case the command exists for.
 
 ---
 

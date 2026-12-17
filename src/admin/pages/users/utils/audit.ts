@@ -102,6 +102,10 @@ export function auditTitle(
       return `Password reset link requested for ${targetUser}`
     case 'password.reset':
       return `${targetUser} reset their password by email`
+    case 'password.reset.offline':
+      return event.metadata['mfaCleared'] === true
+        ? `Password of ${targetUser} was reset and two-factor sign-in turned off from the server command line`
+        : `Password of ${targetUser} was reset from the server command line`
     case 'role.create':
       return `${role ?? 'Role'} was created`
     case 'role.update':

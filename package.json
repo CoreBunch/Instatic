@@ -28,6 +28,7 @@
     "demo:member-app": "bun run scripts/member-app-demo.ts",
     "db:drop": "bun run scripts/db-drop.ts",
     "collab:reset": "bun run server/collab/reset.ts",
+    "user:reset-password": "bun run server/auth/resetPasswordCommand.ts",
     "start": "bun run scripts/start.ts",
     "docker:up": "docker compose -f compose.prod.yml -f compose.build.yml up --build",
     "release:bundle": "bun run scripts/build-release-bundle.ts",

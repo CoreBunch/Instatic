@@ -418,15 +418,22 @@ export async function updateUserPasswordHash(
 }
 
 /**
- * Set a new password after an emailed reset link was used. Unlike a signed-in
- * password change this also clears the sign-in lockout: the person has just
- * proved they own the mailbox, and a lockout must not outlive the reset that
- * answers it. Only an active account can be reset.
+ * Set a new password for someone who could not sign in: after an emailed
+ * reset link was used, or from the offline recovery command. Unlike a
+ * signed-in password change this also clears the sign-in lockout: the person
+ * has just proved they own the mailbox (or the server), and a lockout must
+ * not outlive the reset that answers it.
+ *
+ * Only an active account can be reset, unless `includeSuspended` is set: the
+ * recovery command sets the password of a suspended account and leaves it
+ * suspended. A pending invitation is never reset; its password is chosen when
+ * the invitation is accepted.
  */
 export async function resetUserPassword(
   db: DbClient,
   userId: string,
   passwordHash: string,
+  options: { includeSuspended?: boolean } = {},
 ): Promise<boolean> {
   const now = nowIso()
   const result = await db`
@@ -437,7 +444,8 @@ export async function resetUserPassword(
         locked_until = null,
         updated_at = ${now}
     where id = ${userId}
-      and status = ${'active'}
+      and status in (${'active'}, ${options.includeSuspended ? 'suspended' : 'active'})
+      and invitation_hash is null
       and deleted_at is null
       and not exists (select 1 from service_accounts sa where sa.id = users.id)
   `
