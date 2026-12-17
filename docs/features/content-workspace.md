@@ -74,10 +74,27 @@ Raw HTML is editable source text. Serialization preserves complete HTML blocks a
 | Block quote | `> ` |
 | Code block | triple-backtick fence with optional language |
 | Horizontal rule | `---` |
-| Tables | GFM pipe-table syntax |
-| Media | `![alt](src)` for images, `@[video](src)` for videos |
+| Tables | GFM pipe-table syntax. The editor writes every separator cell as `---`, so a column alignment written by hand (`:---:`) is lost the first time the entry is saved from the editor |
+| Media | `![alt](src)` for images, `@[video](src)` for videos (a video is stored and shown in the editor but is not published, see below) |
 | Raw HTML | HTML blocks and inline tags retain their source syntax through edits |
 | Data tokens | `{source.field}` — plain inline text in the editor; resolved by the publisher at render time |
+
+### What the published page shows
+
+The grammar above is what the body field stores. What reaches a visitor is decided by the sanitizer profile every entry body is rendered through, `RICHTEXT_CONTENT_CONFIG` in `src/core/sanitize.ts`, on the published page and on the Site editor canvas alike (both go through `resolveDynamicProps` in `src/core/templates/dynamicBindings.ts`).
+
+| Body content | Published |
+|--------------|-----------|
+| Paragraphs, headings, lists, quotes, code, inline marks, links, line breaks | Yes |
+| Images, `<figure>`, `<figcaption>` | Yes. An image keeps its `src` only when it is `http(s)` or a same-origin path |
+| Horizontal rule (`---`, `<hr>`) | Yes, as a bare `<hr>` |
+| Tables (pipe syntax or raw HTML) | Yes: `<table>`, `<caption>`, `<thead>`, `<tbody>`, `<tfoot>`, `<tr>`, `<th>`, `<td>` |
+| Table attributes | `align` (`left`, `center`, `right`), `colspan` and `rowspan` (1 to 999) on `<th>` / `<td>`, `scope` on `<th>`, plus `class`, `id` and `title`. Nothing else: no `style`, `width`, `height`, `bgcolor`, `background` or `<col>` |
+| Column alignment | A pipe table's `:---`, `:---:`, `---:` publishes as `align="left"`, `align="center"` or `align="right"` on each cell of the column. Style it further from the site's CSS (`td[align="right"]`) |
+| Video (`@[video](src)`, raw `<video>`, `<audio>`, `<iframe>`) | **No.** The editor's Media picker, the slash menu's Media item and a dropped or pasted video file all insert a video that plays in the editor and is saved as `@[video](src)`, but the sanitizer removes the `<video>` element, so the published page and the Site editor canvas show nothing in its place. To publish a video, place a Video module on the template |
+| Scripts, event handlers, forms, inline styles | No |
+
+Gated by `src/__tests__/publisher/outletEntryBody.test.ts` and `src/__tests__/core/sanitize.test.ts`.
 
 ### Insertion surfaces
 
