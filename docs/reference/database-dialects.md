@@ -203,6 +203,48 @@ Skipping the coercion is invisible in the default SQLite install and only breaks
 
 ---
 
+## Resetting editor documents after offline SQL changes
+
+Direct SQL bypasses repository write notifications. Even after a restart, the
+relay opens a stored collaboration blob before consulting draft rows. Resetting
+removes the selected blobs so the next open seeds from the drafts and creates
+new generations. The command leaves drafts, versions and published output intact.
+
+1. Close editor tabs and gracefully stop **every app instance** before changing
+   rows. Confirm the final flush succeeded and back up the database. A separate
+   command cannot evict a running relay's in-memory copies, which can write stale
+   data back.
+2. Apply and verify the migration. Choose document IDs using the branch and
+   logical row ID. For editor-owned cells and slugs in `data_rows`, use the
+   document for the corresponding table.
+
+   | Changed data | Document ID |
+   | --- | --- |
+   | `site.name` or `site.settings_json`, including style rules and files | `site:<branch>` |
+   | `pages` | `page:<branch>:<logicalId>` |
+   | `components` | `component:<branch>:<logicalId>` |
+   | `layouts` | `layout:<branch>:<logicalId>` |
+
+   Keep the page `slug` column and `cells_json.slug` consistent. Include the
+   site document when row membership changes because it owns the roster.
+3. Set `DATABASE_URL` explicitly to the migrated database and run
+   `bun run collab:reset <docId>...`. With Postgres still running, use the same
+   Compose configuration as the app, for example
+
+   ```sh
+   docker compose -f compose.prod.yml run --rm --no-deps app bun run collab:reset site:main page:main:abc
+   ```
+
+   Prefer explicit IDs. Reset discards any state present only in the selected
+   blobs, including undo tombstones. To clear **every branch**, use
+   `bun run collab:reset --all` with no other arguments. The command prints
+   how many stored documents it removed and names every requested ID that had
+   none, so a mistyped ID is visible. Missing blobs are harmless, so you can
+   repeat the command. A SQLite URL must point at an existing database file;
+   the command never creates one.
+4. On failure, keep the app stopped until the reset succeeds. After success,
+   restart, reopen the editor, verify the imported values and republish as needed.
+
 ## Cookbook
 
 ### Adding a new migration
