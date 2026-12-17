@@ -85,6 +85,10 @@ Used to render the **currently-published** page (vs. the in-progress draft on th
 
 A published page tree (`{ nodes, rootNodeId }`), stored once per distinct content and keyed by `hash` (`contentHash`, sha256 of canonical JSON). A site publish writes a version for every page, changed or not, so an unchanged page shares one tree across all its versions. Written by `storePageTree` (`server/repositories/data/versions.ts`) from `persistSitePublish` and bundle import; read back through `parseStoredPageTree`. Version history restores a page from here; a version without `page_tree_hash` falls back to the page inside its site snapshot, and one with neither cannot be restored.
 
+### `data_attachments` and `data_row_attachments`
+
+Private files that belong to a row, today only the uploads of a CMS form submission. `data_attachments` holds the immutable bytes and metadata (`name`, `filename`, `mime_type`, `size_bytes`, `content_bytes`), owned by a logical row id (`owner_row_id`). `data_row_attachments` links an attachment to each branch copy of that row and cascades with it. A trigger deletes the bytes once no copy of the owning row is left. They are never part of `cells_json`, never public, and are read only through `server/repositories/rowAttachments.ts`. Added by migration `050_private_row_attachments`. Feature doc: [`cms-native-forms.md`](cms-native-forms.md) → "Private file attachments".
+
 ---
 
 ## Five kinds
