@@ -35,11 +35,17 @@ export const NON_VISION_USER_IMAGE_OMITTED =
  * persister keeps only `{ ok }` for successes, so without this marker drivers
  * would serialise the result as a bare `{"ok":true}` and the model would read
  * its earlier reads as empty, retracting findings it actually had.
+ *
+ * The note is a prompt, read once per replayed call. It lands on every
+ * successful call, writes included, so it must not say "call the tool again":
+ * repeating `site_insert_html` to see its output would insert twice. It says
+ * the call succeeded, that the output is gone rather than empty, that it must
+ * not be guessed, and that fresh data comes from a read.
  */
 export const OMITTED_TOOL_RESULT_DATA = {
   ok: true,
   omitted: true,
-  note: 'Output of this earlier tool call was removed from history to save context; call the tool again if you need the data.',
+  note: 'This earlier call succeeded and you saw its full output when it ran, but the output is not kept in conversation history. Do not guess what it returned. If you need the data now, read the current state again with a read tool; do not repeat a call that changed something just to see its output.',
 } as const
 
 /**
