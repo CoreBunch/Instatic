@@ -237,10 +237,12 @@ handlePublishRoute / publishDataRow
     │
     ├─→ load the row (with draft cells)
     ├─→ insert into data_row_versions with current cells + version_number = next
-    ├─→ update row: status = 'published', published_at = now, published_by_user_id, etc.
+    ├─→ update row: status = 'published', published_at = explicit date, else the row's own, else now; published_by_user_id, etc.
     ├─→ if dependent pages reference this row (loops / queries), republish them
     └─→ emit publish.after hook
 ```
+
+The version row and `data_rows` carry the same `published_at`. A re-publish keeps the date the row already has, so a correction does not move an entry to today; see [content-workspace.md](content-workspace.md) → "Publish dates" for the rules and the endpoint that sets it.
 
 The published `SiteDocument` is stored ONCE per full publish in `site_snapshots` (with a content hash used by the publish-status check); each page's `data_row_versions` row references it via `site_snapshot_id`, carries its page-scoped `runtime_assets_json`, and points at its tree in `page_trees` via `page_tree_hash`. Readers reassemble the `PublishedPageSnapshot` from the join — that snapshot is the canonical audit record. Each full publish prunes the snapshots no page row's active version references (`pruneUnreferencedSiteSnapshots`); superseded version rows keep their history with `site_snapshot_id` set to null, and their tree stays in `page_trees`. Before the publish transaction, `backfillVersionPageTrees` copies the tree out of the snapshot for any version written before `page_trees` existed, so pruning never takes a restorable version's content with it. After it's written, the publisher routes through the three-layer pipeline:
 

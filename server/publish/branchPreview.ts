@@ -274,6 +274,7 @@ export async function renderBranchPreview(
       html: rendered.html,
       pageId: merged.id,
       slug: merged.slug,
+      path: url.pathname,
       siteId: site.id,
       moduleScripts: resolveModuleScripts(rendered.jsModuleIds, moduleJsMap),
     },

@@ -57,6 +57,8 @@ function actionVerb(action: string): string {
       return 'unscheduled'
     case 'data.row.status':
       return 'changed status of'
+    case 'data.row.publishedAt':
+      return 'changed publish date of'
     case 'data.row.move':
       return 'moved'
     case 'data.author.assign':
@@ -99,6 +101,10 @@ function actionVerb(action: string): string {
       return 'added a member sign-in app'
     case 'member.app.delete':
       return 'removed a member sign-in app'
+    case 'user.invite':
+      return 'invited user'
+    case 'user.invite.accept':
+      return 'accepted an admin invitation'
     case 'user.create':
       return 'added user'
     case 'user.update':

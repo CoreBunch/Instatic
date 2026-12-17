@@ -11,7 +11,28 @@ import {
   generateFrameworkUtilityClasses,
 } from '@core/framework'
 import { classKindSelector, type StyleRule } from '@core/page-tree'
-import { treeShakeStyleRulesBySignature, type RenderResolvedMedia } from '@core/publisher'
+import { PUBLISHER_LAYERED_RESET_CSS, treeShakeStyleRulesBySignature, type RenderResolvedMedia } from '@core/publisher'
+import { generateFrameworkColorUtilityClasses } from '@core/framework'
+
+const layerColors = {
+  tokens: [
+    {
+      id: 'primary-token',
+      category: 'Brand',
+      slug: 'primary',
+      lightValue: 'hsla(238, 100%, 62%, 1)',
+      darkValue: 'hsla(238, 100%, 42%, 1)',
+      darkModeEnabled: false,
+      generateUtilities: { text: true, background: false, border: false, fill: false },
+      generateTransparent: false,
+      generateShades: { enabled: false, count: 0 },
+      generateTints: { enabled: false, count: 0 },
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ],
+}
 
 function makeClass(
   id: string,
@@ -93,6 +114,56 @@ describe('generateCanvasClassCSS', () => {
     expect(css).toContain(':where(body)')
     // Body color isn't pinned — UA default applies until user CSS overrides.
     expect(css).not.toMatch(/\[data-breakpoint-id\][^{]*\{[^}]*color:\s*#000/)
+  })
+
+  /**
+   * Cascade layers. Everything this builder returns is wrapped in
+   * `@layer user-authored` by ClassStyleInjector, and imported stylesheets land
+   * in that same layer via UserStylesheetInjector. Rules sitting DIRECTLY in
+   * `user-authored` outrank rules in its nested sublayers, so an unlayered
+   * reset here beat every rule of an imported Tailwind sheet (whose output is
+   * entirely layered, nested one level deeper once wrapped). The canvas then
+   * previewed CMS defaults — `:where(body) { font-family: system-ui }` winning
+   * over the site's own font — while the published page rendered correctly.
+   */
+  it('declares the baseline layer order before populating either layer', () => {
+    const css = generateCanvasClassCSS({}, [])
+    const order = css.indexOf('@layer instatic-reset, instatic-framework;')
+    expect(order).toBe(0)
+    expect(order).toBeLessThan(css.indexOf('@layer instatic-reset {'))
+  })
+
+  it('wraps the publisher reset inside the reset layer', () => {
+    const css = generateCanvasClassCSS({}, [])
+    const layerStart = css.indexOf('@layer instatic-reset {')
+    expect(layerStart).toBeGreaterThan(-1)
+    // The reset's rules must sit inside the layer block, not beside it.
+    expect(css.indexOf(':where(body)')).toBeGreaterThan(layerStart)
+  })
+
+  it('leaves author class CSS unlayered so it still wins', () => {
+    const css = generateCanvasClassCSS({ hero: makeClass('hero', { color: 'red' }) }, [])
+    const ruleAt = css.search(/\.hero\b/)
+    expect(ruleAt).toBeGreaterThan(-1)
+    // Nothing re-opens a baseline layer after the class rules begin.
+    expect(css.slice(ruleAt)).not.toContain('@layer instatic-')
+  })
+
+  it('starts with the same layered reset a published page ships', () => {
+    // One definition for both surfaces: if they drift, the preview lies.
+    expect(generateCanvasClassCSS({}, []).startsWith(PUBLISHER_LAYERED_RESET_CSS)).toBe(true)
+  })
+
+  it('layers framework tokens but not the utility classes an author applies', () => {
+    const utilities = generateFrameworkColorUtilityClasses(layerColors)
+    const css = generateCanvasClassCSS(utilities, [], [], layerColors)
+    const layerStart = css.indexOf('@layer instatic-framework {')
+    const layerEnd = css.indexOf('\n}\n', layerStart)
+    expect(layerStart).toBeGreaterThan(-1)
+    expect(css.slice(layerStart, layerEnd)).toContain('--primary:')
+    const utilityAt = css.indexOf('.text-primary')
+    expect(utilityAt).toBeGreaterThan(layerEnd)
+    expect(css.slice(layerEnd)).not.toContain('@layer')
   })
 
   it('uses the viewport context media query for canvas breakpoint styles', () => {
