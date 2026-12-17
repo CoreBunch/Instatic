@@ -38,6 +38,7 @@ import { BulletlistSolidIcon } from 'pixel-art-icons/icons/bulletlist-solid'
 import { TextStartTIcon } from 'pixel-art-icons/icons/text-start-t'
 import { TextPlusIcon } from 'pixel-art-icons/icons/text-plus'
 import { MinusIcon } from 'pixel-art-icons/icons/minus'
+import { normalizeLinkInput } from '@content/utils/linkInput'
 import styles from './BodyBubbleMenu.module.css'
 
 interface BodyBubbleMenuProps {
@@ -330,12 +331,12 @@ export function BodyBubbleMenu({ editor, iframeEl }: BodyBubbleMenuProps) {
               editor.chain().focus().unsetLink().run()
               setLinkDraft(null)
             }}
-            onSubmit={(href) => {
-              const trimmed = href.trim()
-              if (!trimmed) {
+            onSubmit={(input) => {
+              const href = normalizeLinkInput(input)
+              if (!href) {
                 editor.chain().focus().unsetLink().run()
               } else {
-                editor.chain().focus().extendMarkRange('link').setLink({ href: trimmed }).run()
+                editor.chain().focus().extendMarkRange('link').setLink({ href }).run()
               }
               setLinkDraft(null)
             }}

@@ -382,7 +382,12 @@ function pushInline(out: JSONNode[], token: Token, marks: JSONMark[]): void {
     }
     case 'link': {
       const link = token as Tokens.Link
-      const linkMark: JSONMark = { type: 'link', attrs: { href: link.href } }
+      // The title is only set when the markdown has one, so a link without
+      // a title keeps the same attrs it always had.
+      const linkMark: JSONMark = {
+        type: 'link',
+        attrs: link.title ? { href: link.href, title: link.title } : { href: link.href },
+      }
       pushInlineGroup(out, link.tokens ?? [], addMark(marks, linkMark))
       return
     }

@@ -29,7 +29,7 @@
  */
 
 import DOMPurify, { type Config } from 'dompurify'
-import { normalizeUrlForParsing, urlScheme } from '@core/html-sanitize'
+import { isExternalHttpUrl, normalizeUrlForParsing, urlScheme } from '@core/html-sanitize'
 
 type DOMPurifyHookNode = {
   tagName?: string
@@ -49,6 +49,12 @@ export type SanitizerConfig = Config & {
   _plainText?: true
   /** Drop `<img src>` that is not absolute http(s) and stamp the rest no-referrer + lazy. */
   _externalImagesOnly?: true
+  /**
+   * Open only links that leave the site in a new tab. Without it every link
+   * does, which suits admin surfaces and email, where following a link in
+   * place would replace the admin or has no place to go.
+   */
+  _newTabForExternalLinksOnly?: true
 }
 
 export type DOMPurifyRuntime = {
@@ -67,7 +73,9 @@ const hookedPurifiers = new WeakSet<object>()
 
 /**
  * Attribute post-pass, installed once per purifier: every link opens in a new
- * tab with `noopener`. Images (only in profiles that allow `<img>`) accept
+ * tab with `noopener`, or, for profiles that opt in
+ * (`_newTabForExternalLinksOnly`), only the links that leave the site, while
+ * a `target` the markup set itself is kept. Images (only in profiles that allow `<img>`) accept
  * http(s) or same-origin relative paths; profiles that opt in
  * (`_externalImagesOnly`) keep only absolute http(s) images, stamped
  * no-referrer + lazy. DOMPurify admits
@@ -78,8 +86,15 @@ function installAttributeHook(purifier: DOMPurifyRuntime): DOMPurifyRuntime {
   if (!hookedPurifiers.has(purifier) && typeof purifier.addHook === 'function') {
     purifier.addHook('afterSanitizeAttributes', (node, _hookEvent, config) => {
       if (node.tagName === 'A') {
-        node.setAttribute?.('target', '_blank')
-        node.setAttribute?.('rel', 'noopener noreferrer')
+        const everyLink = !config._newTabForExternalLinksOnly
+        if (everyLink || isExternalHttpUrl(node.getAttribute?.('href') ?? '')) {
+          node.setAttribute?.('target', '_blank')
+        }
+        // A target the markup set itself is kept. Any target can open another
+        // browsing context, so each one gets the same guard.
+        if (node.getAttribute?.('target')) {
+          node.setAttribute?.('rel', 'noopener noreferrer')
+        }
       }
       if (node.tagName === 'IMG') {
         const src = node.getAttribute?.('src') ?? ''
@@ -199,6 +214,8 @@ const RICHTEXT_CONFIG: Config = {
  * outputs, module placeholders). The attribute hook keeps an `<img src>` only
  * when it is absolute http(s) or a same-origin relative path, so `data:`,
  * `javascript:`, protocol-relative and backslash forms lose their `src`.
+ * Links follow the visitor's expectations for a site: only a link to another
+ * site opens in a new tab (`_newTabForExternalLinksOnly`).
  * Never use this profile for admin-only renderers of untrusted text (the AI
  * chat), where a remote image is an exfiltration channel.
  */
@@ -209,6 +226,7 @@ export const RICHTEXT_CONTENT_CONFIG: SanitizerConfig = {
     ...(RICHTEXT_CONFIG.ALLOWED_ATTR ?? []),
     'src', 'alt', 'title', 'width', 'height', 'loading', 'decoding',
   ],
+  _newTabForExternalLinksOnly: true,
 }
 
 /**
