@@ -31,6 +31,7 @@ const AuditActionSchema = Type.Union([
   Type.Literal('data.row.publish'),
   Type.Literal('data.row.schedule'),
   Type.Literal('data.row.schedule.cancel'),
+  Type.Literal('data.row.publishedAt'),
   Type.Literal('data.row.status'),
   Type.Literal('data.row.move'),
   Type.Literal('data.author.assign'),
