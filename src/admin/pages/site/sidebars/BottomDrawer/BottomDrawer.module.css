@@ -1,0 +1,89 @@
+.drawer {
+  position: relative;
+  display: flex;
+  flex: 0 0 var(--bottom-drawer-height);
+  flex-direction: column;
+  min-height: 0;
+  /* A short window keeps part of the canvas visible above the drawer. */
+  max-height: 70%;
+  padding-top: var(--space-m);
+  background: var(--bg-body);
+}
+
+.panels {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow-x: auto;
+}
+
+/* Panels share the width by weight; below their minimum the row scrolls. */
+.panel {
+  flex: var(--panel-weight) 0 0;
+  min-width: 120px;
+  min-height: 0;
+}
+
+@media (max-width: 760px) {
+  .panel {
+    min-width: 240px;
+  }
+}
+
+/* A hairline between two panels, with a wider grab area. */
+.divider {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 1px;
+  background: var(--divider);
+  cursor: ew-resize;
+  outline: none;
+  touch-action: none;
+}
+
+.divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+
+.divider:hover,
+.divider:focus-visible {
+  background: var(--overlay);
+}
+
+/* The gap above the panels, with a small grip in the middle. */
+.handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--space-m);
+  cursor: ns-resize;
+  outline: none;
+  touch-action: none;
+}
+
+.handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 36px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--overlay-10);
+  transform: translate(-50%, -50%);
+  transition: background-color 120ms ease;
+}
+
+.handle:hover::after,
+.handle:focus-visible::after {
+  background: var(--overlay);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .handle::after {
+    transition: none;
+  }
+}

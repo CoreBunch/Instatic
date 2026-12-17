@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type CSSProperties } from 'react'
+import { useEffect, useEffectEvent, useSyncExternalStore, type CSSProperties } from 'react'
 import { useEditorStore } from '@site/store/store'
 import type { LeftSidebarPanelId } from '@site/store/slices/uiSlice'
 import type { IconComponent } from 'pixel-art-icons/types'
@@ -13,6 +13,7 @@ import { getErrorMessage } from '@core/utils/errorMessage'
 import { cn } from '@ui/cn'
 import { assignRailAccents, railTintVar, type RailAccent } from '@ui/railAccent'
 import { pluginRuntime } from '@core/plugins/runtime'
+import { subscribePanelReveal } from '@core/plugins/panelReveal'
 import { resolvePluginPanelIcon } from './pluginPanelIcons'
 import styles from './PanelRail.module.css'
 
@@ -104,11 +105,13 @@ export function PanelRail({
   const leftPanelModes = useEditorStore((s) => s.leftPanelModes)
   const activePluginPanelId = useEditorStore((s) => s.activePluginPanelId)
   const pluginPanelMode = useEditorStore((s) => s.pluginPanelMode)
+  const openBottomPanelIds = useEditorStore((s) => s.openBottomPanelIds)
 
   const toggleLeftSidebarPanel = useEditorStore((s) => s.toggleLeftSidebarPanel)
   const setLeftSidebarPanel = useEditorStore((s) => s.setLeftSidebarPanel)
   const toggleActivePluginPanel = useEditorStore((s) => s.toggleActivePluginPanel)
   const setActivePluginPanel = useEditorStore((s) => s.setActivePluginPanel)
+  const setBottomPanelOpen = useEditorStore((s) => s.setBottomPanelOpen)
   const setPropertiesPanel = useEditorStore((s) => s.setPropertiesPanel)
 
   // Subscribe to the plugin runtime so newly-registered panels appear in the
@@ -155,6 +158,16 @@ export function PanelRail({
     setActivePluginPanel(panelId)
   }
 
+  // A plugin asked for one of its own panels (`editor.panels.reveal`).
+  const handlePanelReveal = useEffectEvent((panelId: string) => {
+    const panel = pluginRuntime.getPanel(panelId)
+    if (!panel || !editable) return
+    if (panel.placement === 'bottom') setBottomPanelOpen(panelId, true)
+    else if (railOnly) revealPluginPanel(panelId)
+    else setActivePluginPanel(panelId)
+  })
+  useEffect(() => subscribePanelReveal((panelId) => handlePanelReveal(panelId)), [])
+
   function toRailItem(item: PrimaryRailItem, accent: RailAccent): RailItem {
     return {
       ...item,
@@ -200,23 +213,32 @@ export function PanelRail({
     (panel) => 'accent' in panel ? panel.accent : undefined,
   )
   const pluginItems: RailItem[] = editable
-    ? pluginPanels.map((panel, index) => ({
-        id: `plugin:${panel.id}`,
-        label: panel.label,
-        icon: resolvePluginPanelIcon(panel.iconName),
-        iconName: panel.iconName,
-        accent: pluginAccents[index] ?? 'mint',
-        open: activePluginPanelId === panel.id && !railOnly,
-        detached: activePluginPanelId === panel.id && pluginPanelMode === 'floating',
-        onToggle: () => {
-          if (railOnly) {
-            revealPluginPanel(panel.id)
-            return
-          }
-          toggleActivePluginPanel(panel.id)
-        },
-        shortcutLabel: panel.shortcutLabel,
-      }))
+    ? pluginPanels.map((panel, index) => {
+        const item = {
+          id: `plugin:${panel.id}`,
+          label: panel.label,
+          icon: resolvePluginPanelIcon(panel.iconName),
+          iconName: panel.iconName,
+          accent: pluginAccents[index] ?? 'mint',
+          shortcutLabel: panel.shortcutLabel,
+        }
+        if (panel.placement === 'bottom') {
+          const open = openBottomPanelIds.includes(panel.id)
+          return { ...item, open, onToggle: () => setBottomPanelOpen(panel.id, !open) }
+        }
+        return {
+          ...item,
+          open: activePluginPanelId === panel.id && !railOnly,
+          detached: activePluginPanelId === panel.id && pluginPanelMode === 'floating',
+          onToggle: () => {
+            if (railOnly) {
+              revealPluginPanel(panel.id)
+              return
+            }
+            toggleActivePluginPanel(panel.id)
+          },
+        }
+      })
     : []
 
   for (const [index, command] of dockCommands.entries()) {

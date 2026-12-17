@@ -15,6 +15,7 @@ import { useBindPluginFragmentsApi } from '@admin/modals/InsertFragment/useBindP
 import { LayoutNameDialog } from '@admin/pages/site/dialogs/LayoutNameDialog'
 import { PropertiesPanel } from '@admin/pages/site/panels/PropertiesPanel'
 import { LeftSidebar } from '@admin/pages/site/sidebars/LeftSidebar'
+import { BottomDrawer } from '@admin/pages/site/sidebars/BottomDrawer'
 import { RuntimeDiagnosticsContext } from '@site/diagnostics'
 import { summarizeRuntimeDiagnostics } from '@core/site-runtime'
 import { RightSidebar } from '@admin/pages/site/sidebars/RightSidebar'
@@ -110,7 +111,7 @@ export function AdminCanvasEditorBody({
             railOnly={hasRightSidebar && narrowChrome && !phone}
           />
           <div
-            className={cn(styles.canvasStage, hasRightSidebar && styles.canvasStageRightSidebarOpen)}
+            className={cn(styles.canvasStage, styles.canvasStageStacked, hasRightSidebar && styles.canvasStageRightSidebarOpen)}
             data-right-sidebar-expanded={hasRightSidebar ? 'true' : 'false'}
           >
             <div className={styles.canvasContent} key="site">
@@ -123,6 +124,7 @@ export function AdminCanvasEditorBody({
               {/* Properties can be unpinned into the floating draggable overlay. */}
               {canSaveSite && !docked && <PropertiesPanel variant="floating" />}
             </div>
+            {canEditDraftSite && <BottomDrawer />}
           </div>
           <RightSidebar
             docked={canSaveSite && docked}

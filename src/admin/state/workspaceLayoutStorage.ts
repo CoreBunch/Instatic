@@ -97,6 +97,12 @@ export interface StoredWorkspaceLayout {
   leftPanelModes?: Record<string, PanelMode>
   /** Built-in left-rail panels that are open, including floating panels. */
   openLeftPanels?: string[]
+  /** Plugin panels open in the bottom drawer, by panel id (site only). */
+  openBottomPanels?: string[]
+  /** Bottom drawer pixel height (site only). */
+  bottomHeight?: number
+  /** Bottom drawer panels' shares of its width, by panel id (site only). */
+  bottomPanelWeights?: Record<string, number>
 }
 
 interface StoredEditorLayout {
@@ -149,6 +155,9 @@ const StoredWorkspaceLayoutSchema = Type.Object(
     propertiesPanelMode: Type.Optional(Type.String()),
     leftPanelModes: Type.Optional(Type.Record(Type.String(), Type.String())),
     openLeftPanels: Type.Optional(Type.Array(Type.String())),
+    openBottomPanels: Type.Optional(Type.Array(Type.String())),
+    bottomHeight: Type.Optional(Type.Number()),
+    bottomPanelWeights: Type.Optional(Type.Record(Type.String(), Type.Number({ exclusiveMinimum: 0 }))),
   },
   { additionalProperties: true },
 )

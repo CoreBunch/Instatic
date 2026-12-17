@@ -10,8 +10,10 @@
  *      error boundary swallows render-time crashes
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { DndContext } from '@dnd-kit/core'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { PluginEditorPanel } from '@site/panels/PluginEditorPanel'
+import { LeftSidebar } from '@site/sidebars/LeftSidebar'
 import { useEditorStore } from '@site/store/store'
 import {
   activateEditorPlugin,
@@ -76,6 +78,13 @@ describe('definePluginPanel SDK builder', () => {
       iconName: 'box',
       component: NoopPanel,
     })).toThrow(/lowercase/)
+  })
+
+  it('keeps a known placement and rejects an unknown one', () => {
+    const config = { id: 'acme.x.panel', label: 'X', iconName: 'box', component: NoopPanel }
+    expect(definePluginPanel({ ...config, placement: 'bottom' }).placement).toBe('bottom')
+    // @ts-expect-error — what an untyped plugin could pass
+    expect(() => definePluginPanel({ ...config, placement: 'top' })).toThrow(/unknown placement "top"/)
   })
 
   it('rejects empty iconName', () => {
@@ -203,7 +212,7 @@ describe('PluginEditorPanel host mount', () => {
       component: HelloPanel,
     })
 
-    render(<PluginEditorPanel panelId="acme.workflow.review" />)
+    render(<PluginEditorPanel panelId="acme.workflow.review" onClose={() => {}} />)
 
     // Host-rendered PanelHeader owns the title and close button.
     expect(screen.getByText('Review')).toBeDefined()
@@ -214,26 +223,60 @@ describe('PluginEditorPanel host mount', () => {
     expect(screen.getByText('Hello from plugin')).toBeDefined()
   })
 
-  it('clicking the host-rendered close button clears activePluginPanelId', () => {
+  it('renders the headerComponent between the title and the close button', () => {
+    pluginRuntime.registerPanel(baseManifest, definePluginPanel({
+      id: 'acme.workflow.review',
+      label: 'Review',
+      iconName: 'box-stack',
+      component: NoopPanel,
+      headerComponent: () => <button type="button">.card</button>,
+    }))
+
+    render(<PluginEditorPanel panelId="acme.workflow.review" onClose={() => {}} />)
+
+    const header = screen.getByRole('toolbar', { name: 'Review panel header' })
+    expect(header.textContent).toBe('Review.card')
+    expect([...header.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent))
+      .toEqual(['.card', 'Close Review panel'])
+  })
+
+  it('keeps the panel usable when the headerComponent throws', () => {
+    pluginRuntime.registerPanel(baseManifest, {
+      id: 'acme.workflow.review',
+      label: 'Review',
+      iconName: 'box-stack',
+      component: () => <p>Panel body</p>,
+      headerComponent: () => { throw new Error('boom') },
+    })
+    const originalConsoleError = console.error
+    console.error = () => {}
+    try {
+      render(<PluginEditorPanel panelId="acme.workflow.review" onClose={() => {}} />)
+    } finally {
+      console.error = originalConsoleError
+    }
+
+    expect(screen.getByText('Panel body')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Close Review panel' })).toBeDefined()
+  })
+
+  it('closes a left panel from the host-rendered close button', () => {
     pluginRuntime.registerPanel(baseManifest, {
       id: 'acme.workflow.review',
       label: 'Review',
       iconName: 'box-stack',
       component: NoopPanel,
     })
-    // Mount with the panel open in the store — close button should clear it.
-    const { setActivePluginPanel } = useEditorStore.getState()
-    setActivePluginPanel('acme.workflow.review')
-    expect(useEditorStore.getState().activePluginPanelId).toBe('acme.workflow.review')
+    useEditorStore.getState().setActivePluginPanel('acme.workflow.review')
 
-    render(<PluginEditorPanel panelId="acme.workflow.review" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Close Review panel' }))
+    render(<DndContext><LeftSidebar /></DndContext>)
+    fireEvent.click(screen.getByTestId('panel-close-plugin-acme.workflow.review'))
 
     expect(useEditorStore.getState().activePluginPanelId).toBeNull()
   })
 
   it('shows the unavailable fallback when the panel id is not registered', () => {
-    render(<PluginEditorPanel panelId="acme.missing.panel" />)
+    render(<PluginEditorPanel panelId="acme.missing.panel" onClose={() => {}} />)
     expect(screen.getByText(/not currently registered/)).toBeDefined()
   })
 })

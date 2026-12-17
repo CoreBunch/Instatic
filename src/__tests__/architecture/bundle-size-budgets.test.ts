@@ -134,7 +134,9 @@ const BUDGETS: ChunkBudget[] = [
   },
   {
     prefix: 'AdminCanvasEditorBody-',
-    maxBytes: 780_000,
+    // Raised from 780 KB for the bottom drawer (~+6 KB raw): it mounts with the
+    // canvas, so its host chrome belongs to the editor body.
+    maxBytes: 790_000,
     rationale:
       'post-paint Site editor body (canvas + panels + modules + publisher). ' +
       'Current ~724 KB raw / ~228 KB gzipped after moving Import HTML behind ' +

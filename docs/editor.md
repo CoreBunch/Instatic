@@ -278,7 +278,7 @@ src/admin/pages/site/
 │   └── clipboard/              ← copy/cut/paste serializers
 │
 ├── canvas/                     ← canvas rendering (see below)
-├── sidebars/                   ← LeftSidebar, RightSidebar, PanelRail
+├── sidebars/                   ← LeftSidebar, RightSidebar, BottomDrawer, PanelRail
 ├── panels/                     ← per-panel implementations (DomPanel, PropertiesPanel, ...)
 ├── property-controls/          ← right-panel form controls
 ├── module-picker/              ← module inserter modal + compact context-menu picker
@@ -339,6 +339,7 @@ The store is composed of **14 slices**, each created by a factory in `store/slic
 | `selectionSlice`       | `selectedNodeId`, `hoveredNodeId`                                          |
 | `canvasSlice`          | Zoom, pan, `activeBreakpointId`, `activeConditionId`, `canvasMode` ('select'|'pan'|'insert'), `canvasView` ('design'|'live'), `runScripts` |
 | `uiSlice`              | Site editor panel visibility, unsaved-changes flag, insert picker, `componentizeEditorRequest` |
+| `bottomDrawerSlice`    | Plugin panels open in the bottom drawer, its height and how they share its width |
 | `classSlice`           | Style-rule CRUD, node ↔ class assignment, ambient selector creation         |
 | `filesSlice`           | `SiteFile` CRUD                                                            |
 | `visualComponentsSlice`| Visual Component CRUD                                                      |
@@ -533,7 +534,7 @@ Canvas-internal values are not CSS tokens — they are raw integers intentionall
 
 ### Panel rail
 
-42px-wide vertical strip on the far left. A short divider separates installed plugin panels from the built-in panels when both groups are present. Primary navigation panels sit in the top group; global workspace actions such as the AI assistant are pinned to the bottom group. Each button gets an automatic rail tint from its full panel identity, with repeats avoided inside the visible rail group, and opens a panel in the left sidebar. Implementation: `src/admin/pages/site/sidebars/PanelRail/PanelRail.module.css`.
+42px-wide vertical strip on the far left. A short divider separates installed plugin panels from the built-in panels when both groups are present. Primary navigation panels sit in the top group; global workspace actions such as the AI assistant are pinned to the bottom group. Each button gets an automatic rail tint from its full panel identity, with repeats avoided inside the visible rail group, and opens a panel in the left sidebar, or in the [bottom drawer](#bottom-drawer) for plugin panels placed there. Implementation: `src/admin/pages/site/sidebars/PanelRail/PanelRail.module.css`.
 
 In portrait viewports up to 760px wide, the Site, Content, Data and Media workspaces place the docked rail panel below the canvas. Closing it gives the canvas the full workspace height. Returning to a wider viewport restores the saved sidebar width.
 
@@ -574,6 +575,19 @@ the shared floating tier at 90. The AI Assistant is docked by default and uses
 the same per-panel contract as Explorer, Framework, Selectors, and Dependencies.
 Properties follows the equivalent independent floating-window interaction
 contract on the right.
+
+### Bottom drawer
+
+`src/admin/pages/site/sidebars/BottomDrawer/BottomDrawer.tsx`. Plugin panels
+registered with `placement: 'bottom'` open side by side below the canvas. Their
+rail buttons open and close them one by one, without touching the left sidebar;
+with none open the drawer is not rendered and the canvas keeps its full height.
+Changing the selection never opens or closes it, so the canvas doesn't move
+under the pointer. Drag the top edge (or use the arrow keys on it) to resize the drawer, and the
+line between two panels to give one more room than the other; double-click the
+line to share the space equally again. The open panels (`openBottomPanelIds`),
+height (`bottomDrawerHeight`) and width shares (`bottomPanelWeights`, flex
+weights) live in `bottomDrawerSlice` and persist with the site layout.
 
 ### Right sidebar (`RightSidebar`)
 
