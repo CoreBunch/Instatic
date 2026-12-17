@@ -233,3 +233,76 @@ describe('canvas outlet body sanitisation (GHSA-7vxr)', () => {
     expect(html).toContain('link')
   })
 })
+
+describe('entry body tables and dividers', () => {
+  const body = [
+    'Intro paragraph.',
+    '---',
+    ['| Name | Qty | Price |', '| :--- | :---: | ---: |', '| Apple | 1 | 2.50 |', '| Pear | 3 | 4.00 |'].join('\n'),
+    'Outro paragraph.',
+  ].join('\n\n')
+
+  it('publishes a divider and a table with its header row, body rows and column alignment', () => {
+    const html = publishedBody(body).replace(/\n/g, '')
+    expect(html).toBe(
+      '<p>Intro paragraph.</p>'
+      + '<hr>'
+      + '<table>'
+      + '<thead><tr><th align="left">Name</th><th align="center">Qty</th><th align="right">Price</th></tr></thead>'
+      + '<tbody>'
+      + '<tr><td align="left">Apple</td><td align="center">1</td><td align="right">2.50</td></tr>'
+      + '<tr><td align="left">Pear</td><td align="center">3</td><td align="right">4.00</td></tr>'
+      + '</tbody>'
+      + '</table>'
+      + '<p>Outro paragraph.</p>',
+    )
+  })
+
+  it('publishes the table the editor saves, which has no column alignment', () => {
+    const saved = proseMirrorDocToMarkdown(markdownToProseMirrorDoc(body))
+    const html = publishedBody(saved).replace(/\n/g, '')
+    expect(html).toContain('<hr>')
+    expect(html).toContain('<thead><tr><th>Name</th><th>Qty</th><th>Price</th></tr></thead>')
+    expect(html).toContain('<tr><td>Pear</td><td>3</td><td>4.00</td></tr>')
+  })
+
+  it('shows the same table and divider on the editor canvas as on the published page', () => {
+    const resolved = resolveDynamicProps({ html: '' }, effectiveNodeBindings({ moduleId: 'base.outlet' }), {
+      entryStack: [entry(body)],
+    })
+    expect(String(resolved.html)).toContain('<table>')
+    expect(String(resolved.html)).toBe(publishedBody(body))
+  })
+
+  it('publishes a raw HTML table with spanning cells and a raw divider', () => {
+    const html = publishedBody(
+      '<table><caption>Totals</caption><thead><tr><th scope="col" colspan="2">Item</th></tr></thead>'
+      + '<tbody><tr><td rowspan="2">A</td><td>B</td></tr></tbody><tfoot><tr><td colspan="2">Sum</td></tr></tfoot></table>\n\n<hr>',
+    )
+    expect(html).toContain('<caption>Totals</caption>')
+    expect(html).toContain('<th scope="col" colspan="2">Item</th>')
+    expect(html).toContain('<td rowspan="2">A</td>')
+    expect(html).toContain('<tfoot><tr><td colspan="2">Sum</td></tr></tfoot>')
+    expect(html).toContain('<hr>')
+  })
+
+  it('strips hostile markup from a table on the canvas and on the published page', () => {
+    const hostile = '<table background="javascript:alert(1)" style="position:fixed"><tbody><tr>'
+      + '<td onclick="alert(2)" style="background:url(//evil.example/x)">cell<script>alert(3)</script>'
+      + '<a href="javascript:alert(4)">link</a></td></tr></tbody></table>'
+    const resolved = resolveDynamicProps({ html: '' }, effectiveNodeBindings({ moduleId: 'base.outlet' }), {
+      entryStack: [entry(hostile)],
+    })
+    for (const html of [String(resolved.html), publishedBody(hostile)]) {
+      expect(html).toContain('<td>cell<a>link</a></td>')
+      expect(html).not.toMatch(/onclick|style=|background|javascript:|<script|alert\(|evil\.example/)
+    }
+  })
+
+  it('does not publish a video from the body', () => {
+    const html = publishedBody('Before.\n\n@[video](/uploads/clip.mp4)\n\n<video controls src="/uploads/raw.mp4"></video>\n\nAfter.')
+    expect(html).not.toMatch(/<video|clip\.mp4|raw\.mp4/)
+    expect(html).toContain('Before.')
+    expect(html).toContain('After.')
+  })
+})
