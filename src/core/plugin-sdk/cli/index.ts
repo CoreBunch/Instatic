@@ -10,7 +10,7 @@
  *   bun run instatic-plugin <cmd>
  *
  * Inside the Instatic checkout that is the root `instatic-plugin` script. In
- * a project that installed `@instatic/plugin-sdk` it is the package's bin.
+ * a project that installed `@instatic-cms/plugin-sdk` it is the package's bin.
  * Either way `bun run` only runs what is already there. `bunx
  * instatic-plugin` is never the documented form: with no local install it
  * would download whatever the registry serves under that name.

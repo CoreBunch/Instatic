@@ -24,7 +24,7 @@ A plugin is a zip package containing a `plugin.json` manifest and one or more bu
 |--------------------------------|-------------------------------------------|
 | SDK (author-facing API surface)| `src/core/plugin-sdk/`                    |
 | `instatic-plugin` CLI                | `src/core/plugin-sdk/cli/`                |
-| `@instatic/plugin-sdk` package build | `scripts/lib/pluginSdkPackage.ts`   |
+| `@instatic-cms/plugin-sdk` package build | `scripts/lib/pluginSdkPackage.ts`   |
 | Manifest schema + parser       | `src/core/plugins/manifest.ts`            |
 | Admin-page route helpers       | `src/core/plugins/manifestAdminPages.ts`  |
 | Host-side plugin runtime       | `src/core/plugins/`                       |
@@ -333,7 +333,7 @@ That trust level is gated by one permission: **`editor.code`** (risk: dangerous)
 - `adminPages[].content.assetPath` is pinned to the plugin's own `/uploads/plugins/{id}/{version}` subtree so a manifest can't point the dynamic import at foreign code.
 - The install review dialog (always shown — even for zero-permission plugins) calls out `editor.code` with a dedicated unsandboxed-code warning.
 
-Inside the admin window, plugin React surfaces (panels, app pages, canvas overlays, and dashboard widgets) mount under a `PluginContext` carrying the granted permission set; permission-gated host hooks enforce against it — `useEditorStore` from `@instatic/host-hooks` requires `editor.store.read` and exposes no write accessor (writes go through `api.editor.store.transaction`, which requires `editor.store.write`). Dashboard widgets receive the same context in the grid, Customize mode, and the Block Library preview.
+Inside the admin window, plugin React surfaces (panels, app pages, canvas overlays, and dashboard widgets) mount under a `PluginContext` carrying the granted permission set; permission-gated host hooks enforce against it — `useEditorStore` from `@instatic-cms/plugin-sdk/host-hooks` requires `editor.store.read` and exposes no write accessor (writes go through `api.editor.store.transaction`, which requires `editor.store.write`). Dashboard widgets receive the same context in the grid, Customize mode, and the Block Library preview.
 
 ### What's available inside
 
@@ -470,7 +470,7 @@ api.plugin.assetUrl(p)     // '/uploads/plugins/<id>/<version>/<path>'
 
 An app-kind admin page owns its whole page: the host draws the toolbar and nothing else, so the app renders its own header. `content.heading` is not shown; it is the accessible name of the page region. The other page kinds (`markdown`, `map`, `resource`) get the host's title header (`src/admin/pages/plugins/PluginPage.tsx`).
 
-Panels, overlays and admin pages use `@instatic/host-ui` (`src/admin/plugin-host-ui/index.ts`) to render shared editor primitives, including `SegmentedControl`, `TagPill`, `Kbd`, and `ShortcutKeys`. Add new exports to the index, `src/admin/pluginRuntimeBootstrap.ts`, and `public/runtime/host-ui.js` together. `plugin-host-ui-runtime-parity.test.ts` checks all three surfaces.
+Panels, overlays and admin pages use `@instatic-cms/plugin-sdk/host-ui` (`src/admin/plugin-host-ui/index.ts`) to render shared editor primitives, including `SegmentedControl`, `TagPill`, `Kbd`, and `ShortcutKeys`. Add new exports to the index, `src/admin/pluginRuntimeBootstrap.ts`, and `public/runtime/host-ui.js` together. `plugin-host-ui-runtime-parity.test.ts` checks all three surfaces.
 
 ```js
 export function activate(api) {
@@ -582,7 +582,7 @@ if (preview.ok) {
 Dashboard widgets are registered from the same unsandboxed browser entrypoint through `api.dashboard.widgets.register(...)` and require `dashboard.widgets.register`:
 
 ```jsx
-import { StatValue, Widget } from '@instatic/host-ui'
+import { StatValue, Widget } from '@instatic-cms/plugin-sdk/host-ui'
 
 function ApprovalWidget({ span, editing }) {
   return (
@@ -611,7 +611,7 @@ export function activate(api) {
 }
 ```
 
-Widget ids must be namespaced under the plugin id (`<pluginId>.<rest>`). The component should compose the host `Widget` primitive so plugin tiles use the same card chrome, drag handle, menu, loading state, and tint behavior as first-party widgets. It may use `usePluginContext`, `usePluginSettings`, `usePluginRoutes`, and the other `@instatic/host-hooks`; the host supplies the registering plugin's context at every widget mount.
+Widget ids must be namespaced under the plugin id (`<pluginId>.<rest>`). The component should compose the host `Widget` primitive so plugin tiles use the same card chrome, drag handle, menu, loading state, and tint behavior as first-party widgets. It may use `usePluginContext`, `usePluginSettings`, `usePluginRoutes`, and the other `@instatic-cms/plugin-sdk/host-hooks`; the host supplies the registering plugin's context at every widget mount.
 
 ### CMS routes — requires `cms.routes` (public routes also require `cms.routes.public`)
 
@@ -1509,7 +1509,7 @@ cd hero && bun install
 bun run lint && bun run build && bun run dev
 ```
 
-Both forms are `bun run instatic-plugin`: the checkout's script, or the bin of the installed `@instatic/plugin-sdk`. `bun run` only runs what is already there and stops with "Script not found" otherwise. Never use a bare `bunx instatic-plugin`: without a local install it downloads and runs whatever npm serves under that unscoped name, which is not ours.
+Both forms are `bun run instatic-plugin`: the checkout's script, or the bin of the installed `@instatic-cms/plugin-sdk`. `bun run` only runs what is already there and stops with "Script not found" otherwise. Never use a bare `bunx instatic-plugin`: without a local install it downloads and runs whatever npm serves under that unscoped name, which is not ours.
 
 `build` writes `dist/` and `<folder>.plugin.zip` inside the plugin folder; the scaffolded `.gitignore` covers both.
 
@@ -1518,7 +1518,7 @@ The default scaffold kind is `module` (one canvas module). `--kind content-edito
 Minimal typed config:
 
 ```ts
-import { definePlugin, permissions } from '@instatic/plugin-sdk'
+import { definePlugin, permissions } from '@instatic-cms/plugin-sdk'
 
 export default definePlugin({
   id: 'acme.workflow',
@@ -1569,11 +1569,11 @@ First install still goes through the admin UI (`/admin/plugins` → Upload Plugi
 
 ### Working outside the Instatic checkout
 
-`@instatic/plugin-sdk` is an installable package: the same SDK and CLI, bundled so that nothing in it depends on this repo. `bun run sdk:pack` builds it (`scripts/lib/pluginSdkPackage.ts`) and every Instatic release attaches it as `instatic-plugin-sdk-<version>.tgz`.
+`@instatic-cms/plugin-sdk` is an installable package: the same SDK and CLI, bundled so that nothing in it depends on this repo. `bun run sdk:pack` builds it (`scripts/lib/pluginSdkPackage.ts`) and every Instatic release attaches it as `instatic-cms-plugin-sdk-<version>.tgz`.
 
 ```sh
 mkdir plugins && cd plugins
-bun add -d https://github.com/CoreBunch/Instatic/releases/download/v<version>/instatic-plugin-sdk-<version>.tgz
+bun add -d https://github.com/CoreBunch/Instatic/releases/download/v<version>/instatic-cms-plugin-sdk-<version>.tgz
 bun run instatic-plugin init acme.hero
 cd hero && bun install
 bun run typecheck && bun run lint && bun run build
@@ -1581,11 +1581,12 @@ bun run typecheck && bun run lint && bun run build
 
 Install the SDK version of the CMS release the plugin targets. The package states the plugin `apiVersion` it writes in `package.json` → `instatic.pluginApiVersion`.
 
-- **The dependency is the release asset.** `init` writes that URL into the scaffold's `package.json`. It is not a registry name: `@instatic/plugin-sdk` is not on npm yet, so a bare version would fail to install, and an unclaimed name could be answered by someone else's package. Publishing to npm is wired into the release but switched off (see [release-workflow.md](../deployment/release-workflow.md)); scaffolds move to the npm version in a later change, once it is live.
-- **A version with no release yet.** Working from a checkout whose version has not been released, there is no asset to download. Run `bun run sdk:pack` in the checkout and depend on the file it writes: `"@instatic/plugin-sdk": "file:../instatic/.tmp/plugin-sdk/instatic-plugin-sdk-<version>.tgz"`.
+- **The dependency is the release asset.** `init` writes that URL into the scaffold's `package.json`. It is not a registry name: `@instatic-cms/plugin-sdk` is not on npm yet, so a bare version would fail to install, and an unclaimed name could be answered by someone else's package. Publishing to npm is wired into the release but switched off (see [release-workflow.md](../deployment/release-workflow.md)); scaffolds move to the npm version in a later change, once it is live.
+- **A version with no release yet.** Working from a checkout whose version has not been released, there is no asset to download. Run `bun run sdk:pack` in the checkout and depend on the file it writes: `"@instatic-cms/plugin-sdk": "file:../instatic/.tmp/plugin-sdk/instatic-cms-plugin-sdk-<version>.tgz"`.
 - **What the package holds.** `dist/index.js` (the runtime builders), `dist/cli/index.js` (the `instatic-plugin` bin, which needs Bun) and `dist/chunks/` (code the two share, so the config the CLI evaluates and the CLI itself use one module registry). jsdom and happy-dom are dependencies because the CLI builds a DOM with them. `@sinclair/typebox`, `zustand`, `mutative` and `zustand-mutative` are dependencies for their types only.
-- **Types.** `types/` holds the declarations `tsc` emits for the SDK, with every `@core/*`-style specifier rewritten to a relative path and everything the three type entries cannot reach removed. `host.d.ts` declares `@instatic/host-ui` and `@instatic/host-hooks`, which the editor supplies at runtime and nothing installs. The icon component type comes from a copy of the vendored icon set's declarations. A plugin typechecks without `skipLibCheck`; the scaffold declares `@types/react`, a required peer because the host UI types are React components, and sets `"moduleResolution": "bundler"`, which the declarations need.
-- **Two scaffolds.** The packaged CLI writes a `package.json` and a `tsconfig.json`, so the plugin is a project of its own. Run from source inside this checkout, `init` writes neither: the checkout's root `tsconfig.json` maps `@instatic/plugin-sdk` to `src/core/plugin-sdk`, and Bun reads only the nearest `tsconfig.json`, so one inside the plugin folder would hide that mapping.
+- **Types.** `types/` holds the declarations `tsc` emits for the SDK, with every `@core/*`-style specifier rewritten to a relative path and everything the three type entries cannot reach removed. The `/host-ui` and `/host-hooks` subpaths carry the types of the two modules the editor supplies at runtime. Outside the editor both resolve to `dist/host.js`, which throws with that explanation, so a bundler other than the CLI fails with a reason. The icon component type comes from a copy of the vendored icon set's declarations. A plugin typechecks without `skipLibCheck`; the scaffold declares `@types/react`, a required peer because the host UI types are React components, and sets `"moduleResolution": "bundler"`, which the declarations need.
+- **Names in the editor.** Editor bundles keep `@instatic-cms/plugin-sdk`, `/host-ui` and `/host-hooks` as bare imports, and the editor's import map (`index.html`) points them at `public/runtime/*.js`. The map also keeps the three names used before 1.0 (`@instatic/plugin-sdk`, `@instatic/host-ui`, `@instatic/host-hooks`, listed in `PRE_1_0_HOST_SPECIFIERS`): plugin zips already installed on live sites import them, so they are never removed. The CLI leaves those names alone too, so a plugin whose source still uses them builds.
+- **Two scaffolds.** The packaged CLI writes a `package.json` and a `tsconfig.json`, so the plugin is a project of its own. Run from source inside this checkout, `init` writes neither: the checkout's root `tsconfig.json` maps `@instatic-cms/plugin-sdk` to `src/core/plugin-sdk`, and Bun reads only the nearest `tsconfig.json`, so one inside the plugin folder would hide that mapping.
 
 `src/__tests__/plugin-sdk/sdkPackage.test.ts` builds the package, unpacks it into a project under the OS temp directory and runs `init`, `tsc`, `lint`, `build` and `dev` there. It compares the manifest, the file set and the editor bundle with what the in-repo CLI builds from the same source.
 
@@ -1598,13 +1599,13 @@ The commands below are for a plugin project of its own; inside this checkout use
 1. **Install the SDK, then scaffold.** Add the SDK package first, from the release that matches your CMS (or a locally packed `.tgz`, see above), so the CLI that runs is the installed one:
    ```sh
    mkdir plugins && cd plugins
-   bun add -d https://github.com/CoreBunch/Instatic/releases/download/v<version>/instatic-plugin-sdk-<version>.tgz
+   bun add -d https://github.com/CoreBunch/Instatic/releases/download/v<version>/instatic-cms-plugin-sdk-<version>.tgz
    bun run instatic-plugin init my-plugin
    cd my-plugin && bun install
    ```
 2. **Edit `instatic-plugin.config.ts`.** Pick a namespaced ID (`vendor.product`), declare only the permissions you use, and add resources, settings, admin pages, modules, frontend assets, content access, or packs there.
 3. **Write entrypoint source files.** Add `server/index.ts` for sandboxed server hooks/routes/schedules/media, `editor/index.tsx` for unsandboxed editor/dashboard surfaces, top-level `frontend/*.ts` files for published-page scripts, and app entries referenced by `adminPages[].content.entry` for custom admin pages.
-4. **Use SDK builders.** Import from `@instatic/plugin-sdk` for `definePlugin`, `permissions`, `defineModule`, `definePack`, controls, and types. The CLI emits `plugin.json` and runtime bundles into `dist/`.
+4. **Use SDK builders.** Import from `@instatic-cms/plugin-sdk` for `definePlugin`, `permissions`, `defineModule`, `definePack`, controls, and types. The CLI emits `plugin.json` and runtime bundles into `dist/`.
 5. **Lint:**
    ```sh
    bun run lint
@@ -1638,7 +1639,7 @@ Manifest:
 
 ```ts
 // instatic-plugin.config.ts
-import { definePlugin, permissions } from '@instatic/plugin-sdk'
+import { definePlugin, permissions } from '@instatic-cms/plugin-sdk'
 
 export default definePlugin({
   id: 'acme.subscribers',

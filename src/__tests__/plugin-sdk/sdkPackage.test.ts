@@ -1,5 +1,5 @@
 /**
- * Gate: `@instatic/plugin-sdk` works from a project that is NOT inside the
+ * Gate: `@instatic-cms/plugin-sdk` works from a project that is NOT inside the
  * Instatic checkout.
  *
  * The suite builds the package the way a release does, unpacks the tarball
@@ -33,7 +33,7 @@ import {
 
 const PROJECT_ROOT = join(import.meta.dir, '../../..')
 const REPO_ALIAS_PREFIXES = ['@core/', '@site/', '@ui/', '@admin/', '@modules/', '@content/', '@plugins/', '@users/']
-const SDK = '@instatic/plugin-sdk'
+const SDK = '@instatic-cms/plugin-sdk'
 const SLOW = 120_000
 
 const PackageManifestSchema = Type.Object({
@@ -110,9 +110,9 @@ async function waitForFile(path: string, timeoutMs: number): Promise<boolean> {
 }
 
 const EDITOR_PANEL_SOURCE = `import { useState } from 'react'
-import { Button, Stack, Text } from '@instatic/host-ui'
-import { useEditorStore } from '@instatic/host-hooks'
-import { definePluginPanel } from '@instatic/plugin-sdk'
+import { Button, Stack, Text } from '@instatic-cms/plugin-sdk/host-ui'
+import { useEditorStore } from '@instatic-cms/plugin-sdk/host-hooks'
+import { definePluginPanel } from '@instatic-cms/plugin-sdk'
 
 function Panel() {
   const [count, setCount] = useState(0)
@@ -138,9 +138,9 @@ export default definePluginPanel({
  * accept all of them. The last is the widget icon, whose type comes from the
  * icon declarations shipped inside the package.
  */
-const TYPE_ERROR_SOURCE = `import { definePlugin } from '@instatic/plugin-sdk'
-import { Button, type WidgetIcon } from '@instatic/host-ui'
-import { useEditorStore } from '@instatic/host-hooks'
+const TYPE_ERROR_SOURCE = `import { definePlugin } from '@instatic-cms/plugin-sdk'
+import { Button, type WidgetIcon } from '@instatic-cms/plugin-sdk/host-ui'
+import { useEditorStore } from '@instatic-cms/plugin-sdk/host-hooks'
 
 export const a: number = definePlugin
 export const b: number = Button
@@ -148,7 +148,7 @@ export const c: number = useEditorStore
 export const d: WidgetIcon = 5
 `
 
-describe('@instatic/plugin-sdk package, used outside the checkout', () => {
+describe('@instatic-cms/plugin-sdk package, used outside the checkout', () => {
   let built: BuiltSdkPackage
   let outRoot: string
   let projectDir: string
@@ -253,6 +253,18 @@ describe('@instatic/plugin-sdk package, used outside the checkout', () => {
     expect(specifiers.filter((s) => REPO_ALIAS_PREFIXES.some((prefix) => s.startsWith(prefix)))).toEqual([])
   })
 
+  it('resolves the two host subpaths to a file that says the editor supplies them', async () => {
+    const manifest: { exports: Record<string, { types?: string; default?: string }> } = JSON.parse(
+      await readFile(join(installedDir, 'package.json'), 'utf-8'),
+    )
+    expect(Object.keys(manifest.exports).sort()).toEqual(['.', './host-hooks', './host-ui', './package.json'])
+    for (const subpath of ['./host-ui', './host-hooks']) {
+      const entry = manifest.exports[subpath]
+      expect(existsSync(join(installedDir, entry.types ?? ''))).toBe(true)
+      await expect(import(join(installedDir, entry.default ?? ''))).rejects.toThrow('provided by the Instatic editor at runtime')
+    }
+  })
+
   it('ships only declarations a type entry reaches, and none for the CLI', async () => {
     const files = await listRelativeFiles(join(installedDir, 'types'))
     expect(files).toContain(join('core', 'plugin-sdk', 'index.d.ts'))
@@ -351,7 +363,7 @@ describe('@instatic/plugin-sdk package, used outside the checkout', () => {
     expect(build.exitCode).toBe(0)
 
     const editorBundle = await readFile(join(pluginDir, 'dist', 'editor', 'index.js'), 'utf-8')
-    for (const hostModule of ['react', '@instatic/host-ui', '@instatic/host-hooks', SDK]) {
+    for (const hostModule of ['react', '@instatic-cms/plugin-sdk/host-ui', '@instatic-cms/plugin-sdk/host-hooks', SDK]) {
       expect(editorBundle).toContain(`from "${hostModule}"`)
     }
 

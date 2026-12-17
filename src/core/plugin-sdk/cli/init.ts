@@ -136,9 +136,8 @@ function packageJsonTemplate({ packageName }: InitTemplate, sdkVersion: string):
 
 /**
  * `moduleResolution: bundler` matches how the CLI bundles the plugin and is
- * what the SDK's declaration files are written for. The `types` entry
- * declares the `@instatic/host-ui` and `@instatic/host-hooks` modules the
- * host supplies at runtime.
+ * what the SDK's declaration files and its `/host-ui` and `/host-hooks`
+ * subpaths are written for.
  */
 function tsconfigTemplate(): string {
   const tsconfig = {
@@ -150,7 +149,6 @@ function tsconfigTemplate(): string {
       jsx: 'react-jsx',
       strict: true,
       noEmit: true,
-      types: [`${SDK_PACKAGE_NAME}/host`],
     },
     include: ['**/*.ts', '**/*.tsx'],
     exclude: ['node_modules', 'dist'],
@@ -178,7 +176,7 @@ function pluginConfigTemplate(template: InitTemplate): string {
     return contentEditorPluginConfigTemplate(template)
   }
   const { pluginId, pluginName } = template
-  return `import { definePlugin, permissions } from '@instatic/plugin-sdk'
+  return `import { definePlugin, permissions } from '@instatic-cms/plugin-sdk'
 import hello from './modules/hello'
 
 export default definePlugin({
@@ -196,7 +194,7 @@ export default definePlugin({
 }
 
 function contentEditorPluginConfigTemplate({ pluginId, pluginName }: InitTemplate): string {
-  return `import { definePlugin, permissions } from '@instatic/plugin-sdk'
+  return `import { definePlugin, permissions } from '@instatic-cms/plugin-sdk'
 
 export default definePlugin({
   id: '${pluginId}',
@@ -225,7 +223,7 @@ export default definePlugin({
 }
 
 function serverEntryTemplate({ pluginName }: InitTemplate): string {
-  return `import type { ServerPluginModule } from '@instatic/plugin-sdk'
+  return `import type { ServerPluginModule } from '@instatic-cms/plugin-sdk'
 
 /**
  * Server entrypoint for ${pluginName}.
@@ -259,7 +257,7 @@ export default mod
 }
 
 function helloModuleTemplate({ pluginId }: InitTemplate): string {
-  return `import { control, defineModule, html } from '@instatic/plugin-sdk'
+  return `import { control, defineModule, html } from '@instatic-cms/plugin-sdk'
 
 export default defineModule({
   id: '${pluginId}.hello',

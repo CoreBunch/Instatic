@@ -29,6 +29,7 @@ import { spawn } from 'node:child_process'
 import type { PluginDefinition } from '../builders/definePlugin'
 import { assertSandboxSafe } from '@core/plugins/sandboxScan'
 import { installPackCompileEnvironment } from './packCompileEnvironment'
+import { HOST_HOOKS_SPECIFIER, HOST_UI_SPECIFIER, PRE_1_0_HOST_SPECIFIERS, SDK_PACKAGE_NAME } from './sdkPackage'
 
 export interface PluginBuildResult {
   pluginId: string
@@ -86,9 +87,10 @@ const HOST_RUNTIME_EXTERNALS = [
   'react/jsx-runtime',
   'react/jsx-dev-runtime',
   'react-dom',
-  '@instatic/host-ui',
-  '@instatic/host-hooks',
-  '@instatic/plugin-sdk',
+  SDK_PACKAGE_NAME,
+  HOST_UI_SPECIFIER,
+  HOST_HOOKS_SPECIFIER,
+  ...PRE_1_0_HOST_SPECIFIERS,
 ]
 
 interface BundleOptions {
@@ -113,7 +115,7 @@ interface BundleOptions {
   /**
    * When true, omit the host-runtime externals — use for `frontend.assets`
    * script bundles. Published pages don't have the host import map, so
-   * frontend code can't rely on bare `react` / `@instatic/*` imports being
+   * frontend code can't rely on bare `react` or SDK imports being
    * resolved. Bundle locally (or stick to `window.__instatic`).
    */
   frontendBundle?: boolean
@@ -124,14 +126,14 @@ interface BundleOptions {
    * import map) AND the server publisher / QuickJS sandbox (via
    * `modulePackVm` — NO import map, no module resolver).
    *
-   * The browser path could resolve bare `@instatic/plugin-sdk` imports
+   * The browser path could resolve bare `@instatic-cms/plugin-sdk` imports
    * via the import map, but the sandbox path cannot — and the SDK helpers
    * that module packs use (`defineModule`, `control`, `html`, `raw`,
    * `safeUrl`) are pure data builders with no React or host-state
    * dependency, so inlining them is the simple, correct fix.
    *
    * Without this flag, modules bundles would ship bare
-   * `import { defineModule } from "@instatic/plugin-sdk"`, which fails
+   * `import { defineModule } from "@instatic-cms/plugin-sdk"`, which fails
    * at module-pack-activate time inside the sandbox, the registry never
    * gets populated, and the publisher emits `<!-- instatic: unknown module -->`
    * comments on published pages.
@@ -430,7 +432,7 @@ export async function buildPlugin(
       // CRITICAL: `inlineHostRuntime: true` is what keeps the SDK helpers
       // (defineModule / control / html / raw / safeUrl) bundled in. The
       // sandbox path has no import map / no module resolver — without this
-      // flag, bare `import { defineModule } from "@instatic/plugin-sdk"`
+      // flag, bare `import { defineModule } from "@instatic-cms/plugin-sdk"`
       // fails at activate time, the registry never receives the pack, and
       // the publisher emits `<!-- instatic: unknown module -->` on every page
       // that drops one of the plugin's modules.

@@ -1,5 +1,5 @@
 /**
- * Builds `@instatic/plugin-sdk`, the package a plugin project outside the
+ * Builds `@instatic-cms/plugin-sdk`, the package a plugin project outside the
  * Instatic checkout installs.
  *
  * The SDK source (`src/core/plugin-sdk/`) imports the page-tree, the
@@ -10,7 +10,7 @@
  *   package/
  *     package.json
  *     README.md, LICENSE
- *     host.d.ts            declares `@instatic/host-ui` + `@instatic/host-hooks`
+ *     dist/host.js         what `/host-ui` and `/host-hooks` resolve to outside the editor
  *     dist/index.js        runtime builders (definePlugin, defineModule, …)
  *     dist/cli/index.js    the `instatic-plugin` CLI (bin, needs Bun)
  *     dist/chunks/*.js     code the two entries share
@@ -19,7 +19,7 @@
  * Two properties the layout exists for:
  *
  *   • ONE instance. The author's `instatic-plugin.config.ts` imports
- *     `@instatic/plugin-sdk` (dist/index.js) while the CLI evaluates it. Both
+ *     `@instatic-cms/plugin-sdk` (dist/index.js) while the CLI evaluates it. Both
  *     entries are built in one pass with code splitting, so they share the
  *     module registry and the sanitizer configuration through `chunks/`
  *     instead of each carrying a private copy.
@@ -76,9 +76,9 @@ const TYPE_DEPENDENCIES = ['@sinclair/typebox', 'zustand', 'mutative', 'zustand-
 /**
  * Packages the declaration files import that are peers, not dependencies.
  * `react` is the `@types/react` peer. It is required, not optional: the main
- * entry references `host.d.ts`, whose host UI types are React components, so
- * every program that imports the SDK loads them, a server-only plugin
- * included. The build fails when a package outside this list and the
+ * entry's editor-side types (admin apps, panels, canvas overlays) are React
+ * components, so every program that imports the SDK loads them, a
+ * server-only plugin included. The build fails when a package outside this list and the
  * dependencies appears, so widening the surface is a decision, not an
  * accident.
  */
@@ -460,30 +460,20 @@ function declarationPathOf(entry: string): string {
 }
 
 /**
- * The host supplies `@instatic/host-ui` and `@instatic/host-hooks` at runtime
- * through the editor's import map, so there is nothing to install for them.
- * This file gives the two bare specifiers their types.
+ * The editor supplies `/host-ui` and `/host-hooks` at runtime through its
+ * import map, and `instatic-plugin build` leaves both as bare imports. The
+ * package still has to resolve them to a file, so a bundler other than the
+ * CLI fails with a reason instead of "module not found".
  */
-const HOST_DECLARATIONS = `/**
- * Types for the two modules the Instatic editor supplies to plugin code at
- * runtime. The CLI leaves both as bare imports; nothing is installed for them.
- */
-declare module '@instatic/host-ui' {
-  export * from '${SDK_PACKAGE_NAME}/host-ui'
-}
-
-declare module '@instatic/host-hooks' {
-  export * from '${SDK_PACKAGE_NAME}/host-hooks'
-}
+const HOST_RUNTIME_STUB = './dist/host.js'
+const HOST_RUNTIME_STUB_SOURCE = `throw new Error(
+  '${SDK_PACKAGE_NAME}/host-ui and /host-hooks are provided by the Instatic editor at runtime. ' +
+  'Build the plugin with instatic-plugin, which leaves these imports for the editor to resolve.',
+)
 `
 
-async function writeHostDeclarations(packageDir: string): Promise<void> {
-  await writeFile(join(packageDir, 'host.d.ts'), HOST_DECLARATIONS, 'utf-8')
-  // Reference it from the main entry, so a project that imports the SDK gets
-  // the host modules without listing them under `compilerOptions.types`.
-  const mainTypes = join(packageDir, declarationPathOf(TYPE_ENTRIES['.']))
-  const reference = relativeSpecifier(mainTypes, join(packageDir, 'host.d.ts'))
-  await writeFile(mainTypes, `/// <reference path="${reference}" />\n${await readFile(mainTypes, 'utf-8')}`, 'utf-8')
+async function writeHostRuntimeStub(packageDir: string): Promise<void> {
+  await writeFile(join(packageDir, HOST_RUNTIME_STUB), HOST_RUNTIME_STUB_SOURCE, 'utf-8')
 }
 
 // ---------------------------------------------------------------------------
@@ -509,9 +499,8 @@ function packageManifest(root: RootPackageJson, version: string): Record<string,
     bin: { 'instatic-plugin': './dist/cli/index.js' },
     exports: {
       '.': { types: declarationPathOf(TYPE_ENTRIES['.']), default: './dist/index.js' },
-      './host-ui': { types: declarationPathOf(TYPE_ENTRIES['./host-ui']) },
-      './host-hooks': { types: declarationPathOf(TYPE_ENTRIES['./host-hooks']) },
-      './host': { types: './host.d.ts' },
+      './host-ui': { types: declarationPathOf(TYPE_ENTRIES['./host-ui']), default: HOST_RUNTIME_STUB },
+      './host-hooks': { types: declarationPathOf(TYPE_ENTRIES['./host-hooks']), default: HOST_RUNTIME_STUB },
       './package.json': './package.json',
     },
     types: declarationPathOf(TYPE_ENTRIES['.']),
@@ -585,7 +574,7 @@ export async function buildPluginSdkPackage(options: BuildSdkPackageOptions = {}
 
   await buildJavaScript(join(packageDir, 'dist'), version)
   const declarations = await buildDeclarations(join(packageDir, 'types'))
-  await writeHostDeclarations(packageDir)
+  await writeHostRuntimeStub(packageDir)
 
   const manifest = packageManifest(root, version)
   assertDependenciesAreDeclared(

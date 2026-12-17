@@ -299,7 +299,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ASSET="instatic-plugin-sdk-${SDK_VERSION}.tgz"
+          ASSET="instatic-cms-plugin-sdk-${SDK_VERSION}.tgz"
           EXISTING="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
           if grep -Fxq "$ASSET" <<<"$EXISTING"; then
             echo "::notice::${ASSET} is already attached to ${GITHUB_REF_NAME}. Leaving it as it is."
@@ -310,7 +310,7 @@ jobs:
   plugin-sdk-npm:
     name: Publish Plugin SDK to npm
     # Off until the repository variable PUBLISH_PLUGIN_SDK_TO_NPM is "true".
-    # Set it once @instatic/plugin-sdk exists on npm with this workflow as its
+    # Set it once @instatic-cms/plugin-sdk exists on npm with this workflow as its
     # trusted publisher: npm then accepts this job's OIDC token, so the
     # repository holds no npm token. See docs/deployment/release-workflow.md.
     if: ${{ vars.PUBLISH_PLUGIN_SDK_TO_NPM == 'true' }}
@@ -336,9 +336,9 @@ jobs:
           # Only stdout decides "published": a warning on stderr must not.
           # A version on stdout: already there. An E404: not there, publish.
           # Anything else is a registry or network error and fails the job.
-          if published="$(npm view "@instatic/plugin-sdk@${SDK_VERSION}" version 2>npm-view.err)"; then
+          if published="$(npm view "@instatic-cms/plugin-sdk@${SDK_VERSION}" version 2>npm-view.err)"; then
             if [ "$published" = "$SDK_VERSION" ]; then
-              echo "::notice::@instatic/plugin-sdk ${SDK_VERSION} is already on npm."
+              echo "::notice::@instatic-cms/plugin-sdk ${SDK_VERSION} is already on npm."
               echo "publish=false" >> "$GITHUB_OUTPUT"
             elif [ -z "$published" ]; then
               echo "publish=true" >> "$GITHUB_OUTPUT"
@@ -361,9 +361,9 @@ jobs:
         run: |
           gh release download "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
-            --pattern "instatic-plugin-sdk-${SDK_VERSION}.tgz"
+            --pattern "instatic-cms-plugin-sdk-${SDK_VERSION}.tgz"
 
-      # A prerelease must not become what `bun add @instatic/plugin-sdk` installs.
+      # A prerelease must not become what `bun add @instatic-cms/plugin-sdk` installs.
       - name: Publish to npm
         if: steps.npm.outputs.publish == 'true'
         shell: bash
@@ -372,4 +372,4 @@ jobs:
             *-*) DIST_TAG=next ;;
             *) DIST_TAG=latest ;;
           esac
-          npm publish "instatic-plugin-sdk-${SDK_VERSION}.tgz" --access public --tag "$DIST_TAG"
+          npm publish "instatic-cms-plugin-sdk-${SDK_VERSION}.tgz" --access public --tag "$DIST_TAG"

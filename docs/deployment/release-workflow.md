@@ -76,10 +76,10 @@ instatic-server-0.0.1-darwin-x64.tar.gz
 instatic-server-0.0.1-linux-x64.tar.gz
 instatic-server-0.0.1-windows-x64.tar.gz
 instatic-server-0.0.1-checksums.txt
-instatic-plugin-sdk-0.0.1.tgz
+instatic-cms-plugin-sdk-0.0.1.tgz
 ```
 
-`instatic-plugin-sdk-<version>.tgz` is the `@instatic/plugin-sdk` package:
+`instatic-cms-plugin-sdk-<version>.tgz` is the `@instatic-cms/plugin-sdk` package:
 the plugin SDK and the `instatic-plugin` CLI for plugin projects outside this
 repo, built by `bun run sdk:pack`. See
 [plugin-system.md](../features/plugin-system.md) → "Working outside the
@@ -94,7 +94,7 @@ package gets a provenance attestation. One-time setup, in this order:
 
 1. Create the `instatic` organisation on npm.
 2. Publish the package once by hand so it exists: download the tarball from a
-   release and run `npm publish instatic-plugin-sdk-<version>.tgz --access public`.
+   release and run `npm publish instatic-cms-plugin-sdk-<version>.tgz --access public`.
 3. In the package's settings on npm, add a trusted publisher: GitHub Actions,
    repository `CoreBunch/Instatic`, workflow file `release.yml`.
 4. Set the repository variable `PUBLISH_PLUGIN_SDK_TO_NPM` to `true`.

@@ -1,4 +1,4 @@
-# @instatic/plugin-sdk
+# @instatic-cms/plugin-sdk
 
 Typed builders and the `instatic-plugin` CLI for writing plugins for the
 [Instatic](https://instatic.com) CMS.
@@ -11,7 +11,7 @@ your plugin targets.
 
 ```bash
 mkdir plugins && cd plugins
-bun add -d https://github.com/CoreBunch/Instatic/releases/download/v<version>/instatic-plugin-sdk-<version>.tgz
+bun add -d https://github.com/CoreBunch/Instatic/releases/download/v<version>/instatic-cms-plugin-sdk-<version>.tgz
 bun run instatic-plugin init acme.hello
 cd hello && bun install
 ```
@@ -32,12 +32,12 @@ bun run dev -- --uploads <instatic>/uploads   # rebuild into a running CMS
 
 To build against an Instatic version that has no release yet, run
 `bun run sdk:pack` in that Instatic checkout and depend on the file it writes
-(`file:../instatic/.tmp/plugin-sdk/instatic-plugin-sdk-<version>.tgz`).
+(`file:../instatic/.tmp/plugin-sdk/instatic-cms-plugin-sdk-<version>.tgz`).
 
 ## Write one
 
 ```ts
-import { definePlugin, permissions } from '@instatic/plugin-sdk'
+import { definePlugin, permissions } from '@instatic-cms/plugin-sdk'
 
 export default definePlugin({
   id: 'acme.hello',
@@ -47,8 +47,8 @@ export default definePlugin({
 })
 ```
 
-Code that runs in the editor imports React, `@instatic/host-ui` and
-`@instatic/host-hooks`. The editor supplies all three at runtime, so they are
+Code that runs in the editor imports React, `@instatic-cms/plugin-sdk/host-ui` and
+`@instatic-cms/plugin-sdk/host-hooks`. The editor supplies all three at runtime, so they are
 never installed or bundled. Their types ship in this package. `@types/react`
 is a required peer, which the scaffold declares.
 
