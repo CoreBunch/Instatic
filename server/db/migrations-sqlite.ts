@@ -2087,4 +2087,17 @@ export const sqliteMigrations: Migration[] = [
       );
     `,
   },
+  {
+    // `if not exists`: sites that ran a pre-release build of this feature
+    // already have the table under an older migration id.
+    id: '053_plugin_member_sign_in_requests',
+    sql: `
+      create table if not exists plugin_member_sign_in_requests (
+        plugin_id text not null references installed_plugins(id) on delete cascade,
+        member_id text not null references members(id) on delete cascade,
+        reference text not null,
+        primary key (plugin_id, member_id, reference)
+      );
+    `,
+  },
 ]

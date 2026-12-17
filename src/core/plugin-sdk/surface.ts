@@ -121,6 +121,7 @@ export const PLUGIN_SURFACE = {
     'cms.members.get': 'stable',
     'cms.members.invite': 'stable',
     'cms.members.ensure': 'stable',
+    'cms.members.sendSignInLink': 'stable',
     'cms.members.emailStatus': 'stable',
     'cms.members.deletedSince': 'stable',
     'cms.members.exportProvider': 'stable',

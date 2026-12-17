@@ -147,6 +147,8 @@ export interface QueueTemplateMailInput {
   memberId?: string
   /** The sending plugin's install; its outcome is told to that install only. */
   installId?: string
+  /** Commit the action that produced this email with its queue entry. False means it was already accepted. */
+  acceptOnce?: (tx: DbClient) => Promise<boolean>
 }
 
 export interface EnqueueMailInput {
