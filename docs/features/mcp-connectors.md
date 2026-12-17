@@ -182,6 +182,8 @@ The workspace services relayed tools one at a time, in order. Each tool (plus it
 
 There is intentionally no headless page-tree mutation path. The open editor store is the single source of truth for draft edits; a second DB mutation path would desynchronize node state and overwrite the live document. Relayed edits need no post-tool save step: store mutations stream to the collab relay the moment they land, and every headless read (plus `site_publish`) flushes the relay server-side before it touches the DB — so a following read or publish always observes the edit. There is no client-side save flush, and no window in which the MCP caller can see stale data.
 
+A call with an input key the tool does not have is an error (`isError`), not a write with the key dropped: the message names the key and lists the valid ones, and the tool does not run. This covers argument names, nested objects such as `seo`, node props on `site_update_node_props`, and field ids on the content field tools. See [agent.md → Tools](agent.md#tools).
+
 Writes remain drafts. Clients should finish and verify an edit sequence, then call `site_publish` once only when deployment was requested.
 
 ## Data model
