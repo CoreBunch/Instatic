@@ -182,7 +182,9 @@ function rowImportInput(row: DataRow, cells: DataRow['cells'], publication: RowP
   return {
     id: row.id,
     tableId: row.tableId,
-    cells,
+    // The slug column is the address the row is served at. An archive whose
+    // slug cell says otherwise is imported with the cell brought into step.
+    cells: typeof cells.slug === 'string' && cells.slug !== row.slug ? { ...cells, slug: row.slug } : cells,
     slug: row.slug,
     ...publication,
     createdAt: row.createdAt,

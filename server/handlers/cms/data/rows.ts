@@ -43,7 +43,7 @@ import { PublishDateStateError } from '../../../repositories/data/publish'
 import { publishDataRow, retractDataRowArtefacts, setDataRowPublishDate } from '../../../publish/publishRow'
 import { runPublishFlush } from '../../../publish/publishFlush'
 import { findUserById } from '../../../repositories/users'
-import { slugForTable } from '@core/data/cells'
+import { rowSlugError, settleRowSlug } from '@core/data/cells'
 import { replacePageCells } from '@core/data/pageFromRow'
 import { userHasCapability } from '../../../auth/authz'
 import { keepPageStructuralCells } from '../../../writePolicy/pageStructuralCells'
@@ -220,8 +220,17 @@ async function handleRowItemPatch(
     actor: { kind: 'user', userId: user.id },
   })
   // Checked again after the filters: a plugin filter is not a way around the rule either.
-  const cells = keepPageStructuralCells(currentRow, filtered, userHasCapability(user, 'site.structure.edit'))
-  const slug = slugForTable(table, cells)
+  // The slug is normalised once and stored as that one value in both the
+  // `slug` column and the `slug` cell, so the row the admin shows is the row
+  // the router serves.
+  const { cells, slug } = settleRowSlug(
+    table,
+    keepPageStructuralCells(currentRow, filtered, userHasCapability(user, 'site.structure.edit')),
+  )
+  // A save may not move a page to an address a page cannot have. A page
+  // created through the rows endpoint has no slug yet and stays editable.
+  const slugError = slug === currentRow.slug ? null : rowSlugError(table, slug)
+  if (slugError) return badRequest(slugError)
 
   const row = await saveDataRowDraft(db, scope, rowId, { cells, slug }, user.id)
   if (!row) return rowNotFound()
@@ -617,8 +626,9 @@ async function handleRowVersionRestore(
   })
   // Restoring brings back a page's content, never who may open it or its
   // head settings: both stay as they are now, whatever the old version carried.
-  const cells = keepPageStructuralCells(current, restored)
-  const slug = slugForTable(table, cells)
+  const { cells, slug } = settleRowSlug(table, keepPageStructuralCells(current, restored))
+  const slugError = slug === current.slug ? null : rowSlugError(table, slug)
+  if (slugError) return badRequest(slugError)
   if (slug) {
     const holder = await getDataRowBySlug(db, scope, table.id, slug)
     if (holder && holder.id !== current.id) {
