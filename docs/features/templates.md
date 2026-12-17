@@ -161,6 +161,8 @@ To style the body, give the Outlet a class in the Site editor (`post-body` here)
 | Inline code and code blocks | `.post-body code`, `.post-body pre` |
 | Bold, italic, underline, strikethrough | `.post-body strong`, `.post-body em`, `.post-body u`, `.post-body del` |
 | Images (each sits alone in a `<p>`) | `.post-body img` |
+| Tables (browsers draw no borders by default) | `.post-body table`, `.post-body th`, `.post-body td` |
+| Dividers | `.post-body hr` |
 
 Without a class, `[data-instatic-content-region]` selects the outlet on entry routes only: the marker is not published where a page fills the outlet.
 
