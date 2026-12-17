@@ -26,7 +26,7 @@
 import { describe, expect, it } from 'bun:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
-import { CONTENT_ACCESS_MODE_PERMISSIONS } from '@core/plugin-sdk/contentSchemas'
+import { CONTENT_ACCESS_MODE_PERMISSIONS } from '@core/plugin-sdk'
 import {
   GUARDED_EVENTS_MATCH_THEIR_RULES,
   HOST_EVENT_RULES,

@@ -1,4 +1,5 @@
-import type { PluginManifest, PluginPermission } from './types'
+import type { PluginManifest } from './manifest'
+import type { PluginPermission } from './types'
 
 function hasPluginPermission(
   manifest: Pick<PluginManifest, 'grantedPermissions'>,

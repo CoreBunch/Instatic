@@ -1,4 +1,5 @@
 export * from './types'
+export * from './manifest'
 export * from './storageSchemas'
 export * from './contentSchemas'
 export * from './capabilities'

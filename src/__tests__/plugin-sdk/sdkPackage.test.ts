@@ -18,6 +18,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink,
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Type, type Static, type TSchema } from '@sinclair/typebox'
+import ts from 'typescript'
 import { parsePluginManifest } from '@core/plugins/manifest'
 import { PLUGIN_API_VERSION } from '@core/plugin-sdk'
 import { safeParseJson } from '@core/utils/jsonValidate'
@@ -252,6 +253,64 @@ describe('@instatic-cms/plugin-sdk package, used outside the checkout', () => {
     expect(specifiers.length).toBeGreaterThan(0)
     expect(specifiers.filter((s) => REPO_ALIAS_PREFIXES.some((prefix) => s.startsWith(prefix)))).toEqual([])
   })
+
+  // The manifest types are derived from a schema, and the field docs are
+  // comments on the schema's properties. They reach an author's editor only
+  // if `tsc` kept them in the emitted declarations, which it does for a
+  // nested schema only while that schema is declared in the same source file
+  // as the manifest schema (see `manifest/schema.ts`). This asks the
+  // TypeScript language service what a hover shows, from the installed package.
+  it('shows the manifest field docs when hovering a key in a definePlugin config', async () => {
+    const file = join(projectDir, 'hover-probe.ts')
+    const source = [
+      `import { definePlugin } from '${SDK}'`,
+      'export default definePlugin({',
+      "  id: 'acme.probe', name: 'Probe', version: '1.0.0', permissions: [],",
+      "  networkAllowedHosts: ['api.acme.test'],",
+      "  resources: [{ id: 'subs', title: 'Subs', fields: [], uniqueField: 'email' }],",
+      "  settings: [{ id: 'key', type: 'text', label: 'Key', secret: true }],",
+      "  mail: { templates: [{ key: 'k', label: 'L', description: 'D', variables: [], subject: 'S', body: 'B' }] },",
+      '})',
+      '',
+    ].join('\n')
+    await writeFile(file, source, 'utf-8')
+    const options: ts.CompilerOptions = {
+      strict: true,
+      skipLibCheck: true,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      target: ts.ScriptTarget.ES2022,
+    }
+    const service = ts.createLanguageService({
+      getScriptFileNames: () => [file],
+      getScriptVersion: () => '1',
+      getScriptSnapshot: (name) => {
+        const text = ts.sys.readFile(name)
+        return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text)
+      },
+      getCurrentDirectory: () => projectDir,
+      getCompilationSettings: () => options,
+      getDefaultLibFileName: (o) => ts.getDefaultLibFilePath(o),
+      fileExists: ts.sys.fileExists,
+      readFile: ts.sys.readFile,
+      readDirectory: ts.sys.readDirectory,
+      directoryExists: ts.sys.directoryExists,
+      getDirectories: ts.sys.getDirectories,
+    })
+    const hover = (key: string): string => {
+      const info = service.getQuickInfoAtPosition(file, source.indexOf(`${key}:`) + 1)
+      return ts.displayPartsToString(info?.documentation ?? [])
+    }
+    try {
+      // A top-level field, then fields of three nested schemas.
+      expect(hover('networkAllowedHosts')).toContain('Allowed outbound HTTP hosts')
+      expect(hover('uniqueField')).toContain('unique among this resource')
+      expect(hover('secret')).toContain('treated as a secret')
+      expect(hover('subject')).toContain('The built-in subject')
+    } finally {
+      service.dispose()
+    }
+  }, SLOW)
 
   it('resolves the two host subpaths to a file that says the editor supplies them', async () => {
     const manifest: { exports: Record<string, { types?: string; default?: string }> } = JSON.parse(

@@ -227,6 +227,7 @@ Quick map from "where do I look for X?" to the canonical file:
 | Migrations                       | `server/db/migrations-pg.ts`, `server/db/migrations-sqlite.ts` |
 | Plugin SDK                       | `src/core/plugin-sdk/`                                   |
 | Plugin permission catalog        | `src/core/plugin-sdk/capabilities.ts`                    |
+| Plugin manifest schema + types   | `src/core/plugin-sdk/manifest/schema.ts`                 |
 | Plugin manifest parser           | `src/core/plugins/manifest.ts`                           |
 | Plugin worker + sandbox host     | `server/plugins/pluginWorker.ts`, `server/plugins/host/workerPool.ts`, `server/plugins/quickjs/vm.ts`, `server/plugins/modulePackVm.ts` |
 | Publisher                        | `src/core/publisher/`                                    |

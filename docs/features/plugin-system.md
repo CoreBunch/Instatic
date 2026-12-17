@@ -14,7 +14,7 @@ A plugin is a zip package containing a `plugin.json` manifest and one or more bu
 - **Lifecycle:** `install` → `activate` → (optionally `deactivate` / `migrate`) → `uninstall`. Each hook is async-capable and isolated; if one throws, the host rolls back and parks the plugin in `error`.
 - **Permissions:** declared in `instatic-plugin.config.ts` / `plugin.json`, approved by the site owner at install time, enforced by the SDK at runtime. Outbound network also requires a `networkAllowedHosts` allowlist.
 - **CLI:** `instatic-plugin init|lint|build|dev` covers scaffolding, manifest/source validation, bundle build, zip creation, and hot-sync to a running CMS.
-- **Source of truth for permissions:** `src/core/plugin-sdk/capabilities.ts`. Source of truth for manifest shape: `src/core/plugins/manifest.ts`.
+- **Source of truth for permissions:** `src/core/plugin-sdk/capabilities.ts`. Source of truth for manifest shape: the schema in `src/core/plugin-sdk/manifest/schema.ts`; `parsePluginManifest` in `src/core/plugins/manifest.ts` validates against it.
 
 ---
 
@@ -25,7 +25,8 @@ A plugin is a zip package containing a `plugin.json` manifest and one or more bu
 | SDK (author-facing API surface)| `src/core/plugin-sdk/`                    |
 | `instatic-plugin` CLI                | `src/core/plugin-sdk/cli/`                |
 | `@instatic-cms/plugin-sdk` package build | `scripts/lib/pluginSdkPackage.ts`   |
-| Manifest schema + parser       | `src/core/plugins/manifest.ts`            |
+| Manifest schema + derived types | `src/core/plugin-sdk/manifest/`          |
+| Manifest parser + coherence rules | `src/core/plugins/manifest.ts`         |
 | Admin-page route helpers       | `src/core/plugins/manifestAdminPages.ts`  |
 | Host-side plugin runtime       | `src/core/plugins/`                       |
 | Lifecycle event schema + types | `src/core/plugins/events.ts`              |
@@ -93,7 +94,16 @@ Sandboxed bundles are scanned for forbidden literals during `build`, during `lin
 
 ## Manifest (`plugin.json`)
 
-Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the CLI emits the runtime `plugin.json`. The runtime manifest is still the install-time contract, and `parsePluginManifest` in `src/core/plugins/manifest.ts` is the source of truth.
+Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the CLI emits the runtime `plugin.json`. The runtime manifest is still the install-time contract.
+
+The manifest is defined once, as a TypeBox schema in the SDK (`src/core/plugin-sdk/manifest/schema.ts`):
+
+- `PluginManifestFileSchema` is `plugin.json` as a build writes it. Its type, `PluginManifestFile`, is what `definePlugin` returns; `DefinePluginConfig` is that type minus what the build writes (`entrypoints`, `pack`), with `apiVersion`, `resources` and `adminPages` optional, plus the `modules` and `pack` builder objects.
+- `PluginManifestSchema` is the same manifest as the host holds it: the file plus the fields the host sets at install (`grantedPermissions`, `assetBasePath`, each admin page's `route`, an app page's `assetPath`). Its type is `PluginManifest`.
+- Every manifest type (`PluginManifest`, `PluginResource`, `PluginAdminPage`, `FrontendAsset`, `PluginSettingDefinition`, `PluginMailDeclarations`, ...) is `Static<>` of its schema. There is no hand-written interface. Field documentation is written as `/** */` comments on the schema's properties and shows up in editor hovers on the derived types. All the sub-schemas live in that one file on purpose: when `tsc` emits the published package's declarations it inlines a nested schema's type and keeps the doc comments only of properties declared in the same file, so a sub-schema moved to its own file would lose its field docs for everyone who installs the package.
+- The schema folder imports nothing from the host. `parsePluginManifest` (`src/core/plugins/manifest.ts`) validates an input against `PluginManifestSchema`, then applies the rules a schema cannot express (a field that needs a permission, unique ids, paths pinned to the plugin's own folder). It returns the validated value itself with each admin page's `route` filled in; it does not rebuild the manifest field by field.
+
+To add a manifest field, add one property (with its doc comment) to the schema. `definePlugin` and the parser carry it through without a change; add a coherence rule to `parsePluginManifest` only if the field needs one, and extend the fixture in `pluginManifest.test.ts`, which fails until it covers every schema field.
 
 ```jsonc
 {
@@ -224,7 +234,7 @@ Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the
 - Server `fetch()` requires `network.outbound` and a matching `networkAllowedHosts[]` entry.
 - `memberDataExport: true` requires `members.read` (see "Site members" → `exportProvider`).
 - `appScopes[]` requires `members.read`, and each `name` (lowercase kebab-case) is declared once. A `description` must say something once cleaned for display (not only spaces), contain no control or invisible formatting characters, and not repeat the text of a built-in app scope. `definePlugin({ appScopes })` writes the field; `instatic-plugin lint` additionally reports a server source that opens a route under a scope `appScopes` does not declare (`{ app: { scope: 'x' } }` written as a string literal).
-- Any `cms.content.*` permission requires a non-empty `contentAccess[]`, and every mode an entry declares requires its permission (`CONTENT_ACCESS_MODE_PERMISSIONS` in `src/core/plugin-sdk/contentSchemas.ts` is the one mode-to-permission table both checks read). `instatic-plugin lint` additionally warns when a `cms.content.*` permission is requested but no entry declares its mode, since the host fails closed per table and mode and every call under it would be rejected.
+- Any `cms.content.*` permission requires a non-empty `contentAccess[]`, and every mode an entry declares requires its permission (`CONTENT_ACCESS_MODE_PERMISSIONS` in `src/core/plugin-sdk/manifest/schema.ts` is the one mode-to-permission table both checks read). `instatic-plugin lint` additionally warns when a `cms.content.*` permission is requested but no entry declares its mode, since the host fails closed per table and mode and every call under it would be rejected.
 
 ---
 
@@ -1691,17 +1701,17 @@ export default definePlugin({
   - `src/core/plugin-sdk/` — SDK API surface
   - `src/core/plugin-sdk/capabilities.ts` — permission catalog
   - `src/core/plugin-sdk/types/editorApi.ts` — editor / dashboard browser API
-  - `src/core/plugin-sdk/types/frontend.ts` — published-page frontend asset declarations
-  - `src/core/plugins/manifestFrontend.ts` — `frontend` manifest schema, coherence rules, third-party origin matching
-  - `src/core/plugins/manifestMail.ts` — `mail` manifest schema, coherence rules, catalogue keys of a plugin's templates
+  - `src/core/plugin-sdk/manifest/schema.ts` — the manifest schema, its sub-schemas (settings, resources, content access, frontend, mail, admin pages) and every type derived from them
+  - `src/core/plugins/manifestFrontend.ts` — `frontend` coherence rules, third-party origin matching
+  - `src/core/plugins/manifestMail.ts` — `mail` coherence rules, catalogue keys of a plugin's templates
   - `server/plugins/host/handlers/mail.ts` — `cms.mail.*` and `cms.site.publicUrl`, outcome events
   - `server/mail/pluginTemplates.ts`, `server/mail/limits.ts` — a plugin's templates in the mail catalogue, the per-plugin limits
   - `src/core/plugin-sdk/types/media.ts` — media storage / URL / variant plugin API
   - `src/core/plugin-sdk/builders/definePlugin.ts` — typed config builder
   - `src/core/plugin-sdk/builders/permissions.ts` — permission aliases for plugin authors
-  - `src/core/plugin-sdk/builders/settings.ts` — setting field shapes and secret sentinel
+  - `src/core/plugin-sdk/builders/settings.ts` — setting value defaults and validation, secret sentinel
   - `src/core/plugin-sdk/cli/` — `instatic-plugin` CLI
-  - `src/core/plugins/manifest.ts` — manifest parser + validator
+  - `src/core/plugins/manifest.ts` — manifest parser and coherence rules
   - `src/core/plugins/events.ts` — `PluginEventSchema`, `PluginEvent` type, `PLUGIN_EVENT_KINDS`
   - `src/core/plugins/` — host-side runtime
   - `server/plugins/runtime.ts` — boot-time plugin activation

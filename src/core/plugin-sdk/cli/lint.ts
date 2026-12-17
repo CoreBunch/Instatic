@@ -37,7 +37,7 @@ import { JSDOM } from 'jsdom'
 import { configureRichtextSanitizer, type DOMPurifyRuntime } from '@core/sanitize'
 import { readPluginDefinition } from './build'
 import type { PluginDefinition } from '../builders/definePlugin'
-import { CONTENT_ACCESS_MODE_PERMISSIONS, type ContentAccessMode } from '../contentSchemas'
+import { CONTENT_ACCESS_MODE_PERMISSIONS, type ContentAccessMode } from '../manifest'
 
 export type LintSeverity = 'error' | 'warning'
 

@@ -25,7 +25,6 @@ export {
   SECRET_SETTING_MASK,
 } from './settings'
 export type {
-  PluginSettingDefinition,
   PluginSettingValue,
   PluginSettingsValues,
 } from './settings'
