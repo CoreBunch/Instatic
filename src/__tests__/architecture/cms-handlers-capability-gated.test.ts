@@ -96,6 +96,7 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   ['plugins/events.ts', 'Parent dispatcher (plugins/index.ts) gates all routes here.'],
   ['plugins/pack.ts', 'Parent dispatcher (plugins/index.ts) gates all routes here.'],
   ['plugins/shared.ts', 'Shared plugin helpers (payload builders, audit envelopes); no handlers.'],
+  ['plugins/storeManifest.ts', 'The transaction that writes a plugin row, called by install.ts; no handlers.'],
   // Data sub-handlers — meta and search use the access helpers (which
   // wrap requireCapability inside data/access.ts); rows.ts and preview.ts
   // do too. The regex doesn't pick up the indirection through helpers,

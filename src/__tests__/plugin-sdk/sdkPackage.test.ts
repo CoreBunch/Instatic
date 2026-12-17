@@ -24,7 +24,7 @@ import { PLUGIN_API_VERSION } from '@core/plugin-sdk'
 import { safeParseJson } from '@core/utils/jsonValidate'
 import { buildPlugin } from '../../core/plugin-sdk/cli/build'
 import { runPluginInit, scaffoldCommands } from '../../core/plugin-sdk/cli/init'
-import { sdkTarballName, sdkTarballUrl } from '../../core/plugin-sdk/cli/sdkPackage'
+import { defaultMinHostVersion, sdkTarballName, sdkTarballUrl } from '../../core/plugin-sdk/cli/sdkPackage'
 import {
   buildPluginSdkPackage,
   collectDeclarationImports,
@@ -455,6 +455,9 @@ describe('@instatic-cms/plugin-sdk package, used outside the checkout', () => {
       JSON.parse(await readFile(join(inRepo.outputDir, 'plugin.json'), 'utf-8')),
     )
     expect(packagedManifest).toEqual(inRepoManifest)
+    // The config states no `minHostVersion`: the packaged CLI writes its own
+    // package version, the in-repo one the checkout's. They are one number.
+    expect(packagedManifest.minHostVersion).toBe(defaultMinHostVersion(built.version))
     // The editor bundle externalizes every host module, so apart from the
     // bundler's source-path comments the two builds are the same text. The
     // module pack is NOT compared: it inlines the SDK, which the package

@@ -88,6 +88,9 @@ export const ADMIN_APP_ASSET_PATH_PATTERN =
 
 export const PLUGIN_ID_PATTERN = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/
 export const SEMVERISH_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9a-zA-Z.-]+)?$/
+// `minHostVersion` names a released Instatic version: plain
+// `major.minor.patch`, no pre-release suffix and no range.
+export const HOST_VERSION_PATTERN = /^\d+\.\d+\.\d+$/
 // `assetBasePath` is server-controlled. The only legitimate shape is
 // `/uploads/plugins/{pluginId}/{version}` (optionally trailing `/`),
 // produced by `writePluginPackageFiles` on zip install. Any other shape
