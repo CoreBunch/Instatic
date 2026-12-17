@@ -29,7 +29,14 @@ import { spawn } from 'node:child_process'
 import type { PluginDefinition } from '../builders/definePlugin'
 import { assertSandboxSafe } from '@core/plugins/sandboxScan'
 import { installPackCompileEnvironment } from './packCompileEnvironment'
-import { HOST_HOOKS_SPECIFIER, HOST_UI_SPECIFIER, PRE_1_0_HOST_SPECIFIERS, SDK_PACKAGE_NAME } from './sdkPackage'
+import {
+  defaultMinHostVersion,
+  HOST_HOOKS_SPECIFIER,
+  HOST_UI_SPECIFIER,
+  PRE_1_0_HOST_SPECIFIERS,
+  SDK_HOST_VERSION,
+  SDK_PACKAGE_NAME,
+} from './sdkPackage'
 
 export interface PluginBuildResult {
   pluginId: string
@@ -409,6 +416,8 @@ export async function buildPlugin(
 
   const finalManifest = {
     ...definition.manifest,
+    // Stated by the author, or the release of the SDK doing this build.
+    minHostVersion: definition.manifest.minHostVersion ?? defaultMinHostVersion(SDK_HOST_VERSION),
     entrypoints,
     ...(definition.pack ? { pack: { path: 'pack/site.json' } } : {}),
   }

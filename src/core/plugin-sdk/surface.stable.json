@@ -112,6 +112,7 @@
     "license",
     "mail",
     "memberDataExport",
+    "minHostVersion",
     "name",
     "networkAllowedHosts",
     "permissions",

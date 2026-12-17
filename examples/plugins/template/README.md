@@ -10,6 +10,8 @@ cp -r examples/plugins/template my-plugin
 
 # 2. Edit plugin.json
 #    Change id, name, description, author, and the permissions your plugin needs.
+#    Optionally add "minHostVersion": "1.3.0" (plain major.minor.patch): the
+#    oldest Instatic release the plugin runs on. Older sites refuse to install it.
 
 # 3. Edit editor/index.js and server/index.js
 #    Implement your activate() / deactivate() logic.

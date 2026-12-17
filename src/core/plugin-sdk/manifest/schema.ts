@@ -36,6 +36,7 @@ import {
   EXTERNAL_SCRIPT_URL_PATTERN,
   FRONTEND_ATTR_NAME_PATTERN,
   FRONTEND_ORIGIN_HOST_PATTERN,
+  HOST_VERSION_PATTERN,
   ICON_PATH_PATTERN,
   INLINE_CONTENT_PATTERN,
   KEYWORD_PATTERN,
@@ -688,6 +689,21 @@ export const PluginManifestFileSchema = Type.Object({
    * install time with a descriptive error.
    */
   apiVersion: Type.Integer({ minimum: 1 }),
+  /**
+   * The oldest Instatic release the plugin runs on, as plain
+   * `major.minor.patch` (`1.3.0`): no pre-release suffix and no range. A
+   * site on an older Instatic refuses to install the plugin, and does not
+   * load one that is already installed, with a message that says to update
+   * Instatic or install an older version of the plugin. A pre-release of
+   * the named version counts as that version, so `1.0.0-rc.1` runs a plugin
+   * that asks for `1.0.0`.
+   *
+   * Leave it out and `instatic-plugin build` writes the version of the SDK
+   * the plugin was built with, as `major.minor.0`. Set it yourself only to
+   * state something older that you have tested. A hand-written `plugin.json`
+   * without the field runs on every Instatic release.
+   */
+  minHostVersion: Type.Optional(Type.String({ pattern: HOST_VERSION_PATTERN.source })),
   description: Type.Optional(Type.String({ maxLength: 500 })),
   /** Author / publisher metadata, surfaced on the Plugins admin card. */
   author: Type.Optional(PluginAuthorMetadataSchema),

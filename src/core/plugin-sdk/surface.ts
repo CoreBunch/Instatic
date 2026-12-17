@@ -193,6 +193,7 @@ export const PLUGIN_SURFACE = {
     name: 'stable',
     version: 'stable',
     apiVersion: 'stable',
+    minHostVersion: 'stable',
     description: 'stable',
     author: 'stable',
     license: 'stable',

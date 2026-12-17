@@ -124,7 +124,7 @@ The lists below are generated from the registry by `bun run sdk:surface`.
 | Server `api` | `api.plugin.id`, `api.plugin.version`, `api.plugin.permissions`, `api.plugin.log`, `api.plugin.assetUrl`, `api.cms.routes.get`, `api.cms.routes.post`, `api.cms.routes.patch`, `api.cms.routes.delete`, `api.cms.routes.authenticated.get`, `api.cms.routes.authenticated.post`, `api.cms.routes.authenticated.patch`, `api.cms.routes.authenticated.delete`, `api.cms.routes.public.get`, `api.cms.routes.public.post`, `api.cms.routes.public.patch`, `api.cms.routes.public.delete`, `api.cms.routes.member.get`, `api.cms.routes.member.post`, `api.cms.routes.member.patch`, `api.cms.routes.member.delete`, `api.cms.members.get`, `api.cms.members.invite`, `api.cms.members.ensure`, `api.cms.members.emailStatus`, `api.cms.members.deletedSince`, `api.cms.members.exportProvider`, `api.cms.members.tags.grant`, `api.cms.members.tags.revoke`, `api.cms.mail.send`, `api.cms.site.publicUrl`, `api.cms.rateLimit.take`, `api.cms.loops.registerSource`, `api.cms.settings.get`, `api.cms.settings.getAll`, `api.cms.settings.replace`, `api.cms.storage.collection`, `api.cms.hooks.on`, `api.cms.hooks.filter`, `api.cms.hooks.emit`, `api.cms.schedule.register`, `api.cms.schedule.cancel`, `api.cms.schedule.daily`, `api.cms.schedule.hourly`, `api.cms.schedule.every`, `api.cms.content.tables.list`, `api.cms.content.tables.get`, `api.cms.content.table`, `api.cms.content.search` |
 | Editor `api` | `api.plugin.id`, `api.plugin.version`, `api.plugin.permissions`, `api.plugin.assetUrl`, `api.editor.commands.register`, `api.editor.palette.registerCommand`, `api.editor.palette.registerProvider`, `api.editor.canvas.registerOverlay`, `api.editor.canvas.requestLivePreview`, `api.editor.fragments.insert`, `api.editor.fragments.plan`, `api.editor.fragments.applyTheme`, `api.editor.fragments.planTheme`, `api.dashboard.widgets.register` |
 | Filters (`api.cms.hooks.filter`) | `publish.html` |
-| `plugin.json` fields | `id`, `name`, `version`, `apiVersion`, `description`, `author`, `license`, `homepage`, `repository`, `keywords`, `icon`, `permissions`, `networkAllowedHosts`, `contentAccess`, `appScopes`, `memberDataExport`, `entrypoints`, `frontend`, `mail`, `resources`, `adminPages`, `settings` |
+| `plugin.json` fields | `id`, `name`, `version`, `apiVersion`, `minHostVersion`, `description`, `author`, `license`, `homepage`, `repository`, `keywords`, `icon`, `permissions`, `networkAllowedHosts`, `contentAccess`, `appScopes`, `memberDataExport`, `entrypoints`, `frontend`, `mail`, `resources`, `adminPages`, `settings` |
 | `@instatic-cms/plugin-sdk` exports | `definePlugin`, `defineModule`, `definePluginAdminApp`, `control`, `html`, `raw`, `safeUrl`, `escapeHtml`, `permissions`, `createNamespace` |
 | `@instatic-cms/plugin-sdk/host-ui` exports | `Alert`, `Button`, `Card`, `Checkbox`, `Code`, `EmptyState`, `Heading`, `Input`, `SearchBar`, `Select`, `Separator`, `Stack`, `Switch`, `Text`, `Textarea`, `StatValue`, `Delta`, `Widget`, `RangeTabs`, `Tabs`, `TabList`, `Tab`, `TabPanel`, `WidgetList`, `WidgetListRow`, `SkeletonRows` |
 | `@instatic-cms/plugin-sdk/host-hooks` exports | `usePluginRoutes`, `usePluginSettings`, `usePluginContext` |
@@ -174,6 +174,7 @@ To add a manifest field, add one property (with its doc comment) to the schema. 
   "name": "Workflow",                           // display name
   "version": "1.0.0",                           // semver-like
   "apiVersion": 1,                              // only `1` currently
+  "minHostVersion": "1.3.0",                    // oldest Instatic release it runs on (optional)
   "description": "Approval workflow for posts.",
 
   "permissions": [
@@ -299,6 +300,30 @@ To add a manifest field, add one property (with its doc comment) to the schema. 
 - `appScopes[]` requires `members.read`, and each `name` (lowercase kebab-case) is declared once. A `description` must say something once cleaned for display (not only spaces), contain no control or invisible formatting characters, and not repeat the text of a built-in app scope. `definePlugin({ appScopes })` writes the field; `instatic-plugin lint` additionally reports a server source that opens a route under a scope `appScopes` does not declare (`{ app: { scope: 'x' } }` written as a string literal).
 - Any `cms.content.*` permission requires a non-empty `contentAccess[]`, and every mode an entry declares requires its permission (`CONTENT_ACCESS_MODE_PERMISSIONS` in `src/core/plugin-sdk/manifest/schema.ts` is the one mode-to-permission table both checks read). `instatic-plugin lint` additionally warns when a `cms.content.*` permission is requested but no entry declares its mode, since the host fails closed per table and mode and every call under it would be rejected.
 
+### Minimum Instatic version (`minHostVersion`)
+
+`minHostVersion` is the oldest Instatic release the plugin runs on, written as plain `major.minor.patch` (`1.3.0`). A pre-release suffix and ranges are not accepted. The field is optional: a manifest without it runs on every release.
+
+The comparison is one pure function, `checkPluginHostCompatibility(manifest, hostVersion)` in `src/core/plugins/hostCompatibility.ts`. It compares the three numbers and ignores a pre-release suffix on the host version, so Instatic `1.3.0-rc.1` runs a plugin that asks for `1.3.0`. When the host is older it returns this message:
+
+```text
+Plugin "acme.shop" 2.1.0 needs Instatic 1.3.0 or newer. This site runs Instatic 1.1.2. Update Instatic, or install an older version of the plugin.
+```
+
+It is not part of `parsePluginManifest`. A manifest that asks for a newer Instatic is a valid manifest, so the plugin is never shown as having a corrupt manifest (whose only remedy is removal). The host version is `INSTATIC_VERSION` (`src/core/version.ts`).
+
+| Where | What happens |
+|---|---|
+| Admin, choosing a file | The Plugins page checks the manifest before the review dialog opens and shows the message in place of it. |
+| Install and update (zip and JSON) | The server answers `400 { error }` with the message before it writes any file or row. An update leaves the installed version running. |
+| Boot, enable, restart | The plugin is not loaded. Its row goes to `lifecycleStatus = 'error'` with the message in `lastError`, which the plugin card shows. Nothing is deleted: files, settings, records and grants stay. |
+
+A plugin parked this way is still `enabled`, so every boot checks it again. Once Instatic is updated, the next boot (or **Restart** on the card) loads it and sets the status back to `active`, as for any other load error. While it is parked it can be disabled or removed; its own `deactivate` and `uninstall` hooks are skipped, because its code does not run on this release.
+
+The guard sits in the two functions that hand plugin code to a sandbox, `loadPluginServerEntrypoint` and `loadPluginModulePack` (`server/plugins/runtime.ts`), so no path loads an incompatible plugin. The boot loop and the lifecycle hook runner check first, which also covers a plugin with no code of its own.
+
+`instatic-plugin build` fills the field in when the config leaves it out: it writes the release of the SDK doing the build as `major.minor.0` (the `1.3.2` SDK writes `1.3.0`; `1.0.0-rc.1` writes `1.0.0`). A value stated in `definePlugin({ minHostVersion })` is written as it is; state one only to name an older release you have tested.
+
 ---
 
 ## Lifecycle
@@ -328,7 +353,7 @@ Each hook receives the `api` object (see below). All hooks may be sync or async.
 | `installed`  | Package on disk, `install` succeeded, `activate` not run yet.                    |
 | `active`     | Plugin enabled, `activate` succeeded, routes/hooks/loops live.                   |
 | `disabled`   | Plugin disabled by the owner (`deactivate` succeeded if exported).               |
-| `error`      | A hook threw or the worker crashed past its budget. `lastError` carries details. |
+| `error`      | A hook threw, the worker crashed past its budget, or the plugin needs a newer Instatic (`minHostVersion`). `lastError` carries details. |
 
 ### Hook signatures
 
@@ -779,7 +804,7 @@ api.cms.routes.member.post('/cancel', (ctx) => cancel(ctx.member.id))
 - Each `appScopes` entry becomes the scope `plugin:<pluginId>:<name>`. The owner sees the list at install, picks from it when registering an app, and the member reads `description` on the approval page before allowing the app.
 - A route can only name a scope the manifest declares; anything else fails activation (and `instatic-plugin lint` reports it before upload).
 - A `description` is what the member agrees to, so `parsePluginManifest` holds it to that: no control or invisible formatting characters, not blank after the cleaning the approval page applies (`plainLine`), and not the words of a built-in scope (`readsAsBuiltInAppScope`, compared without letter case, alone or inside a longer text). On the approval page and in the Apps dialog a plugin scope reads `Through the plugin “<name>”: <description>` (`pluginAppScopeText` in `@core/members`). Core's words come first and the plugin's name sits between quotation marks core chose: double quotation marks of every kind are stripped from the name so it cannot close the quote, and a name that is blank after cleaning or repeats a built-in scope's text is replaced by the plugin id (the install is not refused). So neither the name nor the description can make one plugin scope read as a built-in entry or as several entries.
-- An update keeps an approval only while the scope still reads the same. `storePluginManifest` (`server/handlers/cms/plugins/install.ts`) compares the installed manifest's `appScopes` with the new one (`diffPluginAppScopes`) and, in the transaction that replaces the plugin row, withdraws every scope that was removed or whose `description` changed: the sign-ins that carried it end and the scope comes off the registered apps, so the owner gives it back and the member is asked again in the new words. Unchanged scopes keep their approvals. This also holds for a reinstall of the same version and a JSON install over an existing row; a failed upgrade that rolls back does not restore what was withdrawn. The update's review screen marks each scope New, Reworded, Unchanged or Removed, warns that members will be asked again, and does not say "No new permissions in this update" when the scopes differ. The `plugin.update` audit event lists `withdrawnAppScopes`.
+- An update keeps an approval only while the scope still reads the same. `storePluginManifest` (`server/handlers/cms/plugins/storeManifest.ts`) compares the installed manifest's `appScopes` with the new one (`diffPluginAppScopes`) and, in the transaction that replaces the plugin row, withdraws every scope that was removed or whose `description` changed: the sign-ins that carried it end and the scope comes off the registered apps, so the owner gives it back and the member is asked again in the new words. Unchanged scopes keep their approvals. This also holds for a reinstall of the same version and a JSON install over an existing row; a failed upgrade that rolls back does not restore what was withdrawn. The update's review screen marks each scope New, Reworded, Unchanged or Removed, warns that members will be asked again, and does not say "No new permissions in this update" when the scopes differ. The `plugin.update` audit event lists `withdrawnAppScopes`.
 - Uninstalling the plugin ends every app sign-in that carried one of its scopes and takes those scopes off the registered apps (`withdrawPluginAppScopes`), in the same transaction that deletes the plugin row, so no failure later in the removal leaves an approval behind. A fresh install withdraws whatever is still recorded for its id as well, so a package installed later under the same id inherits nothing.
 - The app calls with `Authorization: Bearer <access token>`. The host checks the token, the member behind it and the scope, then hands the handler `ctx.member` and `ctx.app`. The token is removed from `req.headers`, as the session cookie is, and not only there: `serializeRouteRequest` (`server/plugins/host/routeIo.ts`) drops the `Authorization` header from every request handed to plugin code whenever its value names a member app token (`imem_at_` or `imem_rt_`, in any letter case, anywhere in the value), under any scheme (`Bearer`, `DPoP`, `Token`, none) and on every kind of route, so an app that sends its token to everything on the mount does not hand it to a handler. A plugin's own secrets (a webhook signature, a proxy's Basic credentials) do not look like one and pass through. A request with a `Bearer` header (the scheme in any letter case) is treated as the app's even when a session cookie rides along; any other `Authorization` scheme is ignored when deciding who is calling and the cookie decides.
 - An app call needs no `Origin` (no cookie is acting). A `tag` on the route still applies, through the member.
@@ -1596,7 +1621,7 @@ bun run lint && bun run build && bun run dev
 
 Both forms are `bun run instatic-plugin`: the checkout's script, or the bin of the installed `@instatic-cms/plugin-sdk`. `bun run` only runs what is already there and stops with "Script not found" otherwise. Never use a bare `bunx instatic-plugin`: without a local install it downloads and runs whatever npm serves under that unscoped name, which is not ours.
 
-`build` writes `dist/` and `<folder>.plugin.zip` inside the plugin folder; the scaffolded `.gitignore` covers both.
+`build` writes `dist/` and `<folder>.plugin.zip` inside the plugin folder; the scaffolded `.gitignore` covers both. The `plugin.json` it writes always carries a `minHostVersion`: the config's, or the SDK's own release as `major.minor.0` (see "Minimum Instatic version"). The CLI reads that release from the installed package's version, or from the checkout's `package.json` when it runs from source.
 
 The default scaffold kind is `module` (one canvas module). `--kind content-editor` scaffolds a server plugin that subscribes to content events and uses `api.cms.content.*`.
 

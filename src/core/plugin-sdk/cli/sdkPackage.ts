@@ -15,6 +15,8 @@
  *     `tsconfig.json` there: Bun reads only the nearest one, which would
  *     hide that mapping.
  */
+import { INSTATIC_VERSION } from '@core/version'
+
 declare const __INSTATIC_SDK_VERSION__: string | undefined
 
 export const SDK_PACKAGE_NAME = '@instatic-cms/plugin-sdk'
@@ -33,6 +35,26 @@ export const PRE_1_0_HOST_SPECIFIERS = ['@instatic/plugin-sdk', '@instatic/host-
 
 export const SDK_PACKAGE_VERSION: string | null =
   typeof __INSTATIC_SDK_VERSION__ === 'string' ? __INSTATIC_SDK_VERSION__ : null
+
+/**
+ * The Instatic release this SDK belongs to: the package's own version when
+ * the CLI runs from the installed package, the checkout's version when it
+ * runs from source. The SDK is released with Instatic under one version
+ * number, so either way this is the release the plugin is being built with.
+ */
+export const SDK_HOST_VERSION: string = SDK_PACKAGE_VERSION ?? INSTATIC_VERSION
+
+/**
+ * The `minHostVersion` a build writes when the plugin's config states none:
+ * the SDK's release as `major.minor.0`, without any pre-release suffix. A
+ * plugin built with the 1.3.2 SDK may use anything 1.3 added, and nothing a
+ * patch release adds is new surface, so 1.3.0 is the honest floor.
+ */
+export function defaultMinHostVersion(sdkVersion: string): string {
+  const match = /^(\d+)\.(\d+)\.\d+/.exec(sdkVersion)
+  if (!match) throw new Error(`Cannot derive minHostVersion from SDK version "${sdkVersion}"`)
+  return `${match[1]}.${match[2]}.0`
+}
 
 /** File name of the SDK tarball attached to the GitHub release of `version`. */
 export function sdkTarballName(version: string): string {

@@ -762,6 +762,7 @@ describe('one manifest schema, no field lost on the way', () => {
     name: 'Full',
     version: '1.2.3',
     apiVersion: 1,
+    minHostVersion: '0.0.1',
     description: 'Every field the schema declares.',
     author: { name: 'Acme', email: 'dev@acme.test', url: 'https://acme.test' },
     license: 'MIT',
