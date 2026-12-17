@@ -96,11 +96,11 @@ export async function handlePluginsCollection(
     if (!body) return badRequest('Invalid plugin manifest')
     try {
       // JSON-installed plugins have no on-disk package — only the zip-install
-      // path writes files and assigns `assetBasePath`. Drop any caller-supplied
-      // value before validating so a malicious manifest cannot point the
+      // path writes files and assigns `assetBasePath` and `assetVersions`. Drop
+      // any caller-supplied value before validating so a malicious manifest cannot point the
       // filesystem sinks at attacker-chosen paths.
       const rawManifest: Record<string, unknown> = body.manifest ?? body
-      const sanitizedInput = { ...rawManifest, assetBasePath: undefined }
+      const sanitizedInput = { ...rawManifest, assetBasePath: undefined, assetVersions: undefined }
       const manifest = parsePluginManifest(sanitizedInput)
       const grantedPermissions = readPermissionGrants(body.grantedPermissions)
       const grantError = assertPluginPermissionGrants(manifest, grantedPermissions)

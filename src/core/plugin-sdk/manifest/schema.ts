@@ -781,7 +781,7 @@ export type PluginManifestFile = Static<typeof PluginManifestFileSchema>
 
 /**
  * The manifest as the host holds it: `plugin.json` plus the fields the host
- * stamps on at install (`grantedPermissions`, `assetBasePath`, each admin
+ * stamps on at install (`grantedPermissions`, `assetBasePath`, `assetVersions`, each admin
  * page's `route`, an app page's `assetPath`). This is what
  * `parsePluginManifest` validates and returns, and what an installed
  * plugin's database row stores. Every host-stamped field is optional, so a
@@ -801,5 +801,14 @@ export const PluginManifestSchema = Type.Object({
    * assets resolve against it.
    */
   assetBasePath: Type.Optional(Type.String({ pattern: ASSET_BASE_PATH_PATTERN.source })),
+  /**
+   * Host-set: the content version of each local `frontend.assets` file, by
+   * its path in the package. Published pages stamp it on the file's URL so
+   * browsers can cache the file.
+   */
+  assetVersions: Type.Optional(Type.Record(
+    Type.String({ pattern: SAFE_ASSET_PATH_PATTERN.source }),
+    Type.String({ pattern: '^[a-f0-9]{12}$' }),
+  )),
 })
 export type PluginManifest = Static<typeof PluginManifestSchema>

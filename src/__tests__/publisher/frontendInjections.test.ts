@@ -61,6 +61,8 @@ interface PluginFixture {
   hosts?: string[]
   /** Ships a canvas module pack (`entrypoints.modules`). */
   modulePack?: boolean
+  /** Content versions the install recorded, by package path. */
+  versions?: Record<string, string>
   /** Omit the manifest's `frontend` block entirely. */
   noFrontend?: boolean
   granted?: string[]
@@ -92,6 +94,7 @@ function pluginsDb(fixtures: PluginFixture[]) {
       ...(fixture.modulePack ? { entrypoints: { modules: 'modules/index.js' } } : {}),
       ...(fixture.hosts ? { networkAllowedHosts: fixture.hosts } : {}),
       assetBasePath: `/uploads/plugins/${id}/1.0.0`,
+      ...(fixture.versions ? { assetVersions: fixture.versions } : {}),
     }
     return {
       id,
@@ -551,5 +554,20 @@ describe('frontend injection — tag content', () => {
     expect(out.split(script)).toHaveLength(5)
     expect(out).toContain('<title>T</title>')
     expect(out).toContain('<p>Hi</p>')
+  })
+})
+
+describe('frontend injection — content-versioned URLs', () => {
+  it('stamps the recorded content version on a plugin file and leaves other URLs alone', async () => {
+    const plan = await collectFrontendInjections(frontendAssetDb([
+      { kind: 'script', src: 'frontend/tracker.js' },
+      { kind: 'style', href: 'frontend/site.css' },
+      { kind: 'script', src: 'frontend/unversioned.js' },
+    ], { versions: { 'frontend/tracker.js': 'aaaaaaaaaaaa', 'frontend/site.css': 'bbbbbbbbbbbb' } }))
+    const html = Object.values(plan.tags).flat().join('\n')
+    expect(html).toContain('src="/uploads/plugins/acme.assets/1.0.0/frontend/tracker.js?v=aaaaaaaaaaaa"')
+    expect(html).toContain('href="/uploads/plugins/acme.assets/1.0.0/frontend/site.css?v=bbbbbbbbbbbb"')
+    // No version recorded (installed before versions existed): the bare URL, which is revalidated.
+    expect(html).toContain('src="/uploads/plugins/acme.assets/1.0.0/frontend/unversioned.js"')
   })
 })

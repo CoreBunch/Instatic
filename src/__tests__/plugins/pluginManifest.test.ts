@@ -816,6 +816,7 @@ describe('one manifest schema, no field lost on the way', () => {
     ...file,
     grantedPermissions: ['admin.navigation', 'network.outbound'],
     assetBasePath: '/uploads/plugins/acme.full/1.2.3',
+    assetVersions: { 'frontend/app.js': '0123456789ab' },
   }
 
   it('the fixture exercises every field of both schemas', () => {

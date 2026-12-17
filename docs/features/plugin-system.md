@@ -252,6 +252,8 @@ Uninstall:        (if active) deactivate → uninstall
 
 The old directory is retired by the next publish instead, which is the exact moment those URLs stop pointing at it (`sweepStalePluginVersionAssets`, `server/publish/stalePluginAssets.ts`, called after the slot swap). Between an upgrade and the next publish both versions sit on disk: the installed one for new renders, the previous one for pages not yet re-baked. A plugin with no installed record is never swept — uninstall already removes its tree, so anything left is unexplained, and a publish is a bad moment to act on that.
 
+**Frontend files are cached by content.** A zip install records the content version of every local `frontend.assets` script and stylesheet on the manifest (`assetVersions`, host-assigned like `assetBasePath`; a value in the package is ignored). A published tag carries it as `?v=<version>`, and the upload route answers `Cache-Control: public, max-age=3600` only while `?v=` matches the file on disk (`uploadedAssetCacheControl`, `server/publish/assetVersion.ts`). Every other request for the file revalidates as before: the editor, a page baked before different bytes were installed at the same path, and a plugin installed before versions were recorded. Such a plugin gets its versions on its next install or upgrade, and its tags pick them up at the next publish.
+
 Each hook receives the `api` object (see below). All hooks may be sync or async. If any hook throws, the host:
 
 1. Rolls back to the previous lifecycle state.
