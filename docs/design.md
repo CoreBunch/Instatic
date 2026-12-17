@@ -126,12 +126,16 @@ All tokens live in `src/styles/globals.css`. Anywhere you need a color, radius, 
 
 ### Color tokens
 
+Use `--divider` for one-pixel rules between admin rows, sections, and toolbar groups. Its translucent tone follows the local surface in each theme. Use the border tokens for control outlines.
+
+Audit tables use a single `--overlay-5` rule below the column headings. Spacing separates records and the metadata rows in directory inspectors.
+
 ```text
 Base surfaces (achromatic):
   --bg-body, --bg-surface-3
   --bg-surface, --bg-surface-2..5
   --border, --border-muted
-  --border-subtle
+  --border-subtle, --divider
   --scrollbar-track, --scrollbar-thumb,
   --scrollbar-thumb-hover
 
@@ -227,7 +231,7 @@ These are admin tokens. The published-site Framework engine also emits short spa
 
 | Token                | Value | Use                                                          |
 |----------------------|-------|--------------------------------------------------------------|
-| `--radius-sm` | 3px   | Tight chips, micro-badges, segmented control inner indicator |
+| `--radius-sm` | 3px   | Tight chips and micro-badges |
 | `--radius`    | 6px   | Default editor controls, toolbar buttons, ghost menu items   |
 | `--panel-radius`     | 12px  | Floating overlay panels (Spotlight, modals, popovers)        |
 | `--card-radius`      | 16px  | Borderless tile cards (Widget, dashboard cells, module inserter tiles) |
@@ -235,7 +239,7 @@ These are admin tokens. The published-site Framework engine also emits short spa
 | `--radius-pill`      | 999px | Fully round dots, badges, and handles                        |
 | `--tooltip-radius`   | 6px   | Tooltips                                                     |
 
-Do not introduce ad-hoc radius values. Tile-card surfaces use `--card-radius`.
+Tile-card surfaces use `--card-radius`. For nested surfaces that follow the same corner, subtract the distance between their outer edges from the parent radius. A button inside a 12px toolbar with 4px padding uses an 8px radius. Include the parent border in that distance. Use the same spacing token in the padding and the radius calculation so fluid spacing keeps both arcs concentric. Clamp at zero when the inset can exceed the radius. For unequal horizontal and vertical insets, calculate each axis separately.
 
 ### Scrollbar chrome
 
@@ -409,10 +413,10 @@ Every interactive control in the admin and editor goes through a primitive from 
 | `TagPill`            | Compact tinted labels, selector chips, removable tag pills. It derives a token-backed tint from the first meaningful alphanumeric character. |
 | `FloatingActionBar`  | Multi-select bulk-action bar.                                               |
 | `EmptyState`         | Empty-list / empty-page placeholder.                                        |
-| `Alert`              | Inline non-blocking status/error message.                                   |
+| `Alert`              | Borderless inline notice with the default button radius and a neutral, success, warning, or danger fill. |
 | `Dialog`             | Modal dialog with a title and content.                                      |
 | `Tooltip`            | Hover and cursor-anchored tooltips. Replaces the native `title` attribute (gated). |
-| `Toast`              | Transient confirmation / error notifications.                               |
+| `Toast`              | Borderless notification cards use `--bg-surface-2`, `--card-radius`, and `--shadow-panel-drop`. Only the status icon carries semantic color. The stack sits at the bottom right by default and at the top center while a modal is open to keep footer actions reachable. |
 | `DataTable`          | Token-backed table shell; callers own row state, sorting, and selection.    |
 | `Widget`, `WidgetSkeleton`, `WidgetList` | Borderless tile card and dashboard/widget list helpers. Accepts a `tint`. |
 | `Heading`, `Text`, `Code` | Typography primitives for host/admin and plugin UI.                   |

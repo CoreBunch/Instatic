@@ -97,6 +97,21 @@ export function isSafeUrl(url: string): boolean {
 }
 
 /**
+ * Return true when a link leaves the site: an absolute http(s) URL or a
+ * protocol-relative one (`//cdn.example/x`). Relative paths, in-page anchors
+ * (`#top`), `mailto:`, `tel:` and `sms:` stay where the visitor is. The site's
+ * own origin is not known here, so an absolute URL back to the same site
+ * counts as leaving it; write such links as a path.
+ */
+export function isExternalHttpUrl(url: string): boolean {
+  const value = String(url ?? '')
+  const scheme = urlScheme(value)
+  if (scheme !== null) return scheme === 'http:' || scheme === 'https:'
+  // Browsers read `\` as `/` here, so `/\host` is protocol-relative too.
+  return normalizeUrlForParsing(value).replace(/\\/g, '/').startsWith('//')
+}
+
+/**
  * Return true when an arbitrary attribute VALUE — which may be prose, an ARIA
  * label, a `viewBox`, or a URL — carries a scheme that executes script or
  * substitutes a document.

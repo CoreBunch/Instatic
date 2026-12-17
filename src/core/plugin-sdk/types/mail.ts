@@ -1,42 +1,8 @@
 /**
- * Email for plugins: the templates a plugin declares and the call that sends
- * one. See `docs/features/plugin-system.md` → "Email".
+ * Email for plugins: the call that sends one of the templates a plugin
+ * declares. The declarations themselves are part of the manifest
+ * (`../manifest/schema.ts`). See `docs/features/plugin-system.md` → "Email".
  */
-
-/** One `{name}` a template's subject and body may use. */
-export interface PluginMailTemplateVariable {
-  name: string
-  /** What the value is, for the person editing the template. */
-  label: string
-  /** A realistic made-up value for the preview and the test send. */
-  sample: string
-  /**
-   * `link` for an address (`https://...`): it must stand alone in the
-   * template, or be the whole address of a link (`[Open]({link})`), and its
-   * value must be an `http(s)` address. `text` (the default) may sit
-   * anywhere in a sentence, and its value must not contain an address.
-   */
-  kind?: 'text' | 'link'
-}
-
-/** An email a plugin can send, declared in the manifest's `mail.templates[]`. */
-export interface PluginMailTemplateDeclaration {
-  /** Lower-case name, unique within the plugin. Listed as `plugin.<pluginId>~<key>`. */
-  key: string
-  /** The template's name in Email → Templates. */
-  label: string
-  /** When this email is sent, in a sentence. */
-  description: string
-  variables: PluginMailTemplateVariable[]
-  /** The built-in subject: one line, may use `{variables}`. */
-  subject: string
-  /** The built-in body in Markdown, may use `{variables}`. */
-  body: string
-}
-
-export interface PluginMailDeclarations {
-  templates: PluginMailTemplateDeclaration[]
-}
 
 /** Who an email goes to: a site member (the host looks the address up), or an address. */
 export type PluginMailRecipient = { member: string } | { address: string }
@@ -47,6 +13,7 @@ export type PluginMailRecipient = { member: string } | { address: string }
  *
  *  - `recipient_rejected`: the mail provider refused the message or the recipient.
  *  - `expired`: it could not be delivered before its deadline (a day), so it was not sent.
+ *  - `template_disabled`: the owner turned off sending while this email was waiting.
  *  - `template_removed`: the template no longer exists.
  *  - `unreadable`: the queued email could not be read any more.
  *  - `recipient_unavailable`: the member it was for was suspended or deleted before it went out.
@@ -56,6 +23,7 @@ export type PluginMailFailureReason =
   | 'recipient_rejected'
   | 'expired'
   | 'template_removed'
+  | 'template_disabled'
   | 'unreadable'
   | 'recipient_unavailable'
   | 'template_invalid'
@@ -75,7 +43,8 @@ export interface ServerPluginMailApi {
    * Queue one of this plugin's templates for one recipient. Resolves
    * `queued` once the site has accepted the email (it is sent by the mail
    * queue, with retries), or `captured` on a development server with no
-   * connector. `{ member }` needs `mail.send`; `{ address }` needs
+   * connector. Returns `disabled` without queuing when the template is turned off.
+   * `{ member }` needs `mail.send`; `{ address }` needs
    * `mail.send.external`.
    *
    * Rejects when email is not set up, the member cannot be emailed, the
@@ -93,7 +62,7 @@ export interface ServerPluginMailApi {
    * Nothing here returns a member's address: the outcome events name the
    * recipient the way this call did.
    */
-  send: (input: PluginMailSendInput) => Promise<'queued' | 'captured'>
+  send: (input: PluginMailSendInput) => Promise<'queued' | 'captured' | 'disabled'>
 }
 
 export interface ServerPluginSiteApi {

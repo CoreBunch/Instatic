@@ -31,9 +31,16 @@ import { jsonResponse } from '../../http'
 import { isStateChangingMethod, originAllowed } from '../../auth/security'
 import { resolveBranchScope } from '../../branches/scope'
 import type { CmsHandlerOptions } from './shared'
+import { tryAuthorizeServiceRequest } from '../../serviceAccounts/access'
+import { recordServiceResponse } from '../../serviceAccounts/activity'
+import { handleServiceAccounts } from '../../serviceAccounts/management'
+import { handleCanvas } from './canvas'
+import { handleDraftPage } from '../../serviceAccounts/draftPage'
 import { handleBranchesRoutes } from './branches'
 import { handleSetupRoutes } from './setup'
 import { handleAuthRoutes } from './auth'
+import { handlePasswordResetRoutes } from './passwordReset'
+import { handleUserInvitationAcceptRoutes } from './userInvitationAccept'
 import { handleMeRoutes } from './me'
 import { handleUserPreferencesRoutes } from './userPreferences'
 import { handleUsersRoutes } from './users'
@@ -91,10 +98,22 @@ export async function handleCmsRequest(
   // anonymous caller never learns whether a branch exists either way:
   // `resolveBranchScope` answers an unknown id with a 401 when there is no
   // session.)
+  const authorized = await tryAuthorizeServiceRequest(req, db)
+  if (authorized instanceof Response) return authorized
+  if (authorized) return recordServiceResponse(authorized, db, await dispatchCms(authorized, db, options))
+  return dispatchCms(req, db, options)
+}
+
+async function dispatchCms(req: Request, db: DbClient, options: CmsHandlerOptions): Promise<Response> {
+  const serviceResponse = await handleServiceAccounts(req, db)
+  if (serviceResponse) return serviceResponse
+
   const accountResponse =
     (await handleSetupRoutes(req, db))
     ?? (await handleMeRoutes(req, db, options))
     ?? (await handleAuthRoutes(req, db))
+    ?? (await handlePasswordResetRoutes(req, db))
+    ?? (await handleUserInvitationAcceptRoutes(req, db))
     // User preferences sit next to /me/* because they share the same
     // self-targeted "anything an authenticated user can do to their own
     // account" surface. Routes mount under `/admin/api/cms/me/preferences/`.
@@ -117,6 +136,8 @@ export async function handleCmsRequest(
 
   const response =
     (await handleBranchesRoutes(req, db, options))
+    ?? (await handleCanvas(req, db, scope))
+    ?? (await handleDraftPage(req, db, scope))
     ?? (await handleSiteRoutes(req, db, scope))
     // The transactional whole-document save — must run before the pages/
     // components/layouts GET handlers only for tidiness; paths are distinct.

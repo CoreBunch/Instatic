@@ -1,3 +1,5 @@
+import { withdrawPasswordResetTokens } from './passwordResets'
+import { DIRECTORY_PAGE_SIZE, directoryPageOffset } from '@core/users/directoryPagination'
 import { createHash } from 'node:crypto'
 import { nanoid } from 'nanoid'
 import { placeholder, type DbClient } from '../db/client'
@@ -59,6 +61,7 @@ export interface AuthUser extends CmsUser {
 }
 
 export interface JoinedUserRow extends UserRow {
+  invitation_pending: boolean | number
   role_slug: string
   role_name: string
   role_description: string
@@ -77,6 +80,7 @@ export interface JoinedUserRow extends UserRow {
  * `sessions`) — splice the constant directly.
  */
 export const USER_JOINED_COLUMNS = `users.id,
+       (users.invitation_hash is not null) as invitation_pending,
        users.email,
        users.email_normalized,
        users.display_name,
@@ -245,12 +249,24 @@ export function toPublicUser(user: AuthUser): CmsUser {
   }
 }
 
-export async function listUsers(db: DbClient): Promise<CmsUser[]> {
-  const rows = await queryUsers(
-    db,
-    'where users.deleted_at is null order by users.created_at asc',
+export async function listUsers(db: DbClient, search: string, requestedOffset: number) {
+  let where = 'where users.deleted_at is null and not exists (select 1 from service_accounts sa where sa.id = users.id)'
+  const values: string[] = []
+  if (search.trim()) {
+    const pattern = `%${search.trim().toLowerCase().replace(/[!%_]/g, '!$&')}%`
+    values.push(pattern, pattern)
+    where += ` and (users.email_normalized like ${placeholder(db.dialect, 1)} escape '!'
+      or lower(users.display_name) like ${placeholder(db.dialect, 2)} escape '!')`
+  }
+  const { rows: counts } = await db.unsafe<{ total: number }>(`select count(*) as total from users ${where}`, values)
+  const matching = Number(counts[0].total)
+  const offset = directoryPageOffset(requestedOffset, matching)
+  const rows = await queryUsers(db,
+    `${where} order by users.created_at asc, users.id asc
+     limit ${placeholder(db.dialect, values.length + 1)} offset ${placeholder(db.dialect, values.length + 2)}`,
+    [...values, DIRECTORY_PAGE_SIZE, offset],
   )
-  return rows.map((row) => toPublicUser(rowToUser(row)))
+  return { users: rows.map((row) => ({ ...toPublicUser(rowToUser(row)), invitationPending: Boolean(row.invitation_pending) })), matching, offset }
 }
 
 export async function findUserById(db: DbClient, userId: string): Promise<AuthUser | null> {
@@ -265,7 +281,7 @@ export async function findUserById(db: DbClient, userId: string): Promise<AuthUs
 export async function findUserByEmail(db: DbClient, email: string): Promise<AuthUser | null> {
   const rows = await queryUsers(
     db,
-    `where users.email_normalized = ${placeholder(db.dialect, 1)} and users.deleted_at is null limit 1`,
+    `where users.email_normalized = ${placeholder(db.dialect, 1)} and users.deleted_at is null and not exists (select 1 from service_accounts sa where sa.id = users.id) limit 1`,
     [normalizeEmail(email)],
   )
   return rows[0] ? rowToUser(rows[0]) : null
@@ -345,13 +361,21 @@ export async function updateUser(
         email_normalized = ${emailNormalized},
         display_name = ${displayName},
         password_hash = ${passwordHash},
+        invitation_hash = null,
+        invitation_expires_at = null,
         password_updated_at = ${passwordUpdatedAt},
         status = ${status},
         role_id = ${roleId},
         updated_at = ${nowIso()}
     where id = ${userId}
       and deleted_at is null
+      and not exists (select 1 from service_accounts sa where sa.id = users.id)
   `
+  // A reset link belongs to the account as it was: a new address, a new
+  // password or a suspension ends every link sent before it.
+  if (emailNormalized !== normalizeEmail(current.email) || input.passwordHash !== undefined || status !== current.status) {
+    await withdrawPasswordResetTokens(db, userId)
+  }
   return reloadPublicUser(db, userId, result.rowCount)
 }
 
@@ -389,7 +413,43 @@ export async function updateUserPasswordHash(
     where id = ${userId}
       and deleted_at is null
   `
+  await withdrawPasswordResetTokens(db, userId)
   return reloadPublicUser(db, userId, result.rowCount)
+}
+
+/**
+ * Set a new password for someone who could not sign in: after an emailed
+ * reset link was used, or from the offline recovery command. Unlike a
+ * signed-in password change this also clears the sign-in lockout: the person
+ * has just proved they own the mailbox (or the server), and a lockout must
+ * not outlive the reset that answers it.
+ *
+ * Only an active account can be reset, unless `includeSuspended` is set: the
+ * recovery command sets the password of a suspended account and leaves it
+ * suspended. A pending invitation is never reset; its password is chosen when
+ * the invitation is accepted.
+ */
+export async function resetUserPassword(
+  db: DbClient,
+  userId: string,
+  passwordHash: string,
+  options: { includeSuspended?: boolean } = {},
+): Promise<boolean> {
+  const now = nowIso()
+  const result = await db`
+    update users
+    set password_hash = ${passwordHash},
+        password_updated_at = ${now},
+        failed_login_count = 0,
+        locked_until = null,
+        updated_at = ${now}
+    where id = ${userId}
+      and status in (${'active'}, ${options.includeSuspended ? 'suspended' : 'active'})
+      and invitation_hash is null
+      and deleted_at is null
+      and not exists (select 1 from service_accounts sa where sa.id = users.id)
+  `
+  return result.rowCount > 0
 }
 
 export async function enableUserTotpMfa(
@@ -498,7 +558,9 @@ export async function softDeleteUser(db: DbClient, userId: string): Promise<bool
         updated_at = ${now}
     where id = ${userId}
       and deleted_at is null
+      and not exists (select 1 from service_accounts sa where sa.id = users.id)
   `
+  if (result.rowCount > 0) await withdrawPasswordResetTokens(db, userId)
   return result.rowCount > 0
 }
 
@@ -511,6 +573,20 @@ export async function countActiveOwners(db: DbClient): Promise<number> {
       and deleted_at is null
   `
   return Number(rows[0]?.count ?? 0)
+}
+
+/** Where to reach the people who run the site: every owner who can sign in. */
+export async function listActiveOwnerEmails(db: DbClient): Promise<string[]> {
+  const { rows } = await db<{ email: string }>`
+    select email
+    from users
+    where role_id = ${'owner'}
+      and status = ${'active'}
+      and deleted_at is null
+      and invitation_hash is null
+    order by created_at
+  `
+  return rows.map((row) => row.email)
 }
 
 export async function markUserLoggedIn(db: DbClient, userId: string): Promise<void> {

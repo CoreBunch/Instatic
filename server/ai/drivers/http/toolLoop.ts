@@ -169,6 +169,12 @@ export async function* runToolLoop<TMessage>(
         if (projected) {
           replayOverflowRetried = true
           messages = adapter.mapHistory({ ...req, messages: projected })
+          // The remapped array is a different (usually shorter) array: every
+          // tracked index now points at an unrelated message, and
+          // `applyHeavyElision` would overwrite whatever sits there — an
+          // assistant `tool_calls` message included, which is exactly the
+          // orphaned-call shape strict providers reject.
+          heavyMessages.length = 0
           continue
         }
       }
@@ -227,11 +233,17 @@ export async function* runToolLoop<TMessage>(
     const results: TurnToolResult[] = []
     for (const call of turn.toolCalls) {
       const tool = toolsByName.get(call.name)
-      const input = prepareToolInput(call, req)
       let output: AiToolOutput
       try {
         output = tool
-          ? await executeAiTool(tool, input, req.bridge, req.signal, req.toolContextBase)
+          ? await executeAiTool(
+              tool,
+              call.input,
+              req.bridge,
+              req.signal,
+              req.toolContextBase,
+              serverToolInput(call, req),
+            )
           : { ok: false, error: `Unknown tool: ${call.name}` }
       } catch (err) {
         // Browser tools communicate domain failures by resolving an
@@ -315,25 +327,25 @@ function elideHistoricalUserImages(messages: readonly AiMessage[]): AiMessage[] 
 }
 
 // ---------------------------------------------------------------------------
-// Per-tool input preparation
+// Server-controlled tool inputs
 // ---------------------------------------------------------------------------
 
 /**
- * Hook for server-controlled tool inputs the model shouldn't drive. Currently
- * just `site_render_snapshot`: the server injects `captureScreenshot` from the
- * active model's vision capability so a non-vision model never pays the
- * html-to-image cost for a screenshot it can't consume.
+ * Server-controlled tool inputs the model must not drive. Currently just
+ * `site_render_snapshot`: the server sets `captureScreenshot` from the active
+ * model's vision capability so a non-vision model never pays the html-to-image
+ * cost for a screenshot it can't consume. `executeAiTool` adds these after it
+ * has validated the model's own input.
  */
-function prepareToolInput(call: TurnToolCall, req: AiStreamRequest): unknown {
-  if (call.name === 'site_render_snapshot') {
-    const base = call.input && typeof call.input === 'object' ? call.input : {}
-    return {
-      ...base,
-      captureScreenshot:
-        req.modelCapabilities.visionInput && req.modelCapabilities.toolResultImages,
-    }
+function serverToolInput(
+  call: TurnToolCall,
+  req: AiStreamRequest,
+): Record<string, unknown> | undefined {
+  if (call.name !== 'site_render_snapshot') return undefined
+  return {
+    captureScreenshot:
+      req.modelCapabilities.visionInput && req.modelCapabilities.toolResultImages,
   }
-  return call.input
 }
 
 // ---------------------------------------------------------------------------

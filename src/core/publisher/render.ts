@@ -33,7 +33,7 @@ import {
 import { bagToInlineStyle } from './classCss'
 import { collectClassCSS, sanitizeModuleCSS } from './cssCollector'
 import { collectUserStylesheetCss } from './userStylesheets'
-import { PUBLISHER_RESET_CSS } from './reset'
+import { PUBLISHER_LAYERED_RESET_CSS } from './baselineLayers'
 import { buildSiteFrameworkCss } from './frameworkCss'
 import type { SiteCssBundle } from './siteCssBundle'
 import { escapeHtml } from './utils'
@@ -237,7 +237,7 @@ function buildStyleHead(
   // break out of the <style> element (ISS-007). sanitizeModuleCSS is idempotent,
   // so re-running it over already-sanitised module CSS is harmless.
   const allCss = sanitizeModuleCSS(
-    [PUBLISHER_RESET_CSS, frameworkCss, moduleCss, classCss, userCss].filter(Boolean).join('\n'),
+    [PUBLISHER_LAYERED_RESET_CSS, frameworkCss, moduleCss, classCss, userCss].filter(Boolean).join('\n'),
   )
   return `  <style>\n${allCss}\n  </style>\n`
 }
@@ -270,11 +270,10 @@ function composeTemplateContext(
   const provided = incoming ?? { entryStack: [] }
   const pageFrame = provided.page ?? buildPageFrame(page)
   return {
-    entryStack: provided.entryStack,
+    ...provided,
     page: pageFrame,
     site: provided.site ?? buildSiteFrame(site),
     route: provided.route ?? buildRouteFrame(pageFrame.permalink),
-    ...(provided.member !== undefined ? { member: provided.member } : {}),
   }
 }
 

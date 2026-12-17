@@ -29,7 +29,6 @@
 import { LazySettingsModal as SettingsModal } from '@admin/modals/Settings/LazySettingsModal'
 import { Suspense, type ReactNode } from 'react'
 import { Toolbar } from '@site/toolbar/Toolbar'
-import { AdminSectionNavigation } from '@admin/shared/AdminSectionNavigation'
 import { SkeletonCards } from '@ui/components/Skeleton'
 import { useEditorAppearancePreferences } from '@site/preferences/editorPreferences'
 import { useInstalledEditorPlugins } from '@admin/pages/plugins/hooks/useInstalledEditorPlugins'
@@ -82,6 +81,8 @@ interface AdminPageLayoutProps {
    * canvas for a self-contained settings workspace with its own navigation.
    */
   mode?: 'page' | 'workspace'
+  /** Persistent controls below the scrollable page body. */
+  footer?: ReactNode
   /** Page body. */
   children?: ReactNode
 }
@@ -96,6 +97,7 @@ export function AdminPageLayout({
   titleId,
   loading = false,
   mode = 'page',
+  footer,
   children,
 }: AdminPageLayoutProps) {
   const currentUser = useCurrentAdminUser()
@@ -129,12 +131,6 @@ export function AdminPageLayout({
         siteName={siteName}
         faviconUrl={faviconUrl}
         section={workspace}
-        adminNavigationSlot={(
-          <AdminSectionNavigation
-            section={workspace}
-            currentUser={currentUser}
-          />
-        )}
         rightSlot={toolbarRightSlot}
       />
 
@@ -161,6 +157,8 @@ export function AdminPageLayout({
           {loading ? <SkeletonCards count={3} /> : children}
         </div>
       </main>
+
+      {footer}
 
       {settingsOpen && (
         <Suspense fallback={null}>

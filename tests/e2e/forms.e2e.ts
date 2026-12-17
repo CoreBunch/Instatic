@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import {
   ANONYMOUS_STATE,
@@ -20,6 +21,62 @@ import {
 test.describe('forms', () => {
   test.use({ storageState: ANONYMOUS_STATE })
 
+  test('stores private file bytes and downloads them from the submission (FORM-003)', async ({ page, browser }) => {
+    await login(page)
+    const tableName = 'File submission evidence'
+    await createCustomDataTable(page, tableName)
+    const { slug } = await openBlankPage(page, 'File submission')
+    await insertModuleViaPicker(page, 'base.form')
+    await configureForm(page, tableName, 'file-submission', 'Thanks, we have your file.', '0')
+    await insertModuleViaPicker(page, 'base.input')
+    await setPropValue(page, 'fieldId', 'name')
+    await setPropValue(page, 'name', 'name')
+    await insertModuleViaPicker(page, 'base.input')
+    await setPropValue(page, 'name', 'attachment')
+    await selectPropertyOption(page, 'inputType', 'file')
+    await expect(page.getByText('Files become private submission attachments.', { exact: false })).toBeVisible()
+    await insertModuleViaPicker(page, 'base.submit')
+    await setPropValue(page, 'label', 'Send file')
+    await openLayersPanel(page)
+    await page.getByRole('tree', { name: 'Page element tree' }).getByRole('treeitem', { name: 'Form', exact: true }).click()
+    await insertModuleViaPicker(page, 'base.form-message')
+    await publishDraft(page)
+
+    const visitor = await browser.newPage()
+    try {
+      await visitor.goto(`${PUBLIC_BASE_URL}/${slug}`)
+      await visitor.locator('input[name="name"]').fill('Private file visitor')
+      const picker = visitor.locator('input[type="file"]')
+      await picker.setInputFiles({ name: 'fake.pdf', mimeType: 'application/pdf', buffer: Buffer.from('<script>not a PDF</script>') })
+      await visitor.getByRole('button', { name: 'Send file' }).click()
+      const form = visitor.locator('form[data-instatic-form-id="file-submission"]')
+      await expect(form).toHaveAttribute('data-instatic-form-state', 'error')
+      await expect(picker).toHaveJSProperty('value', 'C:\\fakepath\\fake.pdf')
+      const bytes = Buffer.from('%PDF-1.4\nActual invoice bytes\n%%EOF')
+      await picker.setInputFiles({ name: 'invoice.pdf', mimeType: 'application/pdf', buffer: bytes })
+      await visitor.getByRole('button', { name: 'Send file' }).click()
+      await expect(form).toHaveAttribute('data-instatic-form-state', 'success')
+      await visitor.screenshot({ path: '.tmp/evidence/after-private-upload.png', fullPage: true })
+      await page.goto('/admin/data')
+      await openCustomTable(page, tableName)
+      await page.getByRole('row').filter({ hasText: 'Private file visitor' }).getByRole('button', { name: 'Open', exact: true }).click()
+      const button = page.getByRole('button', { name: 'Download invoice.pdf' })
+      await expect(button).toBeVisible()
+      const responsePromise = page.waitForResponse((response) => /\/attachments\/[^/]+$/.test(new URL(response.url()).pathname))
+      const downloadPromise = page.waitForEvent('download')
+      await button.click()
+      const download = await downloadPromise
+      await download.saveAs('.tmp/evidence/downloaded-invoice.pdf')
+      expect(await readFile('.tmp/evidence/downloaded-invoice.pdf')).toEqual(bytes)
+      const response = await responsePromise
+      const unauthorized = await visitor.request.get(response.url())
+      expect(unauthorized.status()).toBe(401)
+      await page.screenshot({ path: '.tmp/evidence/after-private-attachment.png', fullPage: true })
+    } finally {
+      await visitor.close()
+    }
+  })
+
   test('publishes a CMS-native form and stores a visitor submission (FORM-001, FORM-002)', async ({
     page,
     browser,
@@ -27,8 +84,8 @@ test.describe('forms', () => {
     await login(page)
 
     const suffix = Date.now().toString(36)
-    const tableName = `E2E Form Submissions ${suffix}`
-    const formId = `lead-${suffix}`
+    const tableName = `Contact enquiries ${suffix}`
+    const formId = 'contact-enquiry'
     const visitorName = `Visitor ${suffix}`
     const successMessage = `Submission received ${suffix}`
 
@@ -37,13 +94,10 @@ test.describe('forms', () => {
     })
 
     const { slug } = await test.step('author and publish the form page', async () => {
-      const created = await openBlankPage(page, 'Form submit')
+      const created = await openBlankPage(page, 'Contact')
 
       await insertModuleViaPicker(page, 'base.form')
-      await page.getByLabel('Form ID').fill(formId)
-      await selectLabeledOption(page, 'Target table', tableName)
-      await setPropValue(page, 'successMessage', successMessage)
-      await setPropValue(page, 'minSubmitSeconds', '0')
+      await configureForm(page, tableName, formId, successMessage, '0')
 
       await insertModuleViaPicker(page, 'base.input')
       await setPropValue(page, 'fieldId', 'name')
@@ -57,6 +111,12 @@ test.describe('forms', () => {
       await insertModuleViaPicker(page, 'base.form-message')
       await selectPropertyOption(page, 'kind', 'Success')
 
+      await selectFormLayer(page)
+      await page.screenshot({ path: '.tmp/evidence/form-sidebar.png' })
+      await page.getByRole('button', { name: 'Edit form settings' }).click()
+      await expect(page.getByRole('radio', { name: 'Collect submissions' })).toBeChecked()
+      await page.screenshot({ path: '.tmp/evidence/form-settings.png' })
+      await page.getByRole('button', { name: 'Done' }).click()
       await publishDraft(page)
       return created
     })
@@ -94,10 +154,7 @@ test.describe('forms', () => {
       const created = await openBlankPage(page, 'Timed form submit')
 
       await insertModuleViaPicker(page, 'base.form')
-      await page.getByLabel('Form ID').fill(formId)
-      await selectLabeledOption(page, 'Target table', tableName)
-      await setPropValue(page, 'successMessage', successMessage)
-      await setPropValue(page, 'minSubmitSeconds', '1')
+      await configureForm(page, tableName, formId, successMessage, '1')
 
       await insertModuleViaPicker(page, 'base.input')
       await setPropValue(page, 'fieldId', 'name')
@@ -135,6 +192,19 @@ test.describe('forms', () => {
   })
 })
 
+async function configureForm(page: Page, tableName: string, formId: string, message: string, seconds: string) {
+  await page.getByRole('button', { name: 'Edit form settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Form settings' })
+  await selectLabeledOption(page, 'Target table', tableName)
+  await dialog.getByRole('button', { name: 'After submission' }).click()
+  await setPropValue(page, 'successMessage', message)
+  await dialog.getByRole('button', { name: 'Advanced' }).click()
+  await dialog.getByLabel('Form ID').fill(formId)
+  await setPropValue(page, 'minSubmitSeconds', seconds)
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByText(`CMS · ${tableName}`, { exact: true })).toBeVisible()
+}
+
 async function createCustomDataTable(page: Page, tableName: string): Promise<void> {
   await page.goto('/admin/data')
   await page.getByRole('button', { name: 'New table' }).click()
@@ -161,6 +231,8 @@ async function openBlankPage(
   const item = page.getByRole('treeitem', { name: `Open page ${name}` })
   await item.click()
   await expect(item).toHaveAttribute('aria-selected', 'true')
+  await openLayersPanel(page)
+  await page.getByRole('treeitem', { name: 'Body', exact: true }).click()
   return { name, slug }
 }
 

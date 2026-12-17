@@ -142,7 +142,7 @@ type SiteSettings = {
 
 `emitRootFontSize` is optional with no fallback, and absent means off: sites saved before the field existed never had the rule and their pages were tuned to the larger rendering, so they keep rendering byte for byte as before. The Core preset (`buildCoreFrameworkSettings`) sets it to `true`, so a framework created through onboarding or **Manage framework** gets it. `mergeCoreFrameworkSettings` keeps an existing framework's preferences, and when it has none it adopts the preset's with `emitRootFontSize: false`. Site settings → Publishing → **Set the root font size** toggles it per site.
 
-The Colors / Framework Scale / Typography panels write to these sub-trees. All values are emitted into the published `framework.css` by `buildSiteFrameworkCss(site)` via `buildFrameworkPlan(settings)`, which returns the merged `:root` variable block and the locked utility classes from a single ordered traversal per family. (`generateFrameworkRootCss` / `generateFrameworkUtilityClasses` remain for single-output callers such as the canvas preview and the editor's class reconciler.)
+The Colors / Framework Scale / Typography panels write to these sub-trees. All values are emitted into the published `framework.css` by `buildSiteFrameworkCss(site)` via `buildFrameworkPlan(settings)`, which returns the merged `:root` variable block and the locked utility classes from a single ordered traversal per family. (`generateFrameworkRootCss` / `generateFrameworkUtilityClasses` remain for single-output callers such as the canvas preview and the editor's class reconciler.) The canvas has no `framework.css`: the utility classes a page uses reach it through the class registry, where the reconciler keeps them, and `treeShakeStyleRulesBySignature` keeps the used ones (the publisher's `treeShakeStyleRules` leaves them out, since `framework.css` already carries them). `generateCanvasClassCSS` emits them right after the framework root CSS and before the site's own classes, the same order as `framework.css` before `style.css`.
 
 `fonts` is the installed font library and font-token contract (`src/core/fonts/`). `fonts.items` is the installed self-hosted font asset library (Google downloads and custom media-backed font files). `fonts.tokens` is the editable builder-facing contract: each token owns a stable CSS variable such as `font-heading`, an optional assigned `FontEntry` id, and a fallback stack. The publisher emits those as `:root { --font-heading: "Family", sans-serif; }`; editor controls should prefer `font-family: var(--font-heading)` over raw family names when the design should follow future font swaps.
 
@@ -600,6 +600,11 @@ continuing against stale derived JSON. Normal shutdown and final-client
 release flush synchronously. A hard process/host crash can still lose the
 bounded debounce window (at most ~800 ms with the default).
 
+Direct SQL writes are the one writer the reset seam cannot see. After changing
+editor-owned data with the app stopped, an operator removes the affected stored
+documents with `bun run collab:reset` so the next session reseeds from the
+rows: see [Resetting editor documents after offline SQL changes](../reference/database-dialects.md#resetting-editor-documents-after-offline-sql-changes).
+
 **Wire** (`server/collab/socket.ts` + `@core/collab/protocol`): binary
 frames `docId | frameType | payload` multiplex every doc over ONE WebSocket
 at `/admin/api/cms/site-socket` (y-protocols sync + awareness + reset).
@@ -662,12 +667,24 @@ exponential backoff, and each (re)connect re-runs syncStep1 so Yjs state
 vectors pull exactly the missed delta. `usePersistence` HTTP-loads the
 document once for first paint, then connects the provider — edits gate on
 each doc's first sync so an unseeded doc can never receive local ops.
+
+Initial sync projections collect socket tasks over a 16 ms frame and commit
+rows plus their roster to the store together. Write gates open after that
+projection, so tools never edit a stale HTTP snapshot. Live remote updates
+retain microtask projection; undo/redo project synchronously.
+
 The socket is authenticated by the session cookie it was opened with, and
 the server refuses it once that session is rotated. Password re-confirmation
 rotates the session token, so `StepUpProvider` raises
 `onSessionTokenRotated` (`@admin/shared/StepUp`) on success and
 `usePersistence` answers with `provider.reopen()`: the old socket is dropped
 and a new one opens at once on the new cookie, with no backoff.
+
+Before connection, `detachedCollabDocs.ts` retains row JSON and creates each
+local Y doc on first access. Seeds precede undo tracking; unused row seeds
+remain available for roster undo after deletion. Connecting replaces these
+local docs with server-seeded provider documents.
+
 Because every committed edit is a frame, burst-prone inputs coalesce before
 they commit: the `ColorInput` primitive throttles picker-drag change events
 (leading fire for instant clicks, one trailing fire with the final value),

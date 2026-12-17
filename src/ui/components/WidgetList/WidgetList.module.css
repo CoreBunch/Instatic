@@ -1,7 +1,7 @@
 /**
  * WidgetList — shared list-row chrome for dashboard widget bodies. Used
  * by first-party widgets (Top pages, Publish queue, Activity feed) AND
- * plugin-registered widgets composed via `@instatic/host-ui`.
+ * plugin-registered widgets composed via `@instatic-cms/plugin-sdk/host-ui`.
  *
  * The list anchors to the bottom of the widget body (margin-top: auto)
  * so a single-line header sits at the top and rows fill the remaining
@@ -23,7 +23,7 @@
     align-items: center;
     gap: var(--space-m);
     padding: var(--space-m) 0;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--divider);
     font-size: var(--text-m);
     color: var(--text);
 }

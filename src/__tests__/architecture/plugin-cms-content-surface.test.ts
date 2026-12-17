@@ -77,7 +77,9 @@ describe('cms.content plugin API surface', () => {
     expect(source).toContain("'cms.content.entries.update'")
     expect(source).toContain("'cms.content.entries.delete'")
     expect(source).toContain("'cms.content.entries.publish'")
-    expect(source).toContain("'cms.content.entries.moveTable'")
+    // Moving an entry between tables is not a plugin call (it changes what is
+    // live and who may see it without the publish permission). Admin only.
+    expect(source).not.toContain('moveTable')
     expect(source).toContain("'cms.content.entries.createMany'")
     expect(source).toContain("'cms.content.entries.updateMany'")
     expect(source).toContain("'cms.content.entries.deleteMany'")
@@ -118,9 +120,11 @@ describe('cms.content plugin API surface', () => {
   })
 
   it('contentAccess[] manifest field is declared', async () => {
-    const manifest = await read('src/core/plugins/manifest.ts')
-    expect(manifest).toContain('contentAccess')
-    const types = await read('src/core/plugin-sdk/types/manifest.ts')
-    expect(types).toContain('contentAccess?:')
+    // One declaration: the SDK's manifest schema. The author-facing type is
+    // derived from it and the host's parser checks its coherence.
+    const schema = await read('src/core/plugin-sdk/manifest/schema.ts')
+    expect(schema).toContain('contentAccess: Type.Optional(Type.Array(ContentAccessEntrySchema')
+    const parser = await read('src/core/plugins/manifest.ts')
+    expect(parser).toContain('data.contentAccess')
   })
 })

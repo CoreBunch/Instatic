@@ -13,7 +13,15 @@ import { LLMS_DOCUMENT_PATH } from '@core/files/llmsDocument'
 import { nanoid } from 'nanoid'
 import type { StoreApi } from 'zustand'
 import type { NodeTree, PageNode, PageSeo, StyleRule, SiteDocument } from '@core/page-tree'
-import { addPage, createNode, reconcileSiteExplorerInPlace, reindexNodeParents } from '@core/page-tree'
+import {
+  addMissingConditions,
+  addPage,
+  createNode,
+  createStyleRuleOrderAllocator,
+  reconcileSiteExplorerInPlace,
+  reindexNodeParents,
+  type StyleRuleOrderAllocator,
+} from '@core/page-tree'
 import type { VisualComponent } from '@core/visualComponents'
 import { syncAllVCRefSlotInstances, allTreeNodeMaps } from '../vcSlotReconcile'
 import { collectSlotOutletNames } from '@core/visualComponents'
@@ -32,14 +40,12 @@ import { applyLocalSitePatches, notifyCollabBlocked } from './collabBinding'
 import type { EditorStore } from '@site/store/types'
 import { reconcileFrameworkClasses } from './framework/reconcile'
 import {
-  createStyleRuleOrderAllocator,
   indexStyleRulesByName,
   linkImportedClassNames,
-  type StyleRuleOrderAllocator,
   findReimportedStyleRule,
   indexStyleRulesByOrigin,
   registerStyleRuleOrigin,
-} from './importLinking'
+} from '@core/siteImport'
 import { addImportedColorTokens, overwriteImportedColorTokens } from './importedColorTokens'
 import { addImportedFonts, addImportedFontTokens, addInstalledFontEntries, overwriteImportedFontTokens } from './importedFonts'
 import type { SiteMutationResult, SiteSliceHelpers, SiteSliceRecipe } from './types'
@@ -181,6 +187,7 @@ export function buildSiteHelpers(
   function runHistoricMutation(
     recipe: (draft: Draft<EditorStore>) => SiteMutationResult,
     coalesceKey: string | null,
+    trackUndo = true,
   ): boolean {
     const cur = get()
     if (!cur.site) return false
@@ -209,7 +216,7 @@ export function buildSiteHelpers(
       .map((p) => ({ ...p, path: p.path.slice(1) }))
 
     if (siteForward.length > 0) {
-      const outcome = applyLocalSitePatches(siteForward, cur.site, next.site!, coalesceKey)
+      const outcome = applyLocalSitePatches(siteForward, cur.site, next.site!, coalesceKey, trackUndo)
       if (!outcome.accepted) {
         // The edit cannot reach the relay, and there is no save path behind
         // it — so it is refused wholesale rather than applied to a store the
@@ -294,9 +301,9 @@ export function buildSiteHelpers(
   /** Mutate the site — auto-records undo history on real changes. */
   function mutateSite(
     fn: (site: SiteDocument) => SiteMutationResult,
-    opts?: { coalesceKey?: string },
+    opts?: { coalesceKey?: string; trackUndo?: boolean },
   ): boolean {
-    return runHistoricMutation((draft) => fn(draft.site!), opts?.coalesceKey ?? null)
+    return runHistoricMutation((draft) => fn(draft.site!), opts?.coalesceKey ?? null, opts?.trackUndo)
   }
 
   const mutateSiteWithExplorerReconcile: SiteSliceHelpers['mutateSiteWithExplorerReconcile'] = (fn) =>
@@ -494,15 +501,7 @@ export function buildSiteHelpers(
         },
 
         addConditions(conditions): void {
-          if (conditions.length === 0) return
-          if (!site.conditions) site.conditions = []
-          const existing = new Set(site.conditions.map((c) => c.id))
-          for (const def of conditions) {
-            if (existing.has(def.id)) continue
-            existing.add(def.id)
-            site.conditions.push(def)
-            didMutate = true
-          }
+          if (addMissingConditions(site, conditions) > 0) didMutate = true
         },
 
         addFonts(fonts): { id: string; family: string }[] {

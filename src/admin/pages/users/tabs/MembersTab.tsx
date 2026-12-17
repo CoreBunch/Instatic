@@ -6,9 +6,12 @@
  * The list is on the left with search and filters above it; the selected
  * member's details and actions are on the right.
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { useDebouncedValue } from '@admin/lib/useDebouncedValue'
+import { useDirectoryPage } from '../hooks/useDirectoryPage'
 import { useAsyncResource } from '@admin/lib/useAsyncResource'
-import ld from '@admin/shared/ListDetail/ListDetail.module.css'
+import { AccountDirectory } from '../components/AccountDirectory'
+import directory from '@admin/shared/Directory/Directory.module.css'
 import { useConfirmAction, useConfirmDelete } from '@admin/shared/dialogs/ConfirmDeleteDialog'
 import { StepUpCancelledMessage, useStepUp } from '@admin/shared/StepUp'
 import { memberDataFilename, memberPageIsLive } from '@core/members'
@@ -37,10 +40,9 @@ import {
   type CmsMemberListQuery,
 } from '@core/persistence'
 import { getErrorMessage } from '@core/utils/errorMessage'
-import { formatRelativeTimeAgo } from '@core/utils/relativeTime'
 import { Button } from '@ui/components/Button'
 import { EmptyState } from '@ui/components/EmptyState'
-import { RangeTabs } from '@ui/components/RangeTabs'
+import { SegmentedControl } from '@ui/components/SegmentedControl'
 import { SearchBar } from '@ui/components/SearchBar'
 import { Select } from '@ui/components/Select'
 import { TagPill } from '@ui/components/TagPill'
@@ -49,12 +51,11 @@ import { PlugSolidIcon } from 'pixel-art-icons/icons/plug-solid'
 import { PlusIcon } from 'pixel-art-icons/icons/plus'
 import { Settings2SolidIcon } from 'pixel-art-icons/icons/settings-2-solid'
 import { forgetMemberProfileFields } from '@admin/shared/DataBindingPicker/cache'
-import { InvitationLinkDialog } from '../members/InvitationLinkDialog'
+import { InvitationLinkDialog } from '../components/InvitationLinkDialog'
 import { InviteMemberDialog } from '../members/InviteMemberDialog'
 import { MemberAppsDialog } from '../members/MemberAppsDialog'
 import { MemberDetailPanel, type MemberActions } from '../members/MemberDetailPanel'
 import { MemberSettingsDialog } from '../members/MemberSettingsDialog'
-import { STATUS_LABEL, STATUS_TONE } from '../members/memberText'
 import memberStyles from '../members/Members.module.css'
 import styles from '../UsersPage.module.css'
 import { UsersSolidIcon } from 'pixel-art-icons/icons/users-solid'
@@ -75,14 +76,7 @@ function isStepUpCancelled(err: unknown): boolean {
   return err instanceof Error && err.message === StepUpCancelledMessage
 }
 
-export function MembersTab({
-  canManage,
-  onChanged,
-}: {
-  canManage: boolean
-  /** Called after any change, so the Audit tab next door shows it. */
-  onChanged: () => void
-}) {
+export function MembersTab({ canManage }: { canManage: boolean }) {
   const { runStepUp } = useStepUp()
   const confirmDelete = useConfirmDelete()
   const confirmAction = useConfirmAction()
@@ -90,11 +84,8 @@ export function MembersTab({
   const [status, setStatus] = useState<StatusFilter>('all')
   const [tag, setTag] = useState(ALL_TAGS)
   const [searchInput, setSearchInput] = useState('')
-  const [search, setSearch] = useState('')
+  const search = useDebouncedValue(searchInput.trim(), SEARCH_DELAY_MS)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  // Pages read with "Show more", kept only while the filters they were read for still apply.
-  const [more, setMore] = useState<{ key: string; members: MemberListItem[]; nextOffset: number | null } | null>(null)
-  const [loadingMore, setLoadingMore] = useState(false)
   const [busy, setBusy] = useState(false)
   const [dialog, setDialog] = useState<'invite' | 'settings' | 'apps' | null>(null)
   // A link the admin asked for, shown once so they can pass it on.
@@ -102,28 +93,19 @@ export function MembersTab({
   // A change to the selected member answers with the member as it now stands.
   const [changed, setChanged] = useState<MemberDetail | null>(null)
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSearch(searchInput), SEARCH_DELAY_MS)
-    return () => window.clearTimeout(timer)
-  }, [searchInput])
-
   const query: CmsMemberListQuery = {
     search,
     status: status === 'all' ? null : status,
     tag: tag === ALL_TAGS ? null : tag,
   }
-  const queryKey = JSON.stringify(query)
-  const list = useAsyncResource((signal) => listCmsMembers(query, signal), [queryKey], {
-    fallbackError: 'Could not load the members.',
-  })
+  const list = useDirectoryPage(JSON.stringify(query),
+    (offset, signal) => listCmsMembers({ ...query, offset }, signal), 'Could not load the members.')
   const settings = useAsyncResource((signal) => getCmsMemberSettings(signal), [], {
     fallbackError: 'Could not load the member settings.',
   })
 
-  const extra = more?.key === queryKey ? more : null
-  const members = list.data ? [...list.data.members, ...(extra?.members ?? [])] : []
-  const nextOffset = extra ? extra.nextOffset : (list.data?.nextOffset ?? null)
-  const selected = members.find((member) => member.id === selectedId) ?? members[0] ?? null
+  const members = list.data?.members ?? []
+  const selected = members.find((member) => member.id === selectedId) ?? null
   const filtered = status !== 'all' || tag !== ALL_TAGS || search.trim() !== ''
 
   const detailResource = useAsyncResource(
@@ -154,7 +136,6 @@ export function MembersTab({
     setStatus('all')
     setTag(ALL_TAGS)
     setSearchInput('')
-    setSearch('')
   }
 
   // A download changes nothing on screen: no busy state, list refresh or collapse.
@@ -173,9 +154,7 @@ export function MembersTab({
     try {
       const result = await change()
       setChanged(result ?? null)
-      setMore(null)
       list.refresh()
-      onChanged()
       if (done) pushToast({ kind: 'success', title: done })
       return true
     } catch (err) {
@@ -188,20 +167,6 @@ export function MembersTab({
     }
   }
 
-  async function showMore() {
-    if (nextOffset === null) return
-    setLoadingMore(true)
-    try {
-      const next = await listCmsMembers({ ...query, offset: nextOffset })
-      setMore({ key: queryKey, members: [...(extra?.members ?? []), ...next.members], nextOffset: next.nextOffset })
-    } catch (err) {
-      console.error('[MembersTab] loading more members failed:', err)
-      pushToast({ kind: 'error', title: 'Could not load more members', body: getErrorMessage(err, 'Unknown member error') })
-    } finally {
-      setLoadingMore(false)
-    }
-  }
-
   async function invite(email: string, tags: string[], delivery: 'email' | 'link') {
     let created: { email: string; link: string } | null = null
     const ok = await run(async () => {
@@ -209,6 +174,7 @@ export function MembersTab({
       const result = delivery === 'link'
         ? await runStepUp(() => inviteCmsMember(email, tags, delivery))
         : await inviteCmsMember(email, tags, delivery)
+      if (result.outcome !== 'resent') list.goTo(0)
       setSelectedId(result.member.id)
       if (result.link) {
         created = { email: result.member.email, link: result.link }
@@ -273,10 +239,7 @@ export function MembersTab({
   return (
     <section className={styles.section} aria-labelledby="members-title">
       <div className={styles.sectionHeader}>
-        <div>
-          <h2 id="members-title">Site members</h2>
-          <p>People with an account on your published site. Tags decide which protected pages they can open.</p>
-        </div>
+        <h1 id="members-title">Site members</h1>
         <div className={memberStyles.headerActions}>
           <Button
             type="button"
@@ -301,7 +264,7 @@ export function MembersTab({
           <Button
             type="button"
             variant="primary"
-            size="sm"
+            size="md"
             onClick={() => setDialog('invite')}
             disabled={inviteBlocked !== undefined}
             tooltip={inviteBlocked}
@@ -325,146 +288,88 @@ export function MembersTab({
         </p>
       )}
 
-      {list.loading && !list.data && <p className={styles.emptyState}>Loading members…</p>}
-
-      {list.data && counts && (
-        <>
-          <div className={memberStyles.filters}>
-            <SearchBar
-              className={memberStyles.search}
-              value={searchInput}
-              onValueChange={setSearchInput}
-              onClear={() => setSearchInput('')}
-              placeholder="Search name or email"
-              aria-label="Search name or email"
-            />
-            <RangeTabs<StatusFilter>
-              value={status}
-              options={[
-                { value: 'all', label: `All ${counts.all.toLocaleString()}` },
-                { value: 'active', label: `Active ${counts.active.toLocaleString()}` },
-                { value: 'pending', label: `Pending ${counts.pending.toLocaleString()}` },
-                { value: 'suspended', label: `Suspended ${counts.suspended.toLocaleString()}` },
-              ]}
-              onChange={setStatus}
-              ariaLabel="Filter by status"
-            />
-            {list.data.tags.length > 0 && (
-              <div className={memberStyles.filterSelect}>
-                <Select
-                  aria-label="Filter by tag"
-                  fieldSize="sm"
-                  value={tag}
-                  options={[
-                    { value: ALL_TAGS, label: 'All tags' },
-                    ...list.data.tags.map((entry) => ({
-                      value: entry.tag,
-                      label: `${entry.tag} (${entry.count})`,
-                      textValue: entry.tag,
-                    })),
-                  ]}
-                  onChange={(event) => setTag(event.currentTarget.value)}
-                />
-              </div>
-            )}
-          </div>
-
-          {members.length === 0 ? (
-            <EmptyState
-              variant="centered"
-              icon={<UsersSolidIcon size={28} />}
-              title={filtered ? 'No member matches these filters' : 'No members yet'}
-              description={
-                filtered
-                  ? 'Try another search, or clear the filters to see everyone.'
-                  : 'Members appear here when someone signs up on the site or accepts an invitation.'
-              }
-              action={
-                filtered ? (
-                  <Button type="button" variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button>
-                ) : undefined
-              }
-            />
-          ) : (
-            <div className={ld.split}>
-              <div className={ld.list}>
-                <div className={ld.listHeader}>
-                  <span>
-                    {list.data.matching.toLocaleString()} {list.data.matching === 1 ? 'member' : 'members'}
-                    {filtered ? ' match' : ''}
-                  </span>
-                  {filtered && <Button type="button" variant="ghost" size="xs" onClick={clearFilters}>Clear filters</Button>}
-                </div>
-                <ul className={ld.rows} aria-label="Site members">
-                  {members.map((member) => {
-                    const active = selected?.id === member.id
-                    return (
-                      <li key={member.id}>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="md"
-                          fullWidth
-                          align="start"
-                          active={active}
-                          aria-current={active ? 'true' : undefined}
-                          className={ld.row}
-                          onClick={() => {
-                            setSelectedId(member.id)
-                            setChanged(null)
-                          }}
-                        >
-                          <span className={ld.dot} data-tone={STATUS_TONE[member.status]} aria-hidden="true" />
-                          <span className={ld.rowMain}>
-                            <span className={ld.rowSubject}>{member.name || member.email}</span>
-                            <span className={ld.rowMeta}>
-                              {member.name ? `${member.email} · ` : ''}
-                              {STATUS_LABEL[member.status]}
-                              {member.lastLoginAt
-                                ? ` · signed in ${formatRelativeTimeAgo(Date.parse(member.lastLoginAt))}`
-                                : ''}
-                            </span>
-                          </span>
-                          <span className={memberStyles.rowTags}>
-                            {member.tags.slice(0, 3).map((name) => (
-                              <TagPill key={name} label={name} size="xs" monospace muted />
-                            ))}
-                            {member.tags.length > 3 && <TagPill label={`+${member.tags.length - 3}`} size="xs" muted />}
-                          </span>
-                        </Button>
-                      </li>
-                    )
-                  })}
-                </ul>
-                <div className={ld.listFooter}>
-                  {nextOffset !== null ? (
-                    <Button type="button" variant="secondary" size="sm" onClick={() => void showMore()} busy={loadingMore}>
-                      Show more
-                    </Button>
-                  ) : (
-                    <span>End of the list.</span>
-                  )}
-                </div>
-              </div>
-
-              {selected && detail ? (
-                <MemberDetailPanel
-                  detail={detail}
-                  canManage={canManage}
-                  mailAvailable={mailAvailable}
-                  inviteBlocked={inviteBlocked}
-                  busy={busy}
-                  actions={actionsFor(selected)}
-                />
-              ) : (
-                <div className={ld.detail}>
-                  <p className={memberStyles.plain}>{detailResource.error ?? 'Loading…'}</p>
-                </div>
-              )}
+      <AccountDirectory
+        kind="Member"
+        accounts={members.map((member) => ({
+          ...member,
+          access: member.tags.length ? <>
+            {member.tags.slice(0, 2).map((name) => <TagPill key={name} label={name} size="xs" muted />)}
+            {member.tags.length > 2 && <span>+{member.tags.length - 2}</span>}
+          </> : '—',
+        }))}
+        selectedId={selectedId}
+        onSelect={(id) => { setSelectedId(id); setChanged(null) }}
+        loading={list.loading && !list.data}
+        toolbar={<>
+          <SearchBar
+            className={directory.search}
+            value={searchInput}
+            onValueChange={setSearchInput}
+            onClear={() => setSearchInput('')}
+            placeholder="Search name or email"
+            aria-label="Search name or email"
+          />
+          {counts && <SegmentedControl<StatusFilter>
+            size="sm"
+            value={status}
+            options={[
+              { value: 'all', label: `All ${counts.all.toLocaleString()}` },
+              { value: 'active', label: `Active ${counts.active.toLocaleString()}` },
+              { value: 'pending', label: `Pending ${counts.pending.toLocaleString()}` },
+              { value: 'suspended', label: `Suspended ${counts.suspended.toLocaleString()}` },
+            ]}
+            onChange={setStatus}
+            aria-label="Filter by status"
+          />}
+          {list.data && list.data.tags.length > 0 && (
+            <div className={memberStyles.filterSelect}>
+              <Select
+                aria-label="Filter by tag"
+                fieldSize="sm"
+                value={tag}
+                options={[
+                  { value: ALL_TAGS, label: 'All tags' },
+                  ...list.data.tags.map((entry) => ({
+                    value: entry.tag,
+                    label: `${entry.tag} (${entry.count})`,
+                    textValue: entry.tag,
+                  })),
+                ]}
+                onChange={(event) => setTag(event.currentTarget.value)}
+              />
             </div>
           )}
-        </>
-      )}
+          {filtered && members.length > 0 && <Button variant="ghost" size="xs" onClick={clearFilters}>Clear filters</Button>}
+        </>}
+        empty={list.data && (
+          <EmptyState
+            variant="centered"
+            icon={<UsersSolidIcon size={28} />}
+            title={filtered ? 'No member matches these filters' : 'No members yet'}
+            description={
+              filtered
+                ? 'Try another search, or clear the filters to see everyone.'
+                : 'Members appear here when someone signs up on the site or accepts an invitation.'
+            }
+            action={
+              filtered ? (
+                <Button type="button" variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button>
+              ) : undefined
+            }
+          />
+        )}
+        pagination={list.pagination}
+      >
+        {selected && detail ? <MemberDetailPanel
+          key={selected.id}
+          detail={detail}
+          canManage={canManage}
+          mailAvailable={mailAvailable}
+          inviteBlocked={inviteBlocked}
+          busy={busy}
+          actions={actionsFor(selected)}
+        /> : <p className={memberStyles.plain} role="status">{detailResource.error ?? 'Loading member details…'}</p>}
+      </AccountDirectory>
 
       {dialog === 'invite' && (
         <InviteMemberDialog
@@ -490,9 +395,8 @@ export function MembersTab({
       {dialog === 'apps' && settings.data && (
         <MemberAppsDialog
           canManage={canManage}
-          approvalPageLive={memberPageIsLive('appSignIn', settings.data.settings.pages, settings.data.pageOptions)}
+          approvalPageLive={memberPageIsLive('appSignIn', settings.data.settings.pages, settings.data.pageOptions) || memberPageIsLive('appPair', settings.data.settings.pages, settings.data.pageOptions)}
           onClose={() => setDialog(null)}
-          onChanged={onChanged}
         />
       )}
     </section>

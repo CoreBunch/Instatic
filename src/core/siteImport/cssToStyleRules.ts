@@ -39,6 +39,7 @@
  * bindable and demotes the rest to ambient fragments, as for cross-file repeats.
  */
 
+import { flattenCssNesting } from './cssNesting'
 import type { StyleRuleKind, Condition, ConditionDef } from '@core/page-tree'
 import {
   classKindSelector,
@@ -69,6 +70,7 @@ import type { ImportWarning } from './warnings'
 // ---------------------------------------------------------------------------
 
 interface CssToStyleRulesOptions {
+  sheetConstructor?: typeof CSSStyleSheet
   /**
    * Site viewport contexts used to match `@media` queries.
    * Defaults to `[]` (all @media queries are treated as unmatched).
@@ -224,7 +226,7 @@ export function cssToStyleRules(
   const conditionsById = new Map<string, ConditionDef>()
 
   // ── Acquire the CSS engine ──────────────────────────────────────────────
-  const SheetCtor = getSheetConstructor()
+  const SheetCtor = options?.sheetConstructor ?? getSheetConstructor()
   if (!SheetCtor) {
     warnings.push({
       kind: 'invalid-rule',
@@ -242,7 +244,8 @@ export function cssToStyleRules(
     // custom properties first — every engine preserves custom properties
     // verbatim, where shorthand-with-var handling is lossy and
     // engine-divergent. `parseDeclarations` decodes them back.
-    sheet.replaceSync(encodeSubstitutionDeclarations(cssText))
+    // The rule model is flat, so nested rules are flattened first (#656).
+    sheet.replaceSync(encodeSubstitutionDeclarations(flattenCssNesting(cssText)))
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     warnings.push({

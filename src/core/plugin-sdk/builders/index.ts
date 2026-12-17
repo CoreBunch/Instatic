@@ -9,7 +9,7 @@
  *     definePluginAdminApp, definePluginPanel,
  *     control, html, raw, safeUrl,
  *     permissions, createNamespace, h, vc,
- *   } from '@instatic/plugin-sdk'
+ *   } from '@instatic-cms/plugin-sdk'
  *
  * The host re-exports this surface from `@core/plugin-sdk` so first-party
  * plugins (in this monorepo) can use the same API without an extra
@@ -25,7 +25,6 @@ export {
   SECRET_SETTING_MASK,
 } from './settings'
 export type {
-  PluginSettingDefinition,
   PluginSettingValue,
   PluginSettingsValues,
 } from './settings'

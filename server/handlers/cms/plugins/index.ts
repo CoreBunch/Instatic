@@ -30,7 +30,8 @@
  * context to one of the per-route handlers in the topic files (`install.ts`,
  * `state.ts`, `settings.ts`, `pack.ts`, `records.ts`, `events.ts`). The
  * opaque `runtime` pass-through is matched first, before the admin gate. The
- * lifecycle hook orchestration lives in `lifecycle.ts`; cross-cutting helpers
+ * lifecycle hook orchestration lives in `lifecycle.ts`; the transaction that
+ * writes a plugin row in `storeManifest.ts`; cross-cutting helpers
  * (`pluginsPayload`, audit envelope, permission grants, on-disk assets)
  * live in `shared.ts`.
  */
@@ -113,7 +114,7 @@ interface PluginRoutePolicy {
   stepUp: boolean
 }
 
-function resolvePluginRoutePolicy(method: string, pathname: string): PluginRoutePolicy {
+export function resolvePluginRoutePolicy(method: string, pathname: string): PluginRoutePolicy {
   // Fresh install / upgrade — uploads + executes arbitrary plugin code. RCE.
   if (method === 'POST' && pathname === '/admin/api/cms/plugins') {
     return { capability: 'plugins.install', stepUp: true }
@@ -198,7 +199,7 @@ function resolvePluginRoutePolicy(method: string, pathname: string): PluginRoute
 
 const PLUGIN_ADMIN_PATH = '/admin/api/cms/plugins'
 
-const PLUGIN_ROUTES: readonly Route<[CmsHandlerOptions, AuthUser]>[] = [
+export const PLUGIN_ROUTES: readonly Route<[CmsHandlerOptions, AuthUser]>[] = [
   { method: 'GET', pattern: PLUGIN_ADMIN_PATH, handler: (req, db, _p, _o, user) => handlePluginsCollection(req, db, user) },
   { method: 'POST', pattern: PLUGIN_ADMIN_PATH, handler: (req, db, _p, _o, user) => handlePluginsCollection(req, db, user) },
   { method: 'POST', pattern: `${PLUGIN_ADMIN_PATH}/inspect-package`, handler: (req) => handleInspectPackage(req) },

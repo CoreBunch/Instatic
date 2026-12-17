@@ -316,6 +316,10 @@ The canvas renders modules inside per-breakpoint iframes. Two render paths:
 | The module's `render()` HTML inserted into the iframe (default)            | All modules with no `component`                            |
 | The module's React `component` rendered in a host-managed iframe           | When the module needs DOM access or interactive runtime    |
 
+`base.text` renders its stored text verbatim apart from escaping and hard breaks. An empty styled span stays empty in both the canvas and published HTML, so CSS and scripts can use it as a decoration.
+
+For authored HTML attributes, canvas modules use `useCanvasHtmlAttributes` in `src/modules/base/shared/useCanvasHtmlAttributes.ts`. A bare `hidden` hides the element and keeps its subtree available to scripts. The canvas also preserves explicit values such as `hidden="until-found"` for native browser reveal.
+
 The React component receives `ModuleComponentProps<TProps>`:
 
 ```ts
@@ -435,6 +439,8 @@ registry.registerOrReplace(HeadingModule)
 ```
 
 That's it. The module shows up in the picker, in the Properties panel, in the publisher, in the canvas.
+
+The Properties panel offers an Attributes view on every node, so a module that renders its own element also takes the authored attribute bag: an `htmlAttributes` prop (`Type.Record(Type.String(), Type.String(), HtmlAttributesPropSchemaOptions)`), `htmlAttributes: htmlAttributesControl()` in `schema`, `htmlAttributesAttr(props.htmlAttributes)` on the root element in `render()`, and `useCanvasHtmlAttributes(props.htmlAttributes)` spread on the root in the editor component. Write the module's own attributes first and the bag after, so a duplicate name keeps the module's value. `src/__tests__/htmlAttributesCoverage.test.ts` fails for a base module that leaves the bag out; the few modules that emit no element of their own are listed there with the reason. `base.outlet` takes the bag; on a page route its attributes go on the element the outlet is published as once it is styled (see [templates.md](templates.md#baseoutlet)).
 
 ### Override per-breakpoint props
 

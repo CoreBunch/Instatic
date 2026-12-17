@@ -22,14 +22,13 @@ import type {
   SiteSettings,
   PageSeo,
   PageTemplateConfig,
-  ConditionDef,
   StructuralExplorerRowOrder,
   StructuralSiteExplorerSectionId,
 } from '@core/page-tree'
 import type { FontEntry, FontToken } from '@core/fonts'
 import type { AccessRule } from '@core/members'
 import type { ImportFragment } from '@core/htmlImport'
-import type { NewStyleRule, SiteImportTransaction } from '@core/siteImport'
+import type { FragmentInsertOptions, SiteImportTransaction } from '@core/siteImport'
 import type { FrameworkChangeImpact, FrameworkPreset } from '@core/framework'
 import type { EditorStore } from '@site/store/types'
 
@@ -188,7 +187,7 @@ export interface SiteSlice {
   insertImportedNodes: (
     parentId: string,
     fragment: ImportFragment,
-    opts?: { index?: number; styleRules?: NewStyleRule[]; conditions?: ConditionDef[] },
+    opts?: FragmentInsertOptions,
   ) => string[]
 
   /**
@@ -350,6 +349,18 @@ export interface SiteSlice {
    */
   mutateAllPagesAndSite(fn: (site: SiteDocument, helpers: SiteImportTransaction) => SiteMutationResult): boolean
 
+  // ─── Plugin transactions ──────────────────────────────────────────────────
+  /**
+   * Run `mutate` against a draft of the whole editor store as ONE step — the
+   * store end of a plugin's `api.editor.store.transaction`. Site changes take
+   * the collab write path every editor action takes (synced to collaborators,
+   * persisted by the relay) and undo as a single step however many edits the
+   * recipe makes; editor-state changes apply live and are not undoable. With
+   * no site loaded there is no document to sync: editor state just updates.
+   * Returns false when nothing changed or the collab write path refused it.
+   */
+  transaction(mutate: (draft: Draft<EditorStore>) => void): boolean
+
   // ─── Undo / Redo ──────────────────────────────────────────────────────────
   // History lives in per-doc Y.UndoManagers inside the collab binding
   // (collabBinding.ts) — the store only mirrors availability flags.
@@ -416,7 +427,7 @@ export interface SiteSliceHelpers {
   /** Mutate the site — commits undo history only on real changes. */
   mutateSite: (
     fn: (site: SiteDocument) => SiteMutationResult,
-    opts?: { coalesceKey?: string },
+    opts?: { coalesceKey?: string; trackUndo?: boolean },
   ) => boolean
 
   /** Mutate the site and reconcile Site Explorer organization after a real change. */

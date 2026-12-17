@@ -2,7 +2,9 @@
 
 MCP connections let external AI clients operate an Instatic instance through the [Model Context Protocol](https://modelcontextprotocol.io). Instatic is the MCP server: clients list its capability-filtered tools, run headless reads, relay editing tools to the connection owner's open workspace, and explicitly publish completed drafts.
 
-This is the inverse of the **Providers** tab. Providers let Instatic call model APIs; MCP connections let outside clients call Instatic.
+In the AI workspace, **API** configures the model providers Instatic calls. **MCP** manages external clients that connect to Instatic.
+
+**MCP is not a headless editing API.** A client can list and read content, upload media, and publish with no browser involved, but every tool that edits a page, a style, or a content document runs in the connection owner's open Site editor or Content workspace. An agent left to edit a site unattended will fail on its first edit until the owner opens that workspace in a browser, signed in as themselves. Both setup panels on the MCP tab say so (`OpenWorkspaceNote` in `src/admin/pages/ai/tabs/McpTab.tsx`), each browser tool's description repeats it, and the error a client gets with no workspace open names the workspace to open. See "Tool execution model" for why.
 
 The wire server uses the stable split `@modelcontextprotocol/server` v2 package. That dependency remains allowed only under `server/ai/mcp/`; provider drivers continue to use their direct REST implementations.
 
@@ -54,7 +56,7 @@ Instatic implements the MCP authorization-server surface directly:
 | `/.well-known/oauth-protected-resource/_instatic/mcp` | Path-aware protected-resource discovery alias. |
 | `/.well-known/oauth-authorization-server` | Authorization-server metadata. |
 | `/_instatic/oauth/register` | Dynamic client registration for public clients. |
-| `/admin/ai/oauth/authorize` | Signed-in consent screen. |
+| `/admin/ai/oauth/authorize` | Signed-in consent screen. The client details and permission groups scroll above a persistent footer with the selection count, bulk toggle, and authorization decisions. |
 | `/_instatic/oauth/token` | Form-encoded authorization-code and refresh-token exchange. |
 
 The issuer, the `resource` value, and every URL in these documents come from the configured public origin (`PUBLIC_ORIGIN`, auto-detected from `RENDER_EXTERNAL_URL` / `RAILWAY_PUBLIC_DOMAIN` on Render and Railway), never from the inbound `Host` header. Remote OAuth connectors therefore require `PUBLIC_ORIGIN`. Without it, both discovery endpoints answer `503` with `{ "error": "MCP OAuth needs PUBLIC_ORIGIN to be configured for this deployment." }`, the token endpoint answers `503` with `temporarily_unavailable`, the `401` challenge on `/_instatic/mcp` carries `scope="mcp"` but no `resource_metadata`, and OAuth access tokens do not authenticate. Personal access tokens keep working. Requests addressed to a loopback host (`localhost`, `127.0.0.1`, `::1`) are exempt and use their own origin so local development keeps working; the server warns at boot when no public origin is configured.
@@ -160,9 +162,11 @@ The MCP files under `server/ai/mcp/`:
 | `contentAuthorization.ts` | Before a document tool is relayed to the browser, resolves the target row through `server/auth/dataAccess.ts` with the connection's own identity and capabilities (table family plus own-vs-any ownership), so the owner's admin cookie cannot widen the delegated grant. |
 | `transports/http.ts` | Authenticated, Origin-validated `createMcpHandler` entry for MCP 2026-07-28 plus the stateless 2025 fallback. |
 | `server.ts` / `registry.ts` | Low-level SDK server, TypeBox input schemas, catalog deduplication, and capability filtering. |
-| `editorBridge.ts` | Per-user, per-scope live workspace bridge. Tool requests are delivered **serially** (the next is pushed only once the previous settles, matching the editor's one-at-a-time execution), so each call's 90s timeout measures the editor's actual work, not time queued behind slower calls. The stream carries an **idle lease** (120s, re-armed by every relayed tool request and never expiring while a call is pending) so an active batch is never cut mid-flight; only quiet streams recycle. The workspace's reconnect loop (`useMcpWorkspaceBridge`) reopens a recycled healthy stream immediately off the stream-end network event — deliberately timer-free, because hidden webviews (backgrounded browser tabs) clamp timers to minutes while network events still fire — and a tab becoming visible short-circuits any pending retry delay. |
+| `editorBridge.ts` | Per-user, per-scope live workspace bridge. Tool requests are delivered **serially** (the next is pushed only once the previous settles, matching the editor's one-at-a-time execution), so each call's 90s timeout measures the editor's actual work, not time queued behind slower calls. After 60 seconds of inactivity the server asks the owning tab to renew its 120-second lease. The reply keeps the same stream and branch registered. Pending tools keep the lease alive. An unresponsive owner eventually releases the workspace even when a proxy hides its disconnect. `pingEditorBridge` is the **liveness probe** behind `get_context`: it asks for that same renewal now and waits 2.5 s for the reply, so an idle tab that does not answer reads as `unresponsive` instead of staying "connected" until the lease runs out. A tab with a relayed tool outstanding is not probed (the serial stream could not deliver the question until the tool settles); it reads as `busy`. |
 | `tools/publishTool.ts` | Explicit canonical full-site publish with MCP audit metadata. |
 | `tools/uploadMediaTool.ts` | Server-resolved image upload (`media_upload`) — inline base64 or SSRF-guarded `sourceUrl` download, through the shared media pipeline. |
+
+The first ready tab owns its user's Site or Content bridge until the workspace closes or loses its connection. Other tabs receive an empty 204 and retry after 15 seconds or when they become visible. Opening or focusing another tab leaves both in-flight and subsequent calls on the owner. Once it disconnects, the first waiting tab to retry takes over.
 
 ## Tool execution model
 
@@ -174,7 +178,11 @@ Server-resolved tools work without an editor open. They include content reads, `
 
 Browser tools run against the connection owner's live workspace. Site structure, HTML/CSS, page lifecycle, design-token, content mutation, code-asset, and live-DOM tools route to the matching open Site or Content workspace. If that workspace is not open, the tool returns a scope-specific error while headless tools remain available. `tools/list` states that requirement in each browser tool's description, so a client learns the precondition when it picks the tool rather than from a failed call.
 
+The workspace services relayed tools one at a time, in order. Each tool (plus its persistence step) is bounded by a 60 s client-side deadline (`useMcpWorkspaceBridge`), under the relay's 90 s per-call timeout (`server/ai/runtime/transport.ts`): a tool whose promise never settles returns an error naming it and the loop moves on, instead of blocking every later request until the tab reloads. `get_context` reports `siteConnected` / `contentConnected` from the liveness probe above: true when that tab answered just now, or when it is listed under `busy` because an earlier relayed tool is still running there and later calls queue behind it. Workspaces that opened a bridge but did not answer are listed under `unresponsive`, which means "reload that tab", not "retry". `get_context` itself never waits on a running tool.
+
 There is intentionally no headless page-tree mutation path. The open editor store is the single source of truth for draft edits; a second DB mutation path would desynchronize node state and overwrite the live document. Relayed edits need no post-tool save step: store mutations stream to the collab relay the moment they land, and every headless read (plus `site_publish`) flushes the relay server-side before it touches the DB — so a following read or publish always observes the edit. There is no client-side save flush, and no window in which the MCP caller can see stale data.
+
+A call with an input key the tool does not have is an error (`isError`), not a write with the key dropped: the message names the key and lists the valid ones, and the tool does not run. This covers argument names, nested objects such as `seo`, node props on `site_update_node_props`, and field ids on the content field tools. See [agent.md → Tools](agent.md#tools).
 
 Writes remain drafts. Clients should finish and verify an edit sequence, then call `site_publish` once only when deployment was requested.
 

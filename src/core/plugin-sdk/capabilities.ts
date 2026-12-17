@@ -11,6 +11,7 @@ export interface PluginCapability {
   surfaces: PluginCapabilitySurface[]
 }
 
+/** @experimental May change in any minor release. */
 export const PLUGIN_CAPABILITIES: PluginCapability[] = [
   {
     permission: 'admin.navigation',
@@ -92,7 +93,7 @@ export const PLUGIN_CAPABILITIES: PluginCapability[] = [
   {
     permission: 'cms.hooks',
     label: 'Subscribe to CMS lifecycle events and filters',
-    description: 'Allows the plugin server entrypoint to listen to CMS events (publish, content changes, page updates) and to register filters that transform values before they leave the CMS. A filter on published HTML sees public pages as they are sent. A members-only page rendered for a member reaches the filter only if the plugin may also read site members.',
+    description: 'Allows the plugin server entrypoint to listen to publish events and to filter public pages as they are sent. It does not open anything another permission guards: entry events and the entry cells filter reach the plugin only for tables its content access covers, member events and members-only pages only if it may read site members, and previews of unpublished work never.',
     risk: 'high',
     surfaces: ['server', 'cms'],
   },
@@ -121,6 +122,13 @@ export const PLUGIN_CAPABILITIES: PluginCapability[] = [
     permission: 'editor.store.write',
     label: 'Modify editor state',
     description: 'Allows the plugin to mutate editor store state through a host transaction.',
+    risk: 'high',
+    surfaces: ['editor'],
+  },
+  {
+    permission: 'editor.fragments',
+    label: 'Insert site fragments and apply themes',
+    description: 'Allows the plugin to insert sections, pages and components into the open document from fragment files it supplies, and to apply design themes to the site. An insert can add classes, colours, fonts and components to the site, upload media files and create data tables; anything the site already has stays as it is. A theme replaces the site\'s colours, font tokens, type and spacing scales and root custom properties with its own, and can upload font files. One undo reverts an insert or a theme; uploaded files and created tables stay.',
     risk: 'high',
     surfaces: ['editor'],
   },
@@ -198,7 +206,7 @@ export const PLUGIN_CAPABILITIES: PluginCapability[] = [
   {
     permission: 'cms.content.publish',
     label: 'Publish CMS content',
-    description: 'Allows the plugin to publish or schedule-publish individual entries and to republish every published page. The full publish pipeline runs (publish.before → publish.html → publish.after), so hook listeners from other plugins fire as part of the chain.',
+    description: 'Allows the plugin to publish or schedule-publish individual entries and to republish every directly routable published page. The full publish pipeline runs (publish.before → publish.html → publish.after), so hook listeners from other plugins fire as part of the chain.',
     risk: 'high',
     surfaces: ['server', 'cms'],
   },
@@ -264,18 +272,22 @@ const capabilityByPermission = new Map(
   PLUGIN_CAPABILITIES.map((capability) => [capability.permission, capability]),
 )
 
+/** @experimental May change in any minor release. */
 export function isPluginPermission(value: unknown): value is PluginPermission {
   return typeof value === 'string' && capabilityByPermission.has(value as PluginPermission)
 }
 
+/** @experimental May change in any minor release. */
 export function permissionLabel(permission: PluginPermission): string {
   return capabilityByPermission.get(permission)?.label ?? permission
 }
 
+/** @experimental May change in any minor release. */
 export function permissionDescription(permission: PluginPermission): string {
   return capabilityByPermission.get(permission)?.description ?? ''
 }
 
+/** @experimental May change in any minor release. */
 export function permissionsForSurface(surface: PluginCapabilitySurface): PluginPermission[] {
   return PLUGIN_CAPABILITIES
     .filter((capability) => capability.surfaces.includes(surface))

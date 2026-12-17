@@ -21,7 +21,7 @@
  * DataMeta is fetched once and cached module-level in `./cache.ts`.
  */
 
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useId, useState, type RefObject } from 'react'
 import type { PropertyControl } from '@core/module-engine'
 import type { DynamicPropBinding } from '@core/page-tree'
 import type { LoopItem, LoopSourceField } from '@core/loops/types'
@@ -33,7 +33,12 @@ import { SkeletonBlock } from '@ui/components/Skeleton'
 import { ImageSolidIcon } from 'pixel-art-icons/icons/image-solid'
 import { VideoSolidIcon } from 'pixel-art-icons/icons/video-solid'
 import { getFieldIcon } from '@admin/pages/data/utils/fieldIcons'
-import { isFieldBindable, type PropertyControlKind } from './bindingCompatibility'
+import {
+  loopFieldEligibility,
+  metaFieldEligibility,
+  type BindingEligibility,
+  type PropertyControlKind,
+} from './bindingCompatibility'
 import { _cachedMemberFields, _cachedMeta, loadDataMeta, loadMemberProfileFields } from './cache'
 import { memberSourceFields, SYSTEM_SOURCES, type SystemSourceId } from './systemSources'
 import { getCmsDataTable, previewCmsDataLoopItems } from '@core/persistence/cmsData'
@@ -43,7 +48,6 @@ import {
   formatMetaFieldPreview,
   formatPreviewValue,
   loopFieldFormat,
-  loopFieldMatchesControl,
   type FieldEntry,
   type FieldGroup,
 } from './helpers'
@@ -283,11 +287,14 @@ export function DataBindingPicker({
 
   // ─── Field list assembly ───────────────────────────────────────────────
   const controlKind = control.type as PropertyControlKind
+  const reasonIdPrefix = `${useId()}-reason-`
 
-  function entryMatchesControl(entry: FieldEntry): boolean {
-    if (fieldSelectionMode === 'token') return true
-    if (entry.kind === 'meta') return isFieldBindable(controlKind, entry.field)
-    return loopFieldMatchesControl(entry.field, controlKind)
+  // Token insertion into a rich document (the Content body) takes any field.
+  // A property control takes only what its prop can publish.
+  function entryEligibility(entry: FieldEntry): BindingEligibility {
+    if (fieldSelectionMode === 'token') return { status: 'offered' }
+    if (entry.kind === 'meta') return metaFieldEligibility(controlKind, entry.field)
+    return loopFieldEligibility(controlKind, entry.field)
   }
 
   // All applicable groups, top to bottom. Computed once based on context —
@@ -346,13 +353,14 @@ export function DataBindingPicker({
     return result
       .map((group) => ({
         ...group,
-        entries: group.entries.filter(entryMatchesControl),
+        entries: group.entries.filter((entry) => entryEligibility(entry).status !== 'hidden'),
       }))
       .filter((group) => group.entries.length > 0)
   })()
 
-  // Show the empty hint when the current scope has nothing usable for this
-  // control after filtering out incompatible/internal fields.
+  // Show the empty hint when the current scope has no field related to this
+  // control. A group that holds only unavailable rows still renders, since
+  // each of those rows states its own reason.
   const hasNoUsableFields = groups.length === 0
 
   // ─── Table existence (for the footer hint) ─────────────────────────────
@@ -407,119 +415,63 @@ export function DataBindingPicker({
 
   // ─── Render: single field row ──────────────────────────────────────────
   function renderFieldRow(entry: FieldEntry): React.ReactNode {
-    if (entry.kind === 'meta') {
-      const { field } = entry
-      const FieldIcon = getFieldIcon(field.type)
-      const bindable =
-        fieldSelectionMode === 'token' || isFieldBindable(controlKind, field)
-      const tooltip = !bindable
-        ? `Cannot bind a ${field.type} field to a ${control.label} control`
-        : undefined
-      const rawValue = getFieldPreviewValue(entry)
-      const previewText = formatMetaFieldPreview(field, rawValue)
-
-      return (
-        <Button
-          key={field.id}
-          variant="ghost"
-          size="md"
-          fullWidth
-          align="start"
-          disabled={!bindable}
-          tooltip={tooltip}
-          onClick={() => {
-            if (bindable) pickMetaField(field)
-          }}
-          type="button"
-        >
-          <span className={styles.fieldRowInner}>
-            <span className={styles.fieldTypeIcon}>
-              {field.type === 'media' && field.mediaKind === 'video' ? (
-                <VideoSolidIcon size={12} aria-hidden="true" />
-              ) : (
-                <FieldIcon size={12} aria-hidden="true" />
-              )}
-            </span>
-            <span className={styles.fieldRowText}>
-              <span className={styles.fieldLabel}>{field.label}</span>
-            </span>
-            <span className={styles.fieldValue} title={previewText}>{previewText}</span>
-          </span>
-        </Button>
-      )
-    }
-
-    if (entry.kind === 'system') {
-      const { source, field } = entry
-      const bindable =
-        fieldSelectionMode === 'token' || loopFieldMatchesControl(field, controlKind)
-      const tooltip = !bindable
-        ? `Cannot bind this ${source} field to a ${control.label} control`
-        : undefined
-      const rawValue = getFieldPreviewValue(entry)
-      const previewText = formatPreviewValue(rawValue)
-
-      return (
-        <Button
-          key={`${source}.${field.id}`}
-          variant="ghost"
-          size="md"
-          fullWidth
-          align="start"
-          disabled={!bindable}
-          tooltip={tooltip}
-          onClick={() => {
-            if (bindable) pickSystemField(source, field)
-          }}
-          type="button"
-        >
-          <span className={styles.fieldRowInner}>
-            <span className={styles.fieldTypeIcon}>
-              <LoopFieldIcon format={field.format} />
-            </span>
-            <span className={styles.fieldRowText}>
-              <span className={styles.fieldLabel}>{field.label}</span>
-            </span>
-            <span className={styles.fieldValue} title={previewText}>{previewText}</span>
-          </span>
-        </Button>
-      )
-    }
-
-    // Loop source field.
+    const eligibility = entryEligibility(entry)
+    const unavailableReason = eligibility.status === 'unavailable' ? eligibility.reason : null
     const { field } = entry
-    const bindable =
-      fieldSelectionMode === 'token' || loopFieldMatchesControl(field, controlKind)
-    const tooltip = !bindable
-      ? `Cannot bind this loop field to a ${control.label} control`
-      : undefined
     const rawValue = getFieldPreviewValue(entry)
-    const previewText = formatPreviewValue(rawValue)
 
-    return (
+    let key: string
+    let icon: React.ReactNode
+    let previewText: string
+    let pick: () => void
+    if (entry.kind === 'meta') {
+      const FieldIcon = getFieldIcon(entry.field.type)
+      key = entry.field.id
+      icon = entry.field.type === 'media' && entry.field.mediaKind === 'video'
+        ? <VideoSolidIcon size={12} aria-hidden="true" />
+        : <FieldIcon size={12} aria-hidden="true" />
+      previewText = formatMetaFieldPreview(entry.field, rawValue)
+      pick = () => pickMetaField(entry.field)
+    } else {
+      key = entry.kind === 'system' ? `${entry.source}.${entry.field.id}` : `loop.${entry.field.id}`
+      icon = <LoopFieldIcon format={entry.field.format} />
+      previewText = formatPreviewValue(rawValue)
+      pick = entry.kind === 'system'
+        ? () => pickSystemField(entry.source, entry.field)
+        : () => pickLoopField(entry.field)
+    }
+
+    const row = (
       <Button
-        key={`loop.${field.id}`}
+        key={key}
         variant="ghost"
         size="md"
         fullWidth
         align="start"
-        disabled={!bindable}
-        tooltip={tooltip}
-        onClick={() => {
-          if (bindable) pickLoopField(field)
-        }}
+        disabled={unavailableReason !== null}
+        aria-describedby={unavailableReason !== null ? `${reasonIdPrefix}${key}` : undefined}
+        onClick={pick}
         type="button"
       >
         <span className={styles.fieldRowInner}>
-          <span className={styles.fieldTypeIcon}>
-            <LoopFieldIcon format={field.format} />
-          </span>
+          <span className={styles.fieldTypeIcon}>{icon}</span>
           <span className={styles.fieldRowText}>
             <span className={styles.fieldLabel}>{field.label}</span>
           </span>
           <span className={styles.fieldValue} title={previewText}>{previewText}</span>
         </span>
       </Button>
+    )
+    if (unavailableReason === null) return row
+
+    // The reason sits outside the dimmed button so it stays readable.
+    return (
+      <div key={key} className={styles.unavailableField}>
+        {row}
+        <p id={`${reasonIdPrefix}${key}`} className={styles.incompatibleHint}>
+          {unavailableReason}
+        </p>
+      </div>
     )
   }
 

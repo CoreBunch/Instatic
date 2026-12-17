@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import type { ReactNode } from 'react'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from '@admin/lib/routing'
 import { UsersPage } from '@users/UsersPage'
 import { AdminSessionProvider } from '@admin/session'
@@ -55,9 +55,10 @@ const roles = [
   },
 ]
 
-function userFixture(overrides: Partial<CmsCurrentUser>): CmsCurrentUser {
+function userFixture(overrides: Partial<CmsCurrentUser>): CmsCurrentUser & { invitationPending: boolean } {
   return {
     id: 'user',
+    invitationPending: false,
     email: 'user@example.com',
     displayName: 'User',
     status: 'active',
@@ -251,7 +252,12 @@ beforeEach(() => {
   setupEditorState()
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users })
+    if (url.startsWith('/admin/api/cms/users?q=')) {
+      const query = new URL(url, 'http://localhost').searchParams.get('q')!.toLowerCase()
+      const matches = users.filter((user) => user.email.toLowerCase().includes(query))
+      return json({ users: matches, invitations: { link: true, email: false }, offset: 0, matching: matches.length })
+    }
+    if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users, invitations: { link: true, email: false }, offset: 0, matching: users.length })
     if (url === '/admin/api/cms/roles' && init?.method === 'GET') return json({ roles })
     if (url === '/admin/api/cms/audit' && init?.method === 'GET') return json({ events: auditEvents })
     const ambient = ambientFetchFallback(url)
@@ -271,7 +277,7 @@ describe('UsersPage', () => {
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       calls.push(`${init?.method ?? 'GET'} ${url}`)
-      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users })
+      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users, invitations: { link: true, email: false }, offset: 0, matching: users.length })
       if (url === '/admin/api/cms/roles' && init?.method === 'GET') return json({ roles })
       if (url === '/admin/api/cms/audit' && init?.method === 'GET') return json({ events: auditEvents })
       const ambient = ambientFetchFallback(url)
@@ -295,12 +301,34 @@ describe('UsersPage', () => {
     expect(calls).not.toContain('GET /admin/api/cms/audit')
   })
 
+  it('disables Invite user when the site cannot make an invitation link', async () => {
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users, invitations: { link: false, email: false }, offset: 0, matching: users.length })
+      if (url === '/admin/api/cms/roles' && init?.method === 'GET') return json({ roles })
+      const ambient = ambientFetchFallback(url)
+      if (ambient) return ambient
+      return json({ error: `Unhandled ${url}` }, 500)
+    }
+
+    render(
+      <Wrapper user={currentUser(['users.manage'])}>
+        <UsersPage />
+      </Wrapper>,
+    )
+
+    expect(await screen.findByRole('table', { name: 'Users' })).toBeDefined()
+    const inviteButton = screen.getByRole('button', { name: 'Invite user' })
+    expect(inviteButton.hasAttribute('disabled') || inviteButton.getAttribute('aria-disabled') === 'true').toBe(true)
+    expect(screen.getByRole('button', { name: 'Create User' }).hasAttribute('disabled')).toBe(false)
+  })
+
   it('limits a role manager to role management affordances without fetching users or audit events', async () => {
     const calls: string[] = []
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       calls.push(`${init?.method ?? 'GET'} ${url}`)
-      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users })
+      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users, invitations: { link: true, email: false }, offset: 0, matching: users.length })
       if (url === '/admin/api/cms/roles' && init?.method === 'GET') return json({ roles })
       if (url === '/admin/api/cms/audit' && init?.method === 'GET') return json({ events: auditEvents })
       const ambient = ambientFetchFallback(url)
@@ -329,7 +357,7 @@ describe('UsersPage', () => {
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       calls.push(`${init?.method ?? 'GET'} ${url}`)
-      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users })
+      if (url === '/admin/api/cms/users' && init?.method === 'GET') return json({ users, invitations: { link: true, email: false }, offset: 0, matching: users.length })
       if (url === '/admin/api/cms/roles' && init?.method === 'GET') return json({ roles })
       if (url === '/admin/api/cms/audit' && init?.method === 'GET') return json({ events: auditEvents })
       const ambient = ambientFetchFallback(url)
@@ -417,37 +445,31 @@ describe('UsersPage', () => {
     expect(usersTable.getAttribute('data-density')).toBe('compact')
 
     const ownerRow = await screen.findByLabelText('User hello@davidbabinec.com')
-    expect(within(ownerRow).queryByRole('button', { name: /suspend/i })).toBeNull()
-    expect(within(ownerRow).queryByRole('button', { name: /delete/i })).toBeNull()
-    expect(within(ownerRow).queryByRole('button', { name: /reset/i })).toBeNull()
-    expect(within(ownerRow).queryByRole('button', { name: /actions/i })).toBeNull()
-    expect(within(ownerRow).queryByRole('combobox')).toBeNull()
-    expect(within(ownerRow).getByText('Owner account')).toBeDefined()
-    expect(within(ownerRow).getByText('Owner account').getAttribute('data-accent')).toBeTruthy()
+    expect(screen.queryByRole('article', { name: 'User details' })).toBeNull()
+    fireEvent.click(within(ownerRow).getByRole('button'))
+    const ownerPanel = screen.getByRole('article', { name: 'User details' })
+    expect(within(ownerPanel).getByText('Owner account')).toBeDefined()
+    expect(within(ownerPanel).queryByRole('group', { name: 'User actions' })).toBeNull()
+    fireEvent.click(within(ownerPanel).getByRole('button', { name: 'Close details' }))
+    expect(screen.queryByRole('article')).toBeNull()
 
+    const search = screen.getByLabelText('Search name or email')
+    fireEvent.change(search, { target: { value: 'TEST@' } })
+    await waitFor(() => expect(screen.queryByLabelText('User hello@davidbabinec.com')).toBeNull())
     const userRow = screen.getByLabelText('User test@test.com')
-    expect(within(userRow).getByText('Active').getAttribute('data-accent')).toBeTruthy()
-    expect(within(userRow).getByText('Member').getAttribute('data-accent')).toBeTruthy()
-    expect(within(userRow).queryByRole('button', { name: /edit tester one/i })).toBeNull()
-    expect(within(userRow).queryByRole('button', { name: /reset password for tester one/i })).toBeNull()
-    expect(within(userRow).queryByRole('button', { name: /suspend tester one/i })).toBeNull()
-    expect(within(userRow).queryByRole('button', { name: /delete tester one/i })).toBeNull()
-
-    fireEvent.click(within(userRow).getByRole('button', { name: /actions for tester one/i }))
-    const userMenu = screen.getByRole('menu', { name: 'User actions for Tester One' })
-    expect(within(userMenu).getByRole('menuitem', { name: 'Edit' })).toBeDefined()
-    expect(within(userMenu).getByRole('menuitem', { name: 'Reset password' })).toBeDefined()
-    expect(within(userMenu).getByRole('menuitem', { name: 'Suspend' })).toBeDefined()
-    expect(within(userMenu).getByRole('menuitem', { name: 'Delete' })).toBeDefined()
-
-    fireEvent.click(within(userMenu).getByRole('menuitem', { name: 'Edit' }))
+    expect(within(userRow).getByText('Active')).toBeDefined()
+    expect(within(userRow).getByText('Member')).toBeDefined()
+    fireEvent.click(within(userRow).getByRole('button'))
+    const panel = screen.getByRole('article', { name: 'User details' })
+    const actions = within(panel).getByRole('group', { name: 'User actions' })
+    expect(within(actions).getByRole('button', { name: 'Suspend' })).toBeDefined()
+    expect(within(actions).getByRole('button', { name: 'Delete user' })).toBeDefined()
+    fireEvent.click(within(actions).getByRole('button', { name: 'Edit user' }))
     const editDialog = screen.getByRole('dialog', { name: 'Edit User' })
     expect(within(editDialog).getByDisplayValue('test@test.com')).toBeDefined()
 
     fireEvent.click(within(editDialog).getByRole('button', { name: 'Close dialog' }))
-    fireEvent.click(within(userRow).getByRole('button', { name: /actions for tester one/i }))
-    const resetMenu = screen.getByRole('menu', { name: 'User actions for Tester One' })
-    fireEvent.click(within(resetMenu).getByRole('menuitem', { name: 'Reset password' }))
+    fireEvent.click(within(actions).getByRole('button', { name: 'Reset password' }))
     const resetDialog = screen.getByRole('dialog', { name: 'Reset Password' })
     expect(within(resetDialog).getByLabelText('New password')).toBeDefined()
 

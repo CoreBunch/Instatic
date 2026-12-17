@@ -45,7 +45,8 @@ src/core/siteImport/
 ├── cssToStyleRules.ts   — single-file CSS → StyleRule[] / @keyframes raw rules + AssetRef[] + warnings
 ├── colorTokens.ts       — extract root custom-property color tokens from :root/html/body rules
 ├── fontTokens.ts        — extract root --font-* custom properties as ImportFontToken[] from :root/html/body rules
-├── fontImports.ts       — resolve trusted Google CSS2 @import rules into installed-font requests
+├── cssNesting.ts        — flatten native CSS nesting into plain rules before conversion
+├── fontImports.ts       — resolve trusted Google CSS2 @import rules and stylesheet links into installed-font requests
 ├── scriptDependencies.ts — rewrite known npm ESM CDN imports in module scripts into bare package imports + dependency requests
 ├── scriptOrder.ts       — merge every page's script document order into the one priority sequence the runtime sorts by
 ├── cssImports.ts        — expand unconditional local CSS @import graphs while preserving each source path
@@ -150,7 +151,9 @@ User drops files / folder / static .zip / CMS bundle .zip
             ▼
     buildAssetPlan(pagePlans, cssFileResults, fileMap, rawStylesheetSources)
             │  normalizes url() in node props, HTML attributes, CSS values, raw @keyframes
-            │  CSS, and kept-stylesheet text to FileMap keys
+            │  CSS, and kept-stylesheet text to FileMap keys; after exact and
+            │  punctuation-insensitive misses, a unique path suffix can match
+            │  files stored below an exporter-specific archive directory
             │  resolves @font-face → ImportFontFamily[]
             │  flattens kept stylesheets (mode 'file') → ImportStylesheet[]
             │  collects deduplicated asset list
@@ -266,7 +269,8 @@ Inline classic scripts in `<head>` run immediately, including those with `async`
 | `h1`, `body`, `a:hover` | `StyleRule{ kind:'ambient', selector: verbatim }` |
 | `@media ... { … }` | Merged into a matching viewport context's `contextStyles` when it matches a configured media query (or an older/default max-width threshold); otherwise preserved as a reusable media condition |
 | Unconditional local `@import "file.css"` | Followed recursively from the linked stylesheet; the imported file keeps its own source path so relative `url(...)` assets resolve correctly |
-| Trusted Google CSS2 `@import` | Parsed into `ImportGoogleFont` install requests and committed as self-hosted installed font entries |
+| Native CSS nesting (`.card { &:hover {} .title {} @media (…) {} }`) | Flattened to plain rules before conversion by `flattenCssNesting` (`cssNesting.ts`), in source order. A nested selector under a selector list expands per parent (`.a:hover, .b:hover`) rather than `:is(.a, .b):hover` |
+| Trusted Google CSS2 `@import`, or a page's `<link rel="stylesheet">` to the same URL | Parsed into `ImportGoogleFont` install requests and committed as self-hosted installed font entries. A link counts as requested by converted CSS (`requestedByConvertedCss`), since it belongs to no stylesheet file |
 | `@keyframes` | Stored as a supported ambient raw CSS rule and emitted globally by the publisher after its raw-keyframes safety gate |
 | Conditional local `@import`, arbitrary external `@import`, `@layer` | Dropped; source text added to `droppedAtRules`; a `dropped-at-rule` warning emitted when surfaced by the CSS engine |
 | `@font-face` | Captured as `ParsedFontFace`; resolved into `ImportFontFamily` by `buildAssetPlan` |
@@ -278,7 +282,7 @@ Inline classic scripts in `<head>` run immediately, including those with `async`
 Every top-level linked stylesheet imports in one of two user-selectable modes (`StylesheetImportMode`, picked in the Review step's Style rules pane, default `'convert'`):
 
 - **`'convert'`** — the sheet is parsed into editable style rules: class rules become registry classes, ambient rules, `@keyframes`, colour/font token extraction. Converted sheets merge into the site's ONE global cascade, CSS-natively — exactly like a browser loading them all.
-- **`'file'`** — the sheet's CSS imports verbatim as a `SiteFile` (`type: 'style'`) plus a `site.runtime.styles` entry scoped to **exactly the pages that linked it**. No selector rewriting, no generated classes — page isolation comes from the runtime scope, and the file is immediately editable in the Site panel / code editor and rendered in the canvas via the user-stylesheet pipeline. Kept sheets skip ALL semantic extraction (no rules, no tokens — the file is the single source of truth); only two things still touch them: `url(...)` payloads normalise to FileMap keys so referenced media/fonts upload and rewrite (`buildAssetPlan.normalizeRawCssUrls`), and trusted Google CSS2 `@import`s are stripped + installed as self-hosted fonts. The sheet's unconditional local `@import` graph is flattened into the file in cascade order (each part keeps a `/* source path */` header). Nodes keep their class-name tokens; commit auto-creates bare style-less registry classes for them (the standard `linkImportedClassNames` step), so pills and pickers work and panel overrides can layer on top.
+- **`'file'`** — the sheet's CSS imports verbatim as a `SiteFile` (`type: 'style'`) plus a `site.runtime.styles` entry scoped to **exactly the pages that linked it**. No selector rewriting, no generated classes — page isolation comes from the runtime scope, and the file is immediately editable in the Site panel / code editor and rendered in the canvas via the user-stylesheet pipeline. A kept sheet that puts its rules in cascade layers (a Tailwind v4 build) applies as written: the publisher's reset and framework tokens sit in lower layers (`docs/features/publisher.md`, "Cascade layers"). Kept sheets skip ALL semantic extraction (no rules, no tokens — the file is the single source of truth); only two things still touch them: `url(...)` payloads normalise to FileMap keys so referenced media/fonts upload and rewrite (`buildAssetPlan.normalizeRawCssUrls`), and trusted Google CSS2 `@import`s are stripped + installed as self-hosted fonts. The sheet's unconditional local `@import` graph is flattened into the file in cascade order (each part keeps a `/* source path */` header). Nodes keep their class-name tokens; commit auto-creates bare style-less registry classes for them (the standard `linkImportedClassNames` step), so pills and pickers work and panel overrides can layer on top.
 
 ## Stylesheets no page links
 
@@ -468,6 +472,7 @@ On success the same step switches to its **complete** state — a success mark, 
 | `blocked-property` | A CSS property name is on the security denylist (`behavior`, `-moz-binding`, …) — declaration dropped |
 | `duplicate-class` | Two `.foo {}` rules in the same file; both stay separate rules in source order, so the later one still cascades after anything between them (the repeat becomes an ambient fragment at commit) |
 | `missing-stylesheet` | A `<link rel="stylesheet">` href was not found in the FileMap (a cache-busting `?v=…` query is stripped before the lookup, so it is not a cause) |
+| `external-stylesheet` | A page's `<link rel="stylesheet">` points at a stylesheet hosted elsewhere. The import has no copy, so the link is not carried over and the page loses those styles. A Google Fonts CSS2 link is installed as fonts instead and not reported. Ranked with the missing files, so the import log opens |
 | `asset-upload-failed` | An individual asset upload was rejected by the server; the original FileMap path remains in the import |
 | `asset-folder-failed` | The asset uploaded and its URL was rewritten, but filing it under the folder mirroring its bundle path failed; it sits at the media root |
 | `script-order-conflict` | Two pages link the same scripts in contradictory orders; the order from the page that links them first wins |
@@ -527,6 +532,7 @@ outside the archive are normal and would bury the real misses.
 
 - [docs/features/html-import.md](html-import.md) — `@core/htmlImport` is used by `htmlPagePlan.ts` to parse each HTML file's body into a `PageNode` fragment
 - [docs/features/site-transfer.md](site-transfer.md) — CMS bundle export/import archive format and server endpoints used by the CMS branch of this modal
+- [docs/features/fragments.md](fragments.md) — inserting one section, page or component from another site; shares the cascade-order allocator (`createStyleRuleOrderAllocator`, `@core/page-tree`)
 - [docs/reference/page-tree.md](../reference/page-tree.md) — `NodeTree<PageNode>`, `ImportFragment` shape
 - [docs/reference/typebox-patterns.md](../reference/typebox-patterns.md) — boundary validation
 - Source-of-truth files:

@@ -16,13 +16,11 @@ import type { DbClient } from '../../../server/db'
 import { makePage, makeSite } from '../fixtures'
 
 async function publishOnce(db: DbClient, pageIds: string[], n: number): Promise<string[]> {
-  const site = makeSite({ pages: pageIds.map((id) => makePage({ id })) })
-  const pages = pageIds.map((pageId) => {
-    const versionId = `${pageId}-v${n}`
+  const site = makeSite({ pages: pageIds.map((id) => makePage({ id, slug: id })) })
+  const pages = site.pages.map((page) => {
+    const versionId = `${page.id}-v${n}`
     return {
-      pageId,
-      title: pageId,
-      slug: pageId,
+      page,
       versionId,
       versionNumber: n,
       runtimeAssets: null,

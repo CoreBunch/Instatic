@@ -10,11 +10,13 @@ import {
   publishCmsDataRow,
   saveCmsDataRowDraft,
   updateCmsDataRowAuthor,
+  setCmsDataRowPublishedAt,
   updateCmsDataRowTable,
   updateCmsDataTable,
   updateCmsDataRowStatus,
 } from '@core/persistence'
 import { useWorkspaceLayout } from '@admin/state/workspaceLayout'
+import { isMobileViewport } from '@admin/lib/mobileViewport'
 import type {
   DataTable,
   DataRow,
@@ -93,7 +95,7 @@ export function useContentWorkspace({
     selectedEntryRef.current = entry
     editorViewRef.current = null
     setSelectedEntry(entry)
-    if (entry) setRightPanel({ collapsed: false })
+    if (entry && !isMobileViewport()) setRightPanel({ collapsed: false })
   }, [setRightPanel])
 
   useEffect(() => {
@@ -505,6 +507,17 @@ export function useContentWorkspace({
     return updatedRow
   }
 
+  const updateEntryPublishedAt = async (
+    entry: DataRow,
+    publishedAtIso: string | null,
+  ) => {
+    setError(null)
+    const updatedRow = await setCmsDataRowPublishedAt(entry.id, publishedAtIso)
+    setEntries((current) => updateRowList(current, updatedRow))
+    if (selectedEntry?.id === entry.id) selectEntry(updatedRow)
+    return updatedRow
+  }
+
   const moveEntryToCollection = async (
     entry: DataRow,
     tableId: string,
@@ -566,6 +579,7 @@ export function useContentWorkspace({
     publishEntry,
     updateEntryStatus,
     updateEntryAuthor,
+    updateEntryPublishedAt,
     moveEntryToCollection,
     moveSelectedEntryToCollection,
   }

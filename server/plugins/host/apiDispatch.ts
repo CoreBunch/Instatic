@@ -57,7 +57,6 @@ import {
   handleContentEntriesGet,
   handleContentEntriesGetBySlug,
   handleContentEntriesList,
-  handleContentEntriesMoveTable,
   handleContentEntriesPublish,
   handleContentEntriesUpdate,
   handleContentEntriesUpdateMany,
@@ -67,14 +66,17 @@ import {
   handleContentTablesCreate,
   handleContentTablesGet,
   handleContentTablesList,
+} from './handlers/content'
+import {
   handleContentTreeMutate,
   handleContentTreeRead,
   handleContentTreeReplace,
-} from './handlers/content'
+} from './handlers/contentTree'
 import { handleMailSend, handleMailSendExternal, handleSitePublicUrl } from './handlers/mail'
 import { handleRateLimitTake } from './handlers/rateLimit'
 import {
   handleMembersDeletedSince,
+  handleMembersSendSignInLink,
   handleMembersEmailStatus,
   handleMembersEnsure,
   handleMembersExportProvider,
@@ -139,7 +141,6 @@ const apiHandlers = {
   'cms.content.entries.update': handleContentEntriesUpdate,
   'cms.content.entries.delete': handleContentEntriesDelete,
   'cms.content.entries.publish': handleContentEntriesPublish,
-  'cms.content.entries.moveTable': handleContentEntriesMoveTable,
   'cms.content.entries.createMany': handleContentEntriesCreateMany,
   'cms.content.entries.updateMany': handleContentEntriesUpdateMany,
   'cms.content.entries.deleteMany': handleContentEntriesDeleteMany,
@@ -152,6 +153,7 @@ const apiHandlers = {
   'cms.members.get': handleMembersGet,
   'cms.members.invite': handleMembersInvite,
   'cms.members.ensure': handleMembersEnsure,
+  'cms.members.sendSignInLink': handleMembersSendSignInLink,
   'cms.members.emailStatus': handleMembersEmailStatus,
   'cms.members.exportProvider': handleMembersExportProvider,
   'cms.members.deletedSince': handleMembersDeletedSince,

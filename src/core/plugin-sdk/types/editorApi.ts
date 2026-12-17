@@ -1,4 +1,3 @@
-import type { EditorStore } from '@site/store/types'
 import type {
   PluginRecord,
   StorageListOptions,
@@ -7,8 +6,33 @@ import type {
 import type { PluginCanvasOverlay } from './canvasOverlays'
 import type { PluginCommand, PluginPaletteProvider, PluginToolbarButton } from './commands'
 import type { PluginDashboardWidget } from './dashboardWidgets'
+import type { EditorFragmentsApi } from './fragments'
 import type { PluginEditorPanel } from './panels'
 import type { PluginPermission } from './permissions'
+
+// ---------------------------------------------------------------------------
+// ExperimentalEditorState — what a plugin is told about the editor store
+// ---------------------------------------------------------------------------
+
+/**
+ * The editor's state as `api.editor.store.read`, `api.editor.store.transaction`
+ * and `useEditorStore` hand it to a plugin. At runtime it is the editor's
+ * whole internal store. Only the fields named here are typed; anything else
+ * is reachable through the index signature as `unknown`, and its name and
+ * shape can change in any release.
+ *
+ * @experimental May change in any minor release.
+ */
+export interface ExperimentalEditorState {
+  /** The primary selected node, or null when nothing is selected. */
+  selectedNodeId: string | null
+  /** Every selected node, the primary one included. Empty when nothing is selected. */
+  selectedNodeIds: string[]
+  /** The page open on the canvas, or null. */
+  activePageId: string | null
+  /** The rest of the editor's internal state. Untyped on purpose. */
+  [key: string]: unknown
+}
 
 // ---------------------------------------------------------------------------
 // EditorPluginApi — the API surface available to editor entrypoints
@@ -36,6 +60,7 @@ export interface EditorPluginApi {
       register: (command: PluginCommand) => void
     }
     toolbar: {
+      /** @experimental May change in any minor release. */
       addButton: (button: PluginToolbarButton) => void
     }
     panels: {
@@ -44,10 +69,14 @@ export interface EditorPluginApi {
        * Requires the `editor.panels` permission. The panel id MUST start
        * with `<pluginId>.` — the runtime enforces the namespace at
        * registration time.
+       *
+       * @experimental May change in any minor release.
        */
       register: (panel: PluginEditorPanel) => void
     }
     canvas: {
+      /** Show the editable Live surface with breakpoint controls until released. */
+      requestLivePreview: () => () => void
       /**
        * Register a canvas overlay React component that mounts on top of
        * the rendered canvas. Requires the `editor.canvas` permission.
@@ -57,9 +86,30 @@ export interface EditorPluginApi {
       registerOverlay: (overlay: PluginCanvasOverlay) => void
     }
     store: {
-      read: () => EditorStore
-      transaction: (mutate: (store: EditorStore) => void) => void
+      /**
+       * The editor's current state. Requires `editor.store.read`.
+       *
+       * @experimental May change in any minor release.
+       */
+      read: () => ExperimentalEditorState
+      /**
+       * Mutate a draft of the editor store in one step. Site changes are
+       * synced and persisted like any editor edit and undo as ONE step;
+       * editor-state changes apply live. False when nothing changed or the
+       * collab connection refused the edit. Requires `editor.store.write`.
+       *
+       * @experimental May change in any minor release.
+       */
+      transaction: (mutate: (store: ExperimentalEditorState) => void) => boolean
     }
+    /**
+     * Insert site fragments into the open document, apply a theme to the
+     * site, or plan either as a dry run. Requires the `editor.fragments`
+     * permission. Works while the site editor is open; elsewhere `insert`
+     * and `applyTheme` resolve `{ ok: false, stage: 'unavailable' }`, and
+     * `plan` and `planTheme` `{ ok: false }`.
+     */
+    fragments: EditorFragmentsApi
     /**
      * Command Spotlight (⌘K) integration.
      *
@@ -106,6 +156,7 @@ export interface EditorPluginApi {
   }
   cms: {
     storage: {
+      /** @experimental May change in any minor release. */
       collection: (resourceId: string) => {
         list: (options?: StorageListOptions) => Promise<StorageListResult>
         create: (data: Record<string, unknown>) => Promise<PluginRecord>

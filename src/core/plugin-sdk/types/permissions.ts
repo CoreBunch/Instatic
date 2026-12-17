@@ -2,6 +2,7 @@
 // Permission constants
 // ---------------------------------------------------------------------------
 
+/** @experimental May change in any minor release. */
 export const PLUGIN_PERMISSION_VALUES = [
   // Admin / nav
   'admin.navigation',
@@ -62,6 +63,12 @@ export const PLUGIN_PERMISSION_VALUES = [
   'editor.panels',
   'editor.store.read',
   'editor.store.write',
+  // Insert site fragments into the open document and apply themes to the
+  // site (`api.editor.fragments`): an insert adds classes, tokens,
+  // components, media and data tables the fragment needs, through the same
+  // flow as the editor's Insert fragment dialog; a theme replaces the site's
+  // design variables.
+  'editor.fragments',
   // Builder extensions
   'modules.register',
   'loops.register',

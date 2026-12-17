@@ -14,10 +14,10 @@
  * owns the sequencing, rendering, and disk artefacts. The dependency
  * direction is one-way: publish → repositories, never back.
  */
-import { listProtectedTables } from '../repositories/data/tableAccess'
+import { loadAccessIndex, rowRouteRules } from './accessGate'
 import type { DbClient } from '../db/client'
 import type { DataRow, DataRowVersion } from '@core/data/schemas'
-import { normalizeRouteBase, resolveTemplateChain } from '@core/templates'
+import { resolveTemplateChain } from '@core/templates'
 import {
   getPublishedDataRowByRoute,
   getRowTableRouteBase,
@@ -25,6 +25,7 @@ import {
   persistDataRowPublish,
   previousRouteChanged,
   publicDataPath,
+  setDataRowPublishedAt,
   type PreviousPublishedRoute,
 } from '../repositories/data/publish'
 import { getLatestPublishedSiteSnapshot } from '../repositories/publish'
@@ -54,6 +55,13 @@ export async function publishDataRow(
    */
   publisherUserId: string | null,
   uploadsDir?: string,
+  /**
+   * Explicit publish date (ISO 8601) for a content entry. Omitted, the entry
+   * keeps the date it already has and only an undated entry gets "now" (see
+   * `persistDataRowPublish`). Pages publish through the site pipeline, which
+   * does not take a date.
+   */
+  publishedAt?: string,
 ): Promise<PublishDataRowResult> {
   // Flush the collab relay before reading the row — a page/component/row doc
   // edited live may still hold un-persisted changes inside the debounce
@@ -61,7 +69,7 @@ export async function publishDataRow(
   await runPublishFlush()
   // Serialize against every other publish so the version read→bake→bump window
   // can't interleave and mis-stamp baked hole shells (ISS-038).
-  return withPublishLock(() => publishDataRowLocked(db, rowId, publisherUserId, uploadsDir))
+  return withPublishLock(() => publishDataRowLocked(db, rowId, publisherUserId, uploadsDir, publishedAt))
 }
 
 async function publishDataRowLocked(
@@ -69,37 +77,79 @@ async function publishDataRowLocked(
   rowId: string,
   publisherUserId: string | null,
   uploadsDir?: string,
+  publishedAt?: string,
 ): Promise<PublishDataRowResult> {
   const draft = await getDataRow(db, MAIN_SCOPE, rowId)
   if (!draft) throw new Error('data row not found')
   if (draft.tableId === 'pages') return publishPageRowLocked(db, draft, publisherUserId, uploadsDir)
 
-  const { row, version, previousRoute } = await persistDataRowPublish(db, rowId, publisherUserId)
+  const { row, version, previousRoute } = await persistDataRowPublish(db, rowId, publisherUserId, publishedAt)
 
-  // Layer A: incremental artefact update outside the transaction.
-  // Disk artefacts are derived state — errors are logged but do not fail
-  // the publish. The next full publish (publishDraftSite) will rebuild.
-  if (uploadsDir) {
-    // Pages that list this table were baked with the previous rows. Drop them
-    // first so the row's own artefact, written next, is the only fresh file
-    // left for a route that lists its own table.
-    await removeArtefactsLoopingOverTable(db, uploadsDir, row.tableId).catch((err) => {
-      console.error('[publish:row] failed to drop baked pages that loop over table', row.tableId, err)
-    })
-    // Bake with the NEXT publish version — `bumpPublishVersion()` below is the
-    // synchronous statement right after this await resolves, so a hole-shell
-    // baked here carries the version that becomes current with no gap.
-    const nextPublishVersion = getPublishVersion() + 1
-    await writeDataRowArtefact(db, uploadsDir, row, previousRoute, nextPublishVersion).catch((err) => {
-      console.error('[publish:row] static artefact write failed (live renderer remains active):', err)
-    })
-  }
+  if (uploadsDir) await refreshDataRowArtefacts(db, uploadsDir, row, previousRoute)
 
   // Layer B: invalidate the in-memory render cache so the next visitor request
   // re-renders against the freshly committed row version.
   bumpPublishVersion()
 
   return { row, version }
+}
+
+/**
+ * Change a content entry's publish date — backdating included — without
+ * publishing its draft. A live entry gets its baked output refreshed (its own
+ * page and every baked page listing its table), since both print the date.
+ * `null` clears a date set on an entry that is not live. Returns `null` when
+ * the row does not exist; throws `PublishDateStateError` when the row's state
+ * does not allow the change.
+ */
+export async function setDataRowPublishDate(
+  db: DbClient,
+  rowId: string,
+  publishedAtIso: string | null,
+  actorUserId: string | null,
+  uploadsDir?: string,
+): Promise<DataRow | null> {
+  return withPublishLock(async () => {
+    const result = await setDataRowPublishedAt(db, rowId, publishedAtIso, actorUserId)
+    if (!result) return null
+    if (result.liveSlug === null) return result.row
+    if (uploadsDir) {
+      // Re-bake under the live slug: an unpublished slug edit must not move
+      // the baked page.
+      await refreshDataRowArtefacts(db, uploadsDir, { ...result.row, slug: result.liveSlug }, null)
+    }
+    bumpPublishVersion()
+    return result.row
+  })
+}
+
+/**
+ * Layer A after a row's published state changed: drop the baked pages that
+ * loop over its table, then re-bake its own artefact.
+ */
+async function refreshDataRowArtefacts(
+  db: DbClient,
+  uploadsDir: string,
+  row: DataRow,
+  previousRoute: PreviousPublishedRoute | null,
+): Promise<void> {
+  // Incremental artefact update outside the transaction. Disk artefacts are
+  // derived state — errors are logged but do not fail the publish. The next
+  // full publish (publishDraftSite) will rebuild.
+  //
+  // Pages that list this table were baked with the previous rows. Drop them
+  // first so the row's own artefact, written next, is the only fresh file
+  // left for a route that lists its own table.
+  await removeArtefactsLoopingOverTable(db, uploadsDir, row.tableId).catch((err) => {
+    console.error('[publish:row] failed to drop baked pages that loop over table', row.tableId, err)
+  })
+  // Bake with the NEXT publish version — the caller's `bumpPublishVersion()`
+  // is the synchronous statement right after this await resolves, so a
+  // hole-shell baked here carries the version that becomes current with no gap.
+  const nextPublishVersion = getPublishVersion() + 1
+  await writeDataRowArtefact(db, uploadsDir, row, previousRoute, nextPublishVersion).catch((err) => {
+    console.error('[publish:row] static artefact write failed (live renderer remains active):', err)
+  })
 }
 
 /**
@@ -150,8 +200,8 @@ async function writeDataRowArtefact(
   const newPath = publicDataPath(tableInfo.tableRouteBase, publishedRow.slug)
   // Entries of a protected table never go to disk; drop any file left from
   // before the table was protected.
-  const protectedBases = (await listProtectedTables(db)).map((table) => table.routeBase)
-  if (protectedBases.includes(normalizeRouteBase(tableInfo.tableRouteBase))) {
+  // Protected by any rule the public router applies to the entry's route.
+  if (rowRouteRules(await loadAccessIndex(db), publishedDataRow.tableId, newPath).length > 0) {
     await removeArtefactInPlace(uploadsDir, newPath)
     return
   }
@@ -166,7 +216,7 @@ async function writeDataRowArtefact(
   })
   if (!rendered) return
 
-  const html = await applyPublishedHtmlPipeline(rendered, db)
+  const html = await applyPublishedHtmlPipeline(rendered, db, 'public')
   await updateArtefactInPlace(uploadsDir, newPath, html)
 }
 
@@ -190,9 +240,16 @@ export function retractDataRowArtefacts(
   db: DbClient,
   uploadsDir: string,
   row: Pick<DataRow, 'id' | 'tableId' | 'slug'>,
-  options: { wasPublished: boolean },
+  options: {
+    wasPublished: boolean
+    /**
+     * The route base the row's page was baked under, when that is no longer
+     * the route base of the table the row is in now (the row was moved).
+     */
+    bakedUnderRouteBase?: string
+  },
 ): Promise<void> {
-  return retractDataRowArtefactsMany(db, uploadsDir, [{ ...row, wasPublished: options.wasPublished }])
+  return retractDataRowArtefactsMany(db, uploadsDir, [{ ...row, ...options }])
 }
 
 /**
@@ -203,12 +260,14 @@ export function retractDataRowArtefacts(
 export function retractDataRowArtefactsMany(
   db: DbClient,
   uploadsDir: string,
-  rows: ReadonlyArray<Pick<DataRow, 'id' | 'tableId' | 'slug'> & { wasPublished: boolean }>,
+  rows: ReadonlyArray<
+    Pick<DataRow, 'id' | 'tableId' | 'slug'> & { wasPublished: boolean; bakedUnderRouteBase?: string }
+  >,
 ): Promise<void> {
   return withPublishLock(async () => {
     const ownPaths: string[] = []
     for (const row of rows) {
-      const routeBase = await getRowTableRouteBase(db, row.id)
+      const routeBase = row.bakedUnderRouteBase ?? (await getRowTableRouteBase(db, row.id))
       if (routeBase !== null) ownPaths.push(publicDataPath(routeBase, row.slug))
     }
     await removeArtefactsInPlace(uploadsDir, ownPaths)

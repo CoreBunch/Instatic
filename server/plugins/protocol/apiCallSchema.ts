@@ -43,7 +43,6 @@ import {
   ContentEntriesGetArgsSchema,
   ContentEntriesGetBySlugArgsSchema,
   ContentEntriesListArgsSchema,
-  ContentEntriesMoveTableArgsSchema,
   ContentEntriesPublishArgsSchema,
   ContentEntriesUpdateArgsSchema,
   ContentEntriesUpdateManyArgsSchema,
@@ -59,6 +58,7 @@ import {
 } from './schemas/content'
 import { MailSendArgsSchema, MailSendExternalArgsSchema } from './schemas/mail'
 import {
+  MembersSendSignInLinkArgsSchema,
   MembersEmailStatusArgsSchema,
   MembersDeletedSinceArgsSchema,
   MembersEnsureArgsSchema,
@@ -165,7 +165,6 @@ export const ApiCallSchemas = {
   'cms.content.entries.update': apiCallSchema('cms.content.entries.update', ContentEntriesUpdateArgsSchema),
   'cms.content.entries.delete': apiCallSchema('cms.content.entries.delete', ContentEntriesDeleteArgsSchema),
   'cms.content.entries.publish': apiCallSchema('cms.content.entries.publish', ContentEntriesPublishArgsSchema),
-  'cms.content.entries.moveTable': apiCallSchema('cms.content.entries.moveTable', ContentEntriesMoveTableArgsSchema),
   'cms.content.entries.createMany': apiCallSchema('cms.content.entries.createMany', ContentEntriesCreateManyArgsSchema),
   'cms.content.entries.updateMany': apiCallSchema('cms.content.entries.updateMany', ContentEntriesUpdateManyArgsSchema),
   'cms.content.entries.deleteMany': apiCallSchema('cms.content.entries.deleteMany', ContentEntriesDeleteManyArgsSchema),
@@ -178,6 +177,7 @@ export const ApiCallSchemas = {
   'cms.members.get': apiCallSchema('cms.members.get', MembersGetArgsSchema),
   'cms.members.invite': apiCallSchema('cms.members.invite', MembersInviteArgsSchema),
   'cms.members.ensure': apiCallSchema('cms.members.ensure', MembersEnsureArgsSchema),
+  'cms.members.sendSignInLink': apiCallSchema('cms.members.sendSignInLink', MembersSendSignInLinkArgsSchema),
   'cms.members.emailStatus': apiCallSchema('cms.members.emailStatus', MembersEmailStatusArgsSchema),
   'cms.members.exportProvider': apiCallSchema('cms.members.exportProvider', MembersExportProviderArgsSchema),
   'cms.members.deletedSince': apiCallSchema('cms.members.deletedSince', MembersDeletedSinceArgsSchema),
