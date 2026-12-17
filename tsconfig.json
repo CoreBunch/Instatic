@@ -7,6 +7,9 @@
   ],
   "compilerOptions": {
     "paths": {
+      "@instatic-cms/plugin-sdk": ["./src/core/plugin-sdk/index.ts"],
+      "@instatic-cms/plugin-sdk/host-ui": ["./src/admin/plugin-host-ui/index.ts"],
+      "@instatic-cms/plugin-sdk/host-hooks": ["./src/admin/plugin-host-hooks/index.ts"],
       "@core/*": ["./src/core/*"],
       "@modules/*": ["./src/modules/*"],
       "@ui/*": ["./src/ui/*"],

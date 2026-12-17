@@ -343,7 +343,7 @@ That's it. Users see it in the BlockLibrary; dragging it onto the grid persists 
 
 Plugins with `dashboard.widgets.register` permission register widgets from their admin-window entrypoint via `api.dashboard.widgets.register(...)`. The widget's `component` runs in the **admin React app** (not the QuickJS sandbox). Plugin server code runs sandboxed; plugin dashboard widgets do not.
 
-Every dashboard render location supplies the widget's plugin context, including the grid, Customize mode, and the Block Library preview. Host hooks imported from `@instatic/host-hooks` therefore resolve the registering plugin just as they do in panels, app pages, and canvas overlays.
+Every dashboard render location supplies the widget's plugin context, including the grid, Customize mode, and the Block Library preview. Host hooks imported from `@instatic-cms/plugin-sdk/host-hooks` therefore resolve the registering plugin just as they do in panels, app pages, and canvas overlays.
 
 ### Gate widget data on capability
 
