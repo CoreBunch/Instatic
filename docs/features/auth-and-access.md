@@ -39,9 +39,11 @@ server/auth/
 └── deviceLabel.ts    — UA → friendly device name for the sessions panel
 ```
 
-Handler endpoints: `server/handlers/cms/auth.ts`, `server/handlers/cms/passwordReset.ts`, `server/handlers/cms/me.ts`, `server/handlers/cms/setup.ts`, `server/handlers/cms/users.ts`, `server/handlers/cms/roles.ts`.
+Handler endpoints: `server/handlers/cms/auth.ts`, `server/handlers/cms/passwordReset.ts`, `server/handlers/cms/me.ts`, `server/handlers/cms/setup.ts`, `server/handlers/cms/users.ts`, `server/handlers/cms/userInvitations.ts`, `server/handlers/cms/userInvitationAccept.ts`, `server/handlers/cms/roles.ts`.
 
 The Admin users directory reads `GET /admin/api/cms/users?q=&offset=`. The response contains up to 50 `users`, the filtered total `matching`, and the starting `offset`. Search matches the display name or email. Results use creation order with the user ID as a tie-breaker.
+
+Inviting a user instead of creating one is described under [Admin user invitations](#admin-user-invitations).
 
 ---
 
@@ -329,6 +331,31 @@ Lock duration:    -   -   -   -   15m  30m    1h      2h     4h       8h    ... 
 `evaluateLockState(...)` is called before each attempt — at the password step in `handleLogin`, and at the MFA step in `handleMfaVerify` (before any code is evaluated). A locked account returns 429 with a `Retry-After` header.
 
 Lockouts are per-account (keyed on `users.id`), not per-IP. The IP rate limit (`loginPerIpRateLimit`) guards against a single address sweeping many accounts; the per-account lockout guards against the same account being attacked from many IPs.
+
+---
+
+## Admin user invitations
+
+**Invite user** in Admin users (or Spotlight) asks for an email address and a role, and gives the person a link to choose their own password. Code: `server/auth/userInvitations.ts` (availability, email, link), `server/repositories/userInvitations.ts` (tokens), `server/handlers/cms/userInvitations.ts` (issuing), `server/handlers/cms/userInvitationAccept.ts` (the unauthenticated endpoints), `src/admin/preauth/AcceptUserInvitation.tsx`.
+
+**Who may invite, and to which role.** `POST /admin/api/cms/users/invite` `{ email, roleId, delivery: 'email' | 'link' }` needs `users.manage` and a fresh step-up, and runs the same `rejectsRoleAssignment` check as creating or editing a user: the Owner role is never assignable, and a role holding a capability the inviter lacks is refused with `403`. An address that already has an account, or a pending invitation for a different role, is refused with `409`; the existing row is not touched.
+
+**Only what can work is offered.** `GET /admin/api/cms/users` carries `invitations: { link, email }` (`userInvitationAvailability`). `link` is true when there is an origin a link can be trusted to use (`mailLinkOrigin`). `email` also needs real delivery (`mailDeliveryMode(...) === 'send'`; development capture does not count) and the invitation template's Sending switch on. Without `link` the **Invite user** button is disabled with the reason in its tooltip; without `email` the dialog offers only "Create invitation link" and says why. The endpoint refuses the same cases with `409`.
+
+**A pending invitation is a suspended user row** with `invitation_hash` and `invitation_expires_at` (migration `051`), shown as Pending in the directory. The row holds the hash of a random password nobody knows, so sign-in behaves as for any suspended account, and password reset by email ignores it. With `delivery: 'email'` the row, its audit event and the queued email are written in one transaction (`queueTemplateMail` with `onQueued`): a pending user never exists without the email that carries their link. With `delivery: 'link'` the response returns the link once (`cache-control: no-store`).
+
+**Tokens** are 32 random bytes with only the SHA-256 stored, single use, valid for seven days. The token rides in the link's fragment (`/admin/invitation#invite=…`), which a browser never sends to a server; the page removes it from the address bar as soon as it has read it and sends it in a request body. Inviting the same address again for the same role replaces the token, so the earlier link stops working. Editing the pending user in any way (`updateUser`) or deleting them withdraws the invitation.
+
+| Endpoint | Does |
+|---|---|
+| `POST /admin/api/cms/invitations/check` `{ token }` | `{ valid }`: is the link still usable. Read-only, for the page the link opens. |
+| `POST /admin/api/cms/invitations/accept` `{ token, password }` | Sets the password and activates the account in one conditional update (`acceptUserInvitation`), so of two racing requests one wins. `400` for a short password (the link is not spent) or a link that is unknown, used, expired or withdrawn. Answers the email to sign in with; it does not sign the person in. |
+
+Both are unauthenticated and limited to 20 calls an hour per IP (`userInvitationPerIpRateLimit`).
+
+Audit events: `user.invite` (issued or reissued, with the role and the delivery) and `user.invite.accept`. Revoking is `user.delete`.
+
+**The email** is the `admin.user_invite` template (group "Admin"), editable under Email → Templates.
 
 ---
 

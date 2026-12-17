@@ -204,6 +204,19 @@ describe('admin password reset by email', () => {
     expect((await post('password-reset/confirm', { token: live, password: NEW_PASSWORD })).status).toBe(200)
   })
 
+  it('signs in with a new password that was typed with spaces around it', async () => {
+    const token = await issuePasswordResetToken(h.db, ownerId)
+    expect((await post('password-reset/confirm', { token, password: `  ${NEW_PASSWORD} ` })).status).toBe(200)
+    expect(await canSignIn(`  ${NEW_PASSWORD} `)).toBe(true)
+    expect(await canSignIn(NEW_PASSWORD)).toBe(true)
+  })
+
+  it('refuses a new password that is only long enough because of spaces', async () => {
+    const token = await issuePasswordResetToken(h.db, ownerId)
+    expect((await post('password-reset/confirm', { token, password: `short${' '.repeat(20)}` })).status).toBe(400)
+    expect((await post('password-reset/confirm', { token, password: NEW_PASSWORD })).status).toBe(200)
+  })
+
   it('clears a sign-in lockout when the password is reset', async () => {
     await h.db`update users set failed_login_count = 9, locked_until = ${new Date(Date.now() + 3_600_000).toISOString()} where id = ${ownerId}`
     const token = await issuePasswordResetToken(h.db, ownerId)

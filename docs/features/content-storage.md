@@ -85,6 +85,10 @@ Used to render the **currently-published** page (vs. the in-progress draft on th
 
 A published page tree (`{ nodes, rootNodeId }`), stored once per distinct content and keyed by `hash` (`contentHash`, sha256 of canonical JSON). A site publish writes a version for every page, changed or not, so an unchanged page shares one tree across all its versions. Written by `storePageTree` (`server/repositories/data/versions.ts`) from `persistSitePublish` and bundle import; read back through `parseStoredPageTree`. Version history restores a page from here; a version without `page_tree_hash` falls back to the page inside its site snapshot, and one with neither cannot be restored.
 
+### `data_attachments` and `data_row_attachments`
+
+Private files that belong to a row, today only the uploads of a CMS form submission. `data_attachments` holds the immutable bytes and metadata (`name`, `filename`, `mime_type`, `size_bytes`, `content_bytes`), owned by a logical row id (`owner_row_id`). `data_row_attachments` links an attachment to each branch copy of that row and cascades with it. A trigger deletes the bytes once no copy of the owning row is left. They are never part of `cells_json`, never public, and are read only through `server/repositories/rowAttachments.ts`. Added by migration `050_private_row_attachments`. Feature doc: [`cms-native-forms.md`](cms-native-forms.md) → "Private file attachments".
+
 ---
 
 ## Five kinds
@@ -233,10 +237,12 @@ handlePublishRoute / publishDataRow
     │
     ├─→ load the row (with draft cells)
     ├─→ insert into data_row_versions with current cells + version_number = next
-    ├─→ update row: status = 'published', published_at = now, published_by_user_id, etc.
+    ├─→ update row: status = 'published', published_at = explicit date, else the row's own, else now; published_by_user_id, etc.
     ├─→ if dependent pages reference this row (loops / queries), republish them
     └─→ emit publish.after hook
 ```
+
+The version row and `data_rows` carry the same `published_at`. A re-publish keeps the date the row already has, so a correction does not move an entry to today; see [content-workspace.md](content-workspace.md) → "Publish dates" for the rules and the endpoint that sets it.
 
 The published `SiteDocument` is stored ONCE per full publish in `site_snapshots` (with a content hash used by the publish-status check); each page's `data_row_versions` row references it via `site_snapshot_id`, carries its page-scoped `runtime_assets_json`, and points at its tree in `page_trees` via `page_tree_hash`. Readers reassemble the `PublishedPageSnapshot` from the join — that snapshot is the canonical audit record. Each full publish prunes the snapshots no page row's active version references (`pruneUnreferencedSiteSnapshots`); superseded version rows keep their history with `site_snapshot_id` set to null, and their tree stays in `page_trees`. Before the publish transaction, `backfillVersionPageTrees` copies the tree out of the snapshot for any version written before `page_trees` existed, so pruning never takes a restorable version's content with it. After it's written, the publisher routes through the three-layer pipeline:
 
