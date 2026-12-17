@@ -229,6 +229,42 @@ export async function confirmCmsPasswordReset(
   })
 }
 
+const CmsUserInvitationCheckSchema = Type.Object({ valid: Type.Boolean() })
+
+/** Is this admin invitation link still usable? */
+export async function checkCmsUserInvitation(
+  token: string,
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  basePath = '/admin/api/cms',
+): Promise<boolean> {
+  const body = await apiRequest(`${basePath}/invitations/check`, {
+    method: 'POST',
+    body: { token },
+    schema: CmsUserInvitationCheckSchema,
+    fetchImpl,
+    fallbackMessage: 'The invitation could not be checked',
+  })
+  return body.valid
+}
+
+const CmsUserInvitationAcceptedSchema = Type.Object({ email: Type.String() })
+
+/** Choose a password with an invitation's token. Resolves the email to sign in with. */
+export async function acceptCmsUserInvitation(
+  input: { token: string; password: string },
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  basePath = '/admin/api/cms',
+): Promise<string> {
+  const body = await apiRequest(`${basePath}/invitations/accept`, {
+    method: 'POST',
+    body: input,
+    schema: CmsUserInvitationAcceptedSchema,
+    fetchImpl,
+    fallbackMessage: 'The invitation could not be accepted',
+  })
+  return body.email
+}
+
 export async function logoutCms(
   fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
   basePath = '/admin/api/cms',

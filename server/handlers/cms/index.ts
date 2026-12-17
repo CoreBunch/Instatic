@@ -40,6 +40,7 @@ import { handleBranchesRoutes } from './branches'
 import { handleSetupRoutes } from './setup'
 import { handleAuthRoutes } from './auth'
 import { handlePasswordResetRoutes } from './passwordReset'
+import { handleUserInvitationAcceptRoutes } from './userInvitationAccept'
 import { handleMeRoutes } from './me'
 import { handleUserPreferencesRoutes } from './userPreferences'
 import { handleUsersRoutes } from './users'
@@ -112,6 +113,7 @@ async function dispatchCms(req: Request, db: DbClient, options: CmsHandlerOption
     ?? (await handleMeRoutes(req, db, options))
     ?? (await handleAuthRoutes(req, db))
     ?? (await handlePasswordResetRoutes(req, db))
+    ?? (await handleUserInvitationAcceptRoutes(req, db))
     // User preferences sit next to /me/* because they share the same
     // self-targeted "anything an authenticated user can do to their own
     // account" surface. Routes mount under `/admin/api/cms/me/preferences/`.

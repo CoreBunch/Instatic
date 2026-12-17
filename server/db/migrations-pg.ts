@@ -1967,4 +1967,49 @@ export const pgMigrations: Migration[] = [
         on user_password_resets (user_id);
     `,
   },
+  {
+    // Private files submitted with a row (form uploads). The bytes live in
+    // `data_attachments`, owned by a logical row; `data_row_attachments`
+    // links them to each branch copy of that row. The trigger removes the
+    // bytes once the last copy of the owning row is gone.
+    id: '050_private_row_attachments',
+    sql: `
+      create table if not exists data_attachments (
+        id text primary key,
+        owner_row_id text not null,
+        name text not null,
+        filename text not null,
+        mime_type text not null,
+        size_bytes integer not null,
+        content_bytes bytea not null
+      );
+      create index if not exists data_attachments_owner_idx on data_attachments (owner_row_id);
+      create table if not exists data_row_attachments (
+        row_id text not null references data_rows(id) on delete cascade,
+        attachment_id text not null references data_attachments(id),
+        primary key (row_id, attachment_id)
+      );
+      create index if not exists data_row_attachments_file_idx on data_row_attachments (attachment_id);
+
+      create or replace function delete_owned_attachments() returns trigger language plpgsql as $$
+      begin
+        delete from data_attachments where owner_row_id = old.logical_id
+          and not exists (select 1 from data_rows where logical_id = old.logical_id);
+        return old;
+      end;
+      $$;
+      drop trigger if exists delete_owned_attachments on data_rows;
+      create constraint trigger delete_owned_attachments after delete on data_rows
+        deferrable initially deferred for each row execute function delete_owned_attachments();
+    `,
+  },
+  {
+    id: '051_admin_user_invitations',
+    sql: `
+      alter table users add column if not exists invitation_hash text;
+      alter table users add column if not exists invitation_expires_at timestamptz;
+      create unique index if not exists users_invitation_hash_idx
+        on users (invitation_hash) where invitation_hash is not null;
+    `,
+  },
 ]

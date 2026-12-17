@@ -5,6 +5,7 @@ import { useLocation } from './lib/routing'
 import { ErrorBoundary } from '@ui/components/ErrorBoundary'
 import { AppLoadingScreen } from './AppLoadingScreen'
 import AdminEntry from './AdminEntry'
+import AcceptUserInvitation from './preauth/AcceptUserInvitation'
 import PasswordResetPage from './preauth/PasswordResetPage'
 
 // AdminEntry is eager-imported (not behind `React.lazy`) so the cold load
@@ -68,6 +69,8 @@ export function AdminRoutes() {
       <Route path="/admin/ai/cli/authorize" element={withRouteBoundary(<AdminEntry section="ai" />)} />
       {/* Opened from a password reset email: not behind sign-in, the link is the proof. */}
       <Route path="/admin/reset-password" element={withRouteBoundary(<PasswordResetPage />)} />
+      {/* Opened from an admin invitation: not behind sign-in, the link is the proof. */}
+      <Route path="/admin/invitation" element={withRouteBoundary(<AcceptUserInvitation />)} />
       <Route path="/admin/account" element={withRouteBoundary(<AdminEntry section="account" />)} />
       <Route
         path="/admin/plugins/:pluginId/:pageId"

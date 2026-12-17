@@ -1,4 +1,6 @@
 export {
+  acceptCmsUserInvitation,
+  checkCmsUserInvitation,
   getCmsPublicSite,
   getCmsSetupStatus,
   checkCmsPasswordResetToken,

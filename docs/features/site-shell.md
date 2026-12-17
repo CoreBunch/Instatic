@@ -600,6 +600,11 @@ continuing against stale derived JSON. Normal shutdown and final-client
 release flush synchronously. A hard process/host crash can still lose the
 bounded debounce window (at most ~800 ms with the default).
 
+Direct SQL writes are the one writer the reset seam cannot see. After changing
+editor-owned data with the app stopped, an operator removes the affected stored
+documents with `bun run collab:reset` so the next session reseeds from the
+rows: see [Resetting editor documents after offline SQL changes](../reference/database-dialects.md#resetting-editor-documents-after-offline-sql-changes).
+
 **Wire** (`server/collab/socket.ts` + `@core/collab/protocol`): binary
 frames `docId | frameType | payload` multiplex every doc over ONE WebSocket
 at `/admin/api/cms/site-socket` (y-protocols sync + awareness + reset).

@@ -544,7 +544,7 @@ Content-scope tools are registered under `server/ai/tools/content/`. They use th
 |---|---|
 | `content_create_document` | Creates a draft in a collection, optionally with initial fields/status, then switches the UI to the new document |
 | `content_delete_document` | Soft-deletes a document; restore remains available through the Trash UI |
-| `content_set_document_status` | Changes status (`draft`, `unpublished`, `published`, `scheduled`); scheduled status requires `scheduledAt` |
+| `content_set_document_status` | Changes status (`draft`, `unpublished`, `published`, `scheduled`); scheduled status requires `scheduledAt`; published status accepts an optional past-or-present `publishedAt` (backdating) |
 | `content_set_document_field` | Writes one field; body values are markdown and are converted by the browser bridge |
 | `content_set_document_fields` | Batch-writes multiple fields in one save |
 | `content_set_document_author` | Reassigns author; gated by the same author-management capability path as the HTTP UI |
