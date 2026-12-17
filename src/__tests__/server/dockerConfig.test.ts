@@ -59,7 +59,9 @@ describe('self-host docker config', () => {
     expect(published).toContain('type=semver,pattern={{version}}')
     expect(published).toContain('type=semver,pattern={{major}}.{{minor}}')
     expect(published).toContain("type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}")
-    expect(published).toContain('type=raw,value=latest')
+    // A prerelease tag must not move `latest`, nor become the latest GitHub release.
+    expect(published).toContain("type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}")
+    expect(readFileSync('.github/workflows/release.yml', 'utf8')).toContain('PRERELEASE=(--prerelease)')
 
     // The per-architecture builds push by digest only; a tag there would point
     // at a single-architecture image until the merge job overwrote it.
