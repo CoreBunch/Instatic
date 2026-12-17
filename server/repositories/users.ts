@@ -575,6 +575,20 @@ export async function countActiveOwners(db: DbClient): Promise<number> {
   return Number(rows[0]?.count ?? 0)
 }
 
+/** Where to reach the people who run the site: every owner who can sign in. */
+export async function listActiveOwnerEmails(db: DbClient): Promise<string[]> {
+  const { rows } = await db<{ email: string }>`
+    select email
+    from users
+    where role_id = ${'owner'}
+      and status = ${'active'}
+      and deleted_at is null
+      and invitation_hash is null
+    order by created_at
+  `
+  return rows.map((row) => row.email)
+}
+
 export async function markUserLoggedIn(db: DbClient, userId: string): Promise<void> {
   const now = nowIso()
   await db`

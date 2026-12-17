@@ -45,6 +45,8 @@ ContentPage.tsx
 
 `TiptapBodyEditor.tsx` is a single Tiptap 3 / ProseMirror document — not a list of independent block widgets.
 
+The document schema (StarterKit, tables, the media node) is one list, `bodyDocumentExtensions()` in `src/admin/pages/content/bodyDocumentExtensions.ts`, shared by `TiptapBodyEditor` (write mode) and `LiveCanvas` (live mode). Each surface adds only its own behaviour extensions on top. Everything in that list must survive the markdown round trip below. Formatting that markdown cannot store is not offered: there is no text alignment in the body editor, because an alignment could not be saved or published. Alignment belongs to the template, as a style on the Outlet or on a class the site's CSS targets.
+
 ### Storage
 
 The canonical body is a **markdown string** in the `body` cell of the data row. The editor converts on each change:
@@ -57,7 +59,7 @@ Round-trip functions live in `src/core/markdown/markdownDocument.ts`:
 - `markdownToProseMirrorDoc(md)` — parse markdown → ProseMirror node tree
 - `proseMirrorDocToMarkdown(doc)` — serialize ProseMirror node tree → markdown
 
-The inline serializer (`src/core/markdown/inlineMarkdown.ts`) emits mark delimiters between text runs. Whitespace at the edge of a bold, italic or strike span is moved outside its delimiters (`**word** `, never `**word **`), since CommonMark ignores a delimiter next to whitespace. A link URL that CommonMark cannot read back as a bare destination (whitespace, unbalanced parentheses, a backslash, or a leading `<`) is written between angle brackets (`[PDF](<https://e.com/a b.pdf>)`); every other URL is written bare.
+The inline serializer (`src/core/markdown/inlineMarkdown.ts`) writes the marks of a block as nested markdown. Editor marks can overlap (bold over "one two", a link over "two three") but markdown delimiters only nest, so at each text run the mark that continues furthest is opened outermost, and a span is closed early where a mark that outlives it begins, then reopened inside that mark: `**one** [**two** three](url)`. A link is never split in two. Two limits remain, both in how CommonMark reads delimiters. It ignores a `**`, `*` or `~~` that has a letter on one side and punctuation such as `[`, `)` or `<u>` on the other, so emphasis that ends on a link and is followed directly by a letter (`**a [b](url)**c`) reads back as literal asterisks. And bold and italic that share an edge meet as `***`, which does not always read back the way it was written (`***one* two *three***`). Whitespace at the edge of a bold, italic or strike span is moved outside its delimiters (`**word** `, never `**word **`), since CommonMark ignores a delimiter next to whitespace. A link URL that CommonMark cannot read back as a bare destination (whitespace, unbalanced parentheses, a backslash, or a leading `<`) is written between angle brackets (`[PDF](<https://e.com/a b.pdf>)`); every other URL is written bare. A link title is kept as `[text](url "title")`; the editor has no control for it, so it only comes from markdown written or imported elsewhere.
 
 The serializer produces stable, idempotent output. Existing entries load with no migration; the grammar is a strict superset of what was stored before.
 
@@ -74,16 +76,33 @@ Raw HTML is editable source text. Serialization preserves complete HTML blocks a
 | Block quote | `> ` |
 | Code block | triple-backtick fence with optional language |
 | Horizontal rule | `---` |
-| Tables | GFM pipe-table syntax |
-| Media | `![alt](src)` for images, `@[video](src)` for videos |
+| Tables | GFM pipe-table syntax. The editor writes every separator cell as `---`, so a column alignment written by hand (`:---:`) is lost the first time the entry is saved from the editor |
+| Media | `![alt](src)` for images, `@[video](src)` for videos (a video is stored and shown in the editor but is not published, see below) |
 | Raw HTML | HTML blocks and inline tags retain their source syntax through edits |
 | Data tokens | `{source.field}` — plain inline text in the editor; resolved by the publisher at render time |
+
+### What the published page shows
+
+The grammar above is what the body field stores. What reaches a visitor is decided by the sanitizer profile every entry body is rendered through, `RICHTEXT_CONTENT_CONFIG` in `src/core/sanitize.ts`, on the published page and on the Site editor canvas alike (both go through `resolveDynamicProps` in `src/core/templates/dynamicBindings.ts`).
+
+| Body content | Published |
+|--------------|-----------|
+| Paragraphs, headings, lists, quotes, code, inline marks, links, line breaks | Yes |
+| Images, `<figure>`, `<figcaption>` | Yes. An image keeps its `src` only when it is `http(s)` or a same-origin path |
+| Horizontal rule (`---`, `<hr>`) | Yes, as a bare `<hr>` |
+| Tables (pipe syntax or raw HTML) | Yes: `<table>`, `<caption>`, `<thead>`, `<tbody>`, `<tfoot>`, `<tr>`, `<th>`, `<td>` |
+| Table attributes | `align` (`left`, `center`, `right`), `colspan` and `rowspan` (1 to 999) on `<th>` / `<td>`, `scope` on `<th>`, plus `class`, `id` and `title`. Nothing else: no `style`, `width`, `height`, `bgcolor`, `background` or `<col>` |
+| Column alignment | A pipe table's `:---`, `:---:`, `---:` publishes as `align="left"`, `align="center"` or `align="right"` on each cell of the column. Style it further from the site's CSS (`td[align="right"]`) |
+| Video (`@[video](src)`, raw `<video>`, `<audio>`, `<iframe>`) | **No.** The editor's Media picker, the slash menu's Media item and a dropped or pasted video file all insert a video that plays in the editor and is saved as `@[video](src)`, but the sanitizer removes the `<video>` element, so the published page and the Site editor canvas show nothing in its place. To publish a video, place a Video module on the template |
+| Scripts, event handlers, forms, inline styles | No |
+
+Gated by `src/__tests__/publisher/outletEntryBody.test.ts` and `src/__tests__/core/sanitize.test.ts`.
 
 ### Insertion surfaces
 
 | Surface | How |
 |---------|-----|
-| Bubble menu | Appears on text selection — bold / italic / code / strike / link |
+| Bubble menu | Appears on text selection — bold / italic / code / strike / link. A bare web address typed into the link field (`www.example.com`, `example.com/pricing`) is stored with `https://` in front (`utils/linkInput.ts`); paths, `#anchors`, `?queries`, `{tokens}` and URLs with a scheme are stored as typed |
 | Slash menu (`/`) | Contextual command menu at the caret — headings, lists, quote, code block, divider, table, media, data token |
 | Canvas notch | Top-center quick-action buttons — Heading, Text, Media, Insert data token. It does not show the Site editor's module picker. |
 | Input rules | `# ` → H1 (normalised), `## ` → H2, `**x**` → bold, `- ` → bullet, `` ``` `` → code block, etc. |
@@ -140,6 +159,8 @@ When the panel is collapsed and an entry is selected, `AdminWorkspaceCanvasLayou
 - **Live** (`contentMode === 'live'`): entry rendered inside its template via `LiveCanvas`, with real site styles and inline editing.
 
 The mode switch is client-only. The markdown body is the source of truth in both modes.
+
+Write mode's typography is admin CSS and is not published. The published body is plain semantic HTML styled only by the site's own CSS, which Live mode shows. The elements and the selectors that reach them are listed in [templates.md](templates.md) under "Styling the entry body".
 
 ---
 
@@ -213,6 +234,7 @@ An entry's publish date (`data_rows.published_at`, copied onto each `data_row_ve
   - `src/admin/pages/content/agent/contentBridge.ts` — content agent browser-tool dispatcher
   - `src/admin/pages/content/agent/contentBridgeHandle.ts` — live content workspace bridge handle
   - `src/admin/pages/content/TiptapBodyEditor.tsx` — body editor
+  - `src/admin/pages/content/bodyDocumentExtensions.ts` — body document schema shared by write and live mode
   - `src/admin/pages/content/hooks/useContentWorkspace.ts` — collection/entry state
   - `src/admin/pages/content/hooks/useContentEntryDraft.ts` — field draft state
   - `src/core/markdown/markdownDocument.ts` — markdown ↔ ProseMirror round-trip

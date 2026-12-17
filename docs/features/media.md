@@ -50,7 +50,7 @@ src/admin/pages/media/
 └── utils/
     ├── filters.ts                      — type/date/folder filter predicates
     ├── folderTree.ts                   — folder utilities: tree build, descent check, child listing
-│   (byte formatting lives in `src/admin/lib/formatBytes.ts`, shared with the Dependencies panel)
+│   (byte formatting lives in `src/core/utils/formatBytes.ts`, shared with the Dependencies panel and the form upload storage email)
     ├── mediaDnd.ts                     — drop-legality rules: canMoveFolderTo, canAcceptDrop, commitDropPayload, MediaDndTarget
     ├── mediaDragDrop.ts                — TypeBox-validated drag/drop payload helpers
     ├── smartFolders.ts                 — smart folder IDs, type guard, per-ID predicates

@@ -4,6 +4,8 @@ MCP connections let external AI clients operate an Instatic instance through the
 
 In the AI workspace, **API** configures the model providers Instatic calls. **MCP** manages external clients that connect to Instatic.
 
+**MCP is not a headless editing API.** A client can list and read content, upload media, and publish with no browser involved, but every tool that edits a page, a style, or a content document runs in the connection owner's open Site editor or Content workspace. An agent left to edit a site unattended will fail on its first edit until the owner opens that workspace in a browser, signed in as themselves. Both setup panels on the MCP tab say so (`OpenWorkspaceNote` in `src/admin/pages/ai/tabs/McpTab.tsx`), each browser tool's description repeats it, and the error a client gets with no workspace open names the workspace to open. See "Tool execution model" for why.
+
 The wire server uses the stable split `@modelcontextprotocol/server` v2 package. That dependency remains allowed only under `server/ai/mcp/`; provider drivers continue to use their direct REST implementations.
 
 ## Connection modes
@@ -179,6 +181,8 @@ Browser tools run against the connection owner's live workspace. Site structure,
 The workspace services relayed tools one at a time, in order. Each tool (plus its persistence step) is bounded by a 60 s client-side deadline (`useMcpWorkspaceBridge`), under the relay's 90 s per-call timeout (`server/ai/runtime/transport.ts`): a tool whose promise never settles returns an error naming it and the loop moves on, instead of blocking every later request until the tab reloads. `get_context` reports `siteConnected` / `contentConnected` from the liveness probe above: true when that tab answered just now, or when it is listed under `busy` because an earlier relayed tool is still running there and later calls queue behind it. Workspaces that opened a bridge but did not answer are listed under `unresponsive`, which means "reload that tab", not "retry". `get_context` itself never waits on a running tool.
 
 There is intentionally no headless page-tree mutation path. The open editor store is the single source of truth for draft edits; a second DB mutation path would desynchronize node state and overwrite the live document. Relayed edits need no post-tool save step: store mutations stream to the collab relay the moment they land, and every headless read (plus `site_publish`) flushes the relay server-side before it touches the DB — so a following read or publish always observes the edit. There is no client-side save flush, and no window in which the MCP caller can see stale data.
+
+A call with an input key the tool does not have is an error (`isError`), not a write with the key dropped: the message names the key and lists the valid ones, and the tool does not run. This covers argument names, nested objects such as `seo`, node props on `site_update_node_props`, and field ids on the content field tools. See [agent.md → Tools](agent.md#tools).
 
 Writes remain drafts. Clients should finish and verify an edit sequence, then call `site_publish` once only when deployment was requested.
 

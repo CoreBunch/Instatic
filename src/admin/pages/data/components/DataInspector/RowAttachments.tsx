@@ -1,13 +1,18 @@
 import { Type } from '@sinclair/typebox'
-import { RowAttachmentSchema, type RowAttachment } from '@core/data/attachments'
+import { FormUploadStorageSchema, RowAttachmentSchema, type RowAttachment } from '@core/data/attachments'
 import { apiRequest, apiBlobRequest } from '@core/http'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { useAsyncResource } from '@admin/lib/useAsyncResource'
 import { Button } from '@ui/components/Button'
 import { pushToast } from '@ui/components/Toast'
+import { FormUploadStorageNotice } from './FormUploadStorageNotice'
 import styles from './DataInspector.module.css'
 
-const Envelope = Type.Object({ attachments: Type.Array(RowAttachmentSchema) })
+const Envelope = Type.Object({
+  attachments: Type.Array(RowAttachmentSchema),
+  // Present when the row has files: how full the store for form uploads is.
+  storage: Type.Optional(FormUploadStorageSchema),
+})
 
 export function RowAttachments({ rowId }: { rowId: string }) {
   const path = `/admin/api/cms/data/rows/${encodeURIComponent(rowId)}/attachments`
@@ -35,6 +40,7 @@ export function RowAttachments({ rowId }: { rowId: string }) {
   return (
     <section className={styles.section} aria-label="Private attachments">
       <h3>Private attachments</h3>
+      {resource.data.storage && <FormUploadStorageNotice storage={resource.data.storage} />}
       {resource.data.attachments.map((file) => (
         <Button variant="ghost" key={file.id} onClick={() => download(file)} aria-label={`Download ${file.filename}`}>
           {file.filename} ({Math.ceil(file.sizeBytes / 1024)} KB)
