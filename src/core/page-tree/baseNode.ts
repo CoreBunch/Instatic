@@ -84,7 +84,8 @@ export const BaseNodeSchema = Type.Object({
   // Optional user-facing label — overrides the module name in the DOM tree panel
   label: Type.Optional(Type.String()),
 
-  // When true, cannot be selected or moved in the editor
+  // When true, the editor refuses to move, delete or cut this node itself
+  // (an unlocked ancestor still takes it along)
   locked: Type.Optional(Type.Boolean()),
 
   // When true, hidden on the canvas (still present in the tree)

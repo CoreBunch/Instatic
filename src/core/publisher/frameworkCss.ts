@@ -7,6 +7,10 @@
  *   2. Framework color / typography / spacing variables.
  *   3. Framework-generated utilities, tree-shaken by site preference.
  *
+ * 1 and 2 go in the `instatic-framework` cascade layer; 3 stays unlayered,
+ * because a utility class is something the author applied to a node. See
+ * `baselineLayers.ts`.
+ *
  * If the user hasn't configured any of those, this returns the empty string.
  * The publisher's external-mode emitter then skips the `framework.css` `<link>`
  * tag entirely so a brand-new project doesn't load a zero-byte stylesheet.
@@ -24,6 +28,7 @@ import { resolveFrameworkPreferences } from '@core/framework'
 import { collectUsedFrameworkClassIds } from '@core/framework'
 import { generateFontsCss } from '@core/fonts'
 import { generateClassCSS } from './classCss'
+import { inFrameworkLayer } from './baselineLayers'
 
 export function buildSiteFrameworkCss(site: SiteDocument): string {
   const { fonts } = site.settings
@@ -33,12 +38,17 @@ export function buildSiteFrameworkCss(site: SiteDocument): string {
   // linkage in the published page (Constraint: published HTML never reaches
   // Google).
   const fontsCss = generateFontsCss(fonts)
-  const frameworkCss = generateFrameworkCss(site)
-  return [fontsCss, frameworkCss]
+  const { rootCss, utilityClasses } = buildFrameworkPlan(site.settings.framework)
+  const baseline = [fontsCss, rootCss].filter(Boolean).join('\n')
+  return [inFrameworkLayer(baseline), generateFrameworkUtilityCss(site, utilityClasses)]
     .filter(Boolean)
     .join('\n')
 }
 
+/**
+ * Framework variables and utilities as plain CSS, without fonts and without
+ * the cascade layer. For reading (the agent's style tools), not for a page.
+ */
 export function generateFrameworkCss(site: SiteDocument): string {
   const { rootCss, utilityClasses } = buildFrameworkPlan(site.settings.framework)
   return [rootCss, generateFrameworkUtilityCss(site, utilityClasses)]

@@ -17,7 +17,7 @@ import { configurePublicOrigins, resetPublicOrigins } from '../../../server/auth
 import { handleCmsRequest } from '../../../server/handlers/cms'
 import { createMailConnector } from '../../../server/mail/connectors'
 import { saveMailDefaults } from '../../../server/mail/defaults'
-import { flushMemberMail } from '../../../server/members/mail'
+import { flushBackgroundMail } from '../../../server/mail/background'
 import { resetMemberLimits } from '../../../server/members/limits'
 import { exportMemberDataWithPlugins, fitsJson } from '../../../server/plugins/host/memberExport'
 import { DEFAULT_MEMBER_SETTINGS } from '@core/members'
@@ -106,7 +106,7 @@ describe('site members for plugins', () => {
   })
 
   afterEach(async () => {
-    await flushMemberMail()
+    await flushBackgroundMail()
     resetPublicOrigins()
     await h.cleanup()
     await rm(uploadsDir, { recursive: true, force: true })
@@ -345,7 +345,7 @@ describe('site members for plugins', () => {
 
         const stored = await findMemberByEmail(h.db, 'buyer@example.com')
         expect(stored).toMatchObject({ id: ensured.member.id, passwordHash: null, emailVerifiedAt: null, status: 'active' })
-        await flushMemberMail()
+        await flushBackgroundMail()
         const { rows: mail } = await h.db<{ id: string }>`select id from mail_outbox`
         expect(mail).toEqual([])
         const { rows: tokens } = await h.db<{ kind: string }>`select kind from member_tokens where member_id = ${ensured.member.id}`

@@ -434,7 +434,7 @@ The agent calls `site_list_loop_sources` first to get the valid source id, data 
 
 | Tool              | Input                                      | Success `data`          | What it does                                               |
 |-------------------|--------------------------------------------|-------------------------|------------------------------------------------------------|
-| `site_update_node_props` | `{ nodeId, breakpointId?, patch }`         | none                    | Shallow-merge props; `breakpointId` requires schema `breakpointOverridable: true` |
+| `site_update_node_props` | `{ nodeId, breakpointId?, patch }`         | none                    | Shallow-merge props; a key the node's module does not have is refused with the list of valid keys, and nothing is written; `breakpointId` requires schema `breakpointOverridable: true` |
 | `site_move_node`        | `{ nodeId, newParentId, newIndex }`        | none                    | Re-parent or reorder; `newIndex` is 0-based               |
 | `site_delete_node`      | `{ nodeId }`                               | none                    | Remove node and all descendants                            |
 | `site_duplicate_node`   | `{ nodeId, count? }`                       | `{ nodeId, nodeIds }`   | Clone subtree 1–50 times right after the source           |
@@ -544,7 +544,7 @@ Content-scope tools are registered under `server/ai/tools/content/`. They use th
 |---|---|
 | `content_create_document` | Creates a draft in a collection, optionally with initial fields/status, then switches the UI to the new document |
 | `content_delete_document` | Soft-deletes a document; restore remains available through the Trash UI |
-| `content_set_document_status` | Changes status (`draft`, `unpublished`, `published`, `scheduled`); scheduled status requires `scheduledAt` |
+| `content_set_document_status` | Changes status (`draft`, `unpublished`, `published`, `scheduled`); scheduled status requires `scheduledAt`; published status accepts an optional past-or-present `publishedAt` (backdating) |
 | `content_set_document_field` | Writes one field; body values are markdown and are converted by the browser bridge |
 | `content_set_document_fields` | Batch-writes multiple fields in one save |
 | `content_set_document_author` | Reassigns author; gated by the same author-management capability path as the HTTP UI |

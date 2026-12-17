@@ -1,3 +1,4 @@
+import { withdrawPasswordResetTokens } from './passwordResets'
 import { DIRECTORY_PAGE_SIZE, directoryPageOffset } from '@core/users/directoryPagination'
 import { createHash } from 'node:crypto'
 import { nanoid } from 'nanoid'
@@ -60,6 +61,7 @@ export interface AuthUser extends CmsUser {
 }
 
 export interface JoinedUserRow extends UserRow {
+  invitation_pending: boolean | number
   role_slug: string
   role_name: string
   role_description: string
@@ -78,6 +80,7 @@ export interface JoinedUserRow extends UserRow {
  * `sessions`) — splice the constant directly.
  */
 export const USER_JOINED_COLUMNS = `users.id,
+       (users.invitation_hash is not null) as invitation_pending,
        users.email,
        users.email_normalized,
        users.display_name,
@@ -263,7 +266,7 @@ export async function listUsers(db: DbClient, search: string, requestedOffset: n
      limit ${placeholder(db.dialect, values.length + 1)} offset ${placeholder(db.dialect, values.length + 2)}`,
     [...values, DIRECTORY_PAGE_SIZE, offset],
   )
-  return { users: rows.map((row) => toPublicUser(rowToUser(row))), matching, offset }
+  return { users: rows.map((row) => ({ ...toPublicUser(rowToUser(row)), invitationPending: Boolean(row.invitation_pending) })), matching, offset }
 }
 
 export async function findUserById(db: DbClient, userId: string): Promise<AuthUser | null> {
@@ -358,6 +361,8 @@ export async function updateUser(
         email_normalized = ${emailNormalized},
         display_name = ${displayName},
         password_hash = ${passwordHash},
+        invitation_hash = null,
+        invitation_expires_at = null,
         password_updated_at = ${passwordUpdatedAt},
         status = ${status},
         role_id = ${roleId},
@@ -366,6 +371,11 @@ export async function updateUser(
       and deleted_at is null
       and not exists (select 1 from service_accounts sa where sa.id = users.id)
   `
+  // A reset link belongs to the account as it was: a new address, a new
+  // password or a suspension ends every link sent before it.
+  if (emailNormalized !== normalizeEmail(current.email) || input.passwordHash !== undefined || status !== current.status) {
+    await withdrawPasswordResetTokens(db, userId)
+  }
   return reloadPublicUser(db, userId, result.rowCount)
 }
 
@@ -403,7 +413,35 @@ export async function updateUserPasswordHash(
     where id = ${userId}
       and deleted_at is null
   `
+  await withdrawPasswordResetTokens(db, userId)
   return reloadPublicUser(db, userId, result.rowCount)
+}
+
+/**
+ * Set a new password after an emailed reset link was used. Unlike a signed-in
+ * password change this also clears the sign-in lockout: the person has just
+ * proved they own the mailbox, and a lockout must not outlive the reset that
+ * answers it. Only an active account can be reset.
+ */
+export async function resetUserPassword(
+  db: DbClient,
+  userId: string,
+  passwordHash: string,
+): Promise<boolean> {
+  const now = nowIso()
+  const result = await db`
+    update users
+    set password_hash = ${passwordHash},
+        password_updated_at = ${now},
+        failed_login_count = 0,
+        locked_until = null,
+        updated_at = ${now}
+    where id = ${userId}
+      and status = ${'active'}
+      and deleted_at is null
+      and not exists (select 1 from service_accounts sa where sa.id = users.id)
+  `
+  return result.rowCount > 0
 }
 
 export async function enableUserTotpMfa(
@@ -514,6 +552,7 @@ export async function softDeleteUser(db: DbClient, userId: string): Promise<bool
       and deleted_at is null
       and not exists (select 1 from service_accounts sa where sa.id = users.id)
   `
+  if (result.rowCount > 0) await withdrawPasswordResetTokens(db, userId)
   return result.rowCount > 0
 }
 

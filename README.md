@@ -179,6 +179,8 @@ Open the editor URL it prints, `http://localhost:5173` unless that port is taken
 Want to see it the way it actually ships? `bun run start` builds the admin and serves it from the Bun server at `http://localhost:3001/admin`.
 
 > **Backups, in one sentence:** back up the database (a Postgres dump or the SQLite file) and the uploads folder, and you've backed up the whole site — [details](docs/deployment/backup-restore.md).
+>
+> **Updating:** pull the new code or image and restart; migrations run by themselves and your data stays where it is. [Upgrade guide](docs/deployment/upgrading.md).
 
 <br>
 

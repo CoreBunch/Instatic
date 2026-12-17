@@ -38,6 +38,12 @@ interface HtmlPagePlanResult {
    * they scope, resolve assets, and detect conflicts like any linked stylesheet.
    */
   inlineCss: string
+  /**
+   * Absolute URLs of `<link rel="stylesheet">` tags that point outside the
+   * archive, in document order. `buildImportPlan` turns the Google Fonts ones
+   * into font install requests and reports the rest as skipped.
+   */
+  externalStylesheetHrefs: string[]
 }
 
 /**
@@ -59,6 +65,7 @@ export function makeHtmlPagePlan(
 
   // --- Step 2: resolve stylesheet hrefs to FileMap keys ---
   const linkedCssPaths: string[] = []
+  const externalStylesheetHrefs: string[] = []
   for (const href of linkHrefs) {
     const resolved = resolveHref(href, htmlPath)
     if (resolved && fileMap.files[resolved]) {
@@ -71,7 +78,11 @@ export function makeHtmlPagePlan(
         path: href,
       })
     }
-    // href that couldn't be resolved (external, absolute, etc.) is silently ignored
+    else if (/^(https?:)?\/\//i.test(href)) {
+      externalStylesheetHrefs.push(href.startsWith('//') ? `https:${href}` : href)
+    }
+    // Anything else (a data: URL, a path that escapes the archive) has no
+    // stylesheet to import or report.
   }
 
   const scripts: PageScript[] = []
@@ -141,7 +152,7 @@ export function makeHtmlPagePlan(
     seo: head.seo,
   }
 
-  return { pagePlan, warnings, inlineCss: styleCss }
+  return { pagePlan, warnings, inlineCss: styleCss, externalStylesheetHrefs }
 }
 
 // ---------------------------------------------------------------------------

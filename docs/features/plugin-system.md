@@ -507,6 +507,15 @@ Editor surfaces are permission-split:
 | `api.editor.fragments.insert`, `.plan`, `.watchPreviewStyles`, `.applyTheme`, `.planTheme` | `editor.fragments` |
 | `api.cms.storage.collection(...)` from browser plugin code | `cms.storage` |
 
+`api.editor.store.transaction(mutate)` hands `mutate` a draft of the whole
+editor store and commits it the way the editor's own actions do: changes to
+`site` go through the collab write path (synced to collaborators and
+persisted by the relay) and undo as **one** step, however many edits the
+transaction makes — do a multi-node change in one transaction to get one
+⌘Z. Editor-state changes (selection, hover, …) apply live and are not
+undoable. Returns `false` when nothing changed or the collab connection
+refused the edit (the user sees why).
+
 #### Inserting site fragments and applying themes (`editor.fragments`)
 
 A Site command can set `showInSiteDock: true` to run directly from the dock. The dock accepts commands that take no arguments and are safe to run directly. An overlay with `showInLiveMode: true` can call `api.editor.canvas.requestLivePreview()` to display the current page. Invoke the returned release function on cleanup to restore the editor view.
@@ -902,6 +911,8 @@ Adding a host event or filter means adding its name to `HostEventName` / `HostFi
 
 Every filter handler returns the same runtime value type it received. `src/core/plugins/hookBus.ts` checks each result before passing it to the next handler; a mismatched result keeps the previous value and logs the offending plugin ID. For example, `publish.html` returns a string and `content.entry.cells` returns an object, never `null`.
 
+`publish.html` handlers receive `{ pluginId, siteId, pageId, slug, path }`. `pageId` and `slug` identify the page document that was rendered; on an entry route they are the entry template's, the same for every entry. `path` is the page's canonical public pathname, so it differs per entry: `/` for the home page, `/about` for a page, `/posts/hello-world` for an entry. It always starts with `/`, has no trailing slash (except `/` itself) and no query string, and is percent-encoded the way a browser's `location.pathname` is (`/posts/caf%C3%A9`). The renderer derives it from what was rendered (`RendererOutput.path` in `server/publish/publicRenderer.ts`), never from the request line, so a bake, a live render and `republishAll` report the same value for one page, and `/about/` or `/about?utm=1` still report `/about`. The site's 404 page reports `/404` for every missed address. `path` is a pathname, not a URL: a plugin that needs an absolute canonical or `og:url` joins it to `api.cms.site.publicUrl()`.
+
 **Plugin emits are namespaced.** The host rewrites every `emit('<name>', …)` to `plugin.<your-plugin-id>.<name>` (a name already in your own namespace passes through unchanged), so event provenance is unforgeable — a plugin cannot fire `content.entry.created` or any other core event at other listeners, and emitting a name in *another* plugin's namespace (`plugin.<other-id>.*`) is rejected with an error. `emit` resolves to the canonical namespaced name. Cross-plugin eventing still works: subscribing to a `plugin.*` name is unrestricted, so a plugin listens to another plugin's events by their full namespaced name, e.g. `api.cms.hooks.on('plugin.acme.analytics.page-view', …)`.
 
 ### Loop sources — requires `loops.register`
@@ -1076,7 +1087,7 @@ Settings writes go live immediately. When an operator saves the admin form (or t
 
 **Secrets never reach the browser — structurally.** Reads of the plugin row surface `''` for every secret field; browser-bound payloads (the plugins list, install/upgrade/enable/disable/restart responses, the settings GET/PUT responses, admin-page route snapshots via `usePluginSettings`, and editor-panel settings snapshots) project each secret field through `projectSecretSettings` (`server/handlers/cms/plugins/shared.ts`): `'***'` when an encrypted row exists, `''` when not. Only server-side plugin code running in the QuickJS worker reads the real value, via `api.cms.settings.get` / `getAll` — the worker mirror is seeded from `server/plugins/settingsCache.ts`, the one sanctioned consumer of the decrypting `resolvePluginSecretsForRuntime` projection. The decrypted record goes to the owning plugin's worker and nowhere else. `hookBus` enforces that for its own events at run time (see "Host-emitted events"); `plugin-secrets-never-leak.test.ts` adds two source scans as tripwires: no owner-only event name literal in an `.emit(` call, and, in a server file that calls a function returning the decrypted record, no use of `hookBus` beyond listener teardown, apart from `settingsSync.ts`'s one value-free `settings.changed`. The scans cannot see a record passed as an argument into another module. Editor-side and admin-app plugin code that needs a secret-derived capability must proxy through a plugin server route instead of reading the value directly.
 
-The settings form round-trips the mask: a PUT where a secret field still carries the `'***'` sentinel keeps the stored encrypted row, a PUT with a new string rotates it, and a PUT with an empty string deletes it (which also means a secret can never literally be `'***'`). The sentinel constant lives in `src/core/plugin-sdk/builders/settings.ts` (`SECRET_SETTING_MASK`); the persistence semantics live in `applyPluginSecretSettings` (`server/repositories/pluginSecrets.ts`).
+The settings form omits untouched optional secrets, including fields that were empty when the dialog opened. Both write paths preserve omitted optional secrets. For explicitly supplied values, a PUT where a secret field still carries the `'***'` sentinel keeps the stored encrypted row, a PUT with a new string rotates it, and a PUT with an empty string deletes it (which also means a secret can never literally be `'***'`). The sentinel constant lives in `src/core/plugin-sdk/builders/settings.ts` (`SECRET_SETTING_MASK`); the persistence semantics live in `applyPluginSecretSettings` (`server/repositories/pluginSecrets.ts`).
 
 **Master-key rotation.** If `INSTATIC_SECRET_KEY` changes, stored plugin secrets can no longer be decrypted. The host does not crash plugin load — the worker simply sees those fields empty, and the server logs a `[plugin:<id>]` re-entry notice. The settings GET reports the affected field ids in `secretsNeedingReentry`, and the settings dialog shows a warning prompting the operator to re-enter them. Re-saving a value heals the row under the new key.
 
@@ -1189,7 +1200,7 @@ const { count } = await api.cms.content.republishAll()
 
 `tables.create(input)` accepts the plugin-facing field projection, then maps it to the host's canonical `DataField` schema before storage. The created table records the calling plugin as `createdByPluginId`, which the `@own-created` contentAccess marker resolves against for all subsequent entry access; the table slug is restricted to kebab-case (leading letter), reserving the `@` namespace for markers. `richText` fields default to Markdown format, `select` / `multiSelect` option `value`s become stable option IDs, and `relation.targetTableSlug` must resolve to an existing table slug. `repeater` accepts a one-level `fields` schema made from ordinary authorable fields; nested relation slugs are resolved through the same gate, while recursive repeaters, `pageTree`, and `fieldSchema` item fields are rejected by the boundary schema.
 
-`republishAll` fires the full publish pipeline (`publish.before` → `publish.html` → `publish.after`), so other plugins' filters and listeners participate.
+`republishAll` fires the full publish pipeline (`publish.before` → `publish.html` → `publish.after`) for directly routable published pages, so other plugins' filters and listeners participate. Template documents are skipped because they have no standalone public path.
 
 Tree mutation and replacement payloads are validated against the canonical `@core/page-tree` TypeBox schemas before host dispatch. `insertNode.node` must be a complete `PageNode`, and `replace(tree)` must receive a complete `NodeTree` with a valid `rootNodeId`, matching node-map keys, resolvable child IDs, and no reachable cycles.
 

@@ -79,6 +79,7 @@ export { buildSiteFrameworkCss, generateFrameworkCss } from './frameworkCss'
 export { collectUserStylesheetCss } from './userStylesheets'
 
 export { PUBLISHER_RESET_CSS } from './reset'
+export { PUBLISHER_LAYERED_RESET_CSS, inFrameworkLayer } from './baselineLayers'
 
 export { resolveAutoSizes } from './sizesResolver'
 

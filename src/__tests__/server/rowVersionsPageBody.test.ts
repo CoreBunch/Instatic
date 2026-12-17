@@ -113,7 +113,14 @@ describe('page version restore', () => {
     const currentDraft = await getDataRow(harness.db, MAIN_SCOPE, home!.id)
     expect(currentDraft).toBeTruthy()
     expect(currentDraft!.cells.title).toBe('First Version')
-    expect(currentDraft!.cells.body).toEqual(v1Body)
+    // Loading the page rebuilds the parent index, even if the draft omitted it.
+    expect(currentDraft!.cells.body).toEqual({
+      ...v1Body,
+      nodes: {
+        root: { ...v1Body.nodes.root, parentId: null },
+        'node-1': { ...v1Body.nodes['node-1'], parentId: 'root' },
+      },
+    })
     expect(currentDraft!.cells.seoTitle).toBe('Authored SEO Title')
     expect(currentDraft!.cells.customMeta).toBe('Custom Meta Value')
   })

@@ -547,9 +547,11 @@ export function createEditorPluginApi(
           // full via `editor.store.read`. Operators gate the capability at
           // install time; that single grant is the trust boundary.
           assertPluginPermission(manifest, 'editor.store.write')
-          requireEditorStore().setState((state) => {
-            mutate(state)
-          })
+          // Through the store's own transaction, not a raw setState: site
+          // changes must reach the collab write path (or they are never
+          // persisted, and the next remote projection reverts them) and undo
+          // as one step.
+          return requireEditorStore().getState().transaction(mutate)
         },
       },
       fragments: {
