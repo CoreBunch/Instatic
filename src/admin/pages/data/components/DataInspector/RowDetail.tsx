@@ -206,6 +206,10 @@ function DataRowForm({
     ? (pickerField.allowMultiple ?? false)
     : false
 
+  // The parent's callback is read through Effect Events, so a new callback
+  // identity never re-runs these effects. The parent stores each report in
+  // state; reporting again on its re-render would loop for as long as a row
+  // is open.
   const reportDraftState = useEffectEvent(() => {
     onDraftStateChange?.({
       hasSavedChanges: draft.hasSavedChanges,
@@ -215,10 +219,12 @@ function DataRowForm({
       flush: draft.flush,
     })
   })
+  const clearDraftState = useEffectEvent(() => onDraftStateChange?.(null))
   useEffect(() => {
     reportDraftState()
-    return () => onDraftStateChange?.(null)
-  }, [draft.hasSavedChanges, draft.isDirty, draft.isSaving, draft.saveError, onDraftStateChange])
+  }, [draft.hasSavedChanges, draft.isDirty, draft.isSaving, draft.saveError])
+  // The form is keyed by row id: unmounting means the row was closed or swapped.
+  useEffect(() => () => clearDraftState(), [])
 
   return (
     <>
