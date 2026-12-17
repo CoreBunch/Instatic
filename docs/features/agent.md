@@ -766,6 +766,12 @@ The `getModelCatalogue(db)` export (used by the models handler for picker enrich
 
 When `POST /admin/api/ai/credentials` creates a new credential, `seedEmptyDefaults` auto-assigns it as the default for every scope (`site`, `content`, `data`, `plugin`) that has no default yet. The default model is the `tier === 'smartest'` live-catalogue entry from `driver.listModels()`, or the first live model if no smartest tier is found. If the model list can't be resolved (offline, bad key), seeding is skipped silently — it never fails the credential creation. Driver fallback models can still help the picker explain common local options, but they are not trusted for automatic defaults. Scopes that already point at a credential are left untouched.
 
+The Defaults tab (`src/admin/pages/ai/tabs/DefaultsTab.tsx`) holds unsaved
+choices for all four scopes above the scope switch, so a choice made for one
+scope survives selecting another. One Save action sends a
+`PUT /admin/api/ai/defaults/:scope` for every edited scope; a scope whose save
+fails is reported in a toast and stays pending, so a retry sends only that one.
+
 Defaults can also be cleared per scope from the Defaults tab. The UI calls
 `DELETE /admin/api/ai/defaults/:scope`, removes the row from `ai_defaults`, and
 unblocks deletion of the credential that had been protected by the default FK.
