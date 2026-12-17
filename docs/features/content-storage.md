@@ -52,7 +52,7 @@ One row per content row.
 | `logical_id`            | text       | Generated from `id` + `branch_id`; the id every API and tree carries |
 | `table_id`              | text FK    | → `data_tables.id` (physical — a branch row points at the branch's table) |
 | `cells_json`            | jsonb      | `Record<fieldId, cellValue>`                                    |
-| `slug`                  | text       | Denormalized from `cells_json.slug` for fast route lookup       |
+| `slug`                  | text       | Same value as `cells_json.slug`, kept as a column for route lookup and the unique index |
 | `status`                | text       | `'draft' \| 'published' \| 'unpublished' \| 'scheduled'`        |
 | `author_user_id`        | text FK    | The post's author (nullable)                                    |
 | `created_by_user_id`    | text FK    | Who created the row                                             |
@@ -163,13 +163,17 @@ operations deterministic; nested values remain keyed by their item field ids.
 
 These do the boundary validation — handlers and modules read through them rather than typing `cells.foo as string`.
 
-To compute the denormalized, URL-normalized slug for a row (empty string when the table has no `slug` field):
+A row's slug is stored twice: the `slug` column (what the router and the unique index read) and the `slug` cell (what the admin shows). Every write leaves the two holding the same value. A writer that takes the slug from cells settles it first:
 
 ```ts
-slugForTable(table, cells)   // → string  (applies slugFromTitle; empty for tables without a slug field)
+settleRowSlug(table, cells)      // → { cells, slug }: the normalised slug, and cells carrying that same value
+rowSlugError(table, slug)        // → string | null: why a page cannot have this slug (empty, or a reserved first segment)
+cellsWithSlug(table, cells, slug) // → cells with the slug cell set to `slug`; unchanged for a table without a slug field
 ```
 
-This is the single source of truth for slug derivation used by all admin write paths (`rows.ts`, `tables.ts`). Pass the result directly to `createDataRow` / `saveDataRowDraft`.
+`settleRowSlug` normalises with `slugFromTitle` (one kebab-case segment), except on the `pages` table, where a slug is a path and goes through `normalizePageSlug` so `docs/getting-started` keeps its slash. The slug is empty for a table without a `slug` field. `slugForTable(table, cells)` is the slug half on its own.
+
+The admin write paths (`rows.ts`, `tables.ts`: create, save, restore a version) call `settleRowSlug`. A save or a restore that would move a page to a slug it cannot have answers `400` with the `rowSlugError` message. So a slug typed as `Bad Slug!!` is saved, and shown, as `bad-slug`. The plugin content API stores a plugin's slug as given and uses `cellsWithSlug` to write the same value to the cell. A bundle import keeps the archive's slug column and brings a differing slug cell into step with it.
 
 ---
 
@@ -315,7 +319,7 @@ When a published row has a non-empty `data_tables.route_base`, the public URL is
 | Reading `cells.foo as string`                                 | Use the readers in `src/core/data/cells.ts`                  |
 | Renaming or deleting a system table                           | Blocked at the repository layer; UI hides the affordance     |
 | Renaming a `builtIn: true` field on a postType                | Disable instead — the underlying field id is reserved        |
-| Writing into `cells_json` directly without re-denormalizing `slug` | Use `slugForTable(table, cells)` from `src/core/data/cells.ts`, then pass the result to the repository function |
+| Writing a row whose `slug` cell and `slug` column differ | Use `settleRowSlug(table, cells)` from `src/core/data/cells.ts` and pass both results to the repository function |
 | Computing the published URL by stringing `id` together        | Use `routeBase` + the row's `slug`                           |
 | Skipping the version write on publish                         | `publishDataRow` always writes a `data_row_versions` row     |
 | Manually setting `status: 'published'` without going through the publish path | The publish path runs the renderer, writes a version, and fires hooks |

@@ -21,6 +21,7 @@ import { makeSite } from '../../fixtures'
 import { CORE_CAPABILITIES } from '@core/capabilities'
 import type { CmsCurrentUser } from '@core/persistence'
 import type { DataRow, DataTable } from '@core/data/schemas'
+import { slugFromTitle } from '@core/utils/slug'
 
 const originalFetch = globalThis.fetch
 const now = '2026-06-10T10:00:00.000Z'
@@ -231,6 +232,51 @@ describe('Data workspace row inspector: slug edit', () => {
 
     await waitFor(() => expect(patches).toHaveLength(1), { timeout: 3000 })
     expect(patches[0].body.cells.slug).toBe('company')
+  })
+
+  /** Answer a PATCH the way the server does: one normalised slug, in the column and the cell. */
+  function normaliseSlugOnSave(): void {
+    const baseFetch = globalThis.fetch
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'PATCH') return baseFetch(input, init)
+      const body = JSON.parse(String(init.body)) as { cells: Record<string, unknown> }
+      patches.push({ url: String(input), body })
+      storedRow = pageRow({ ...body.cells, slug: slugFromTitle(String(body.cells.slug)) })
+      return json({ row: storedRow })
+    }) as typeof fetch
+  }
+
+  it('shows the slug the server stored once the field loses focus', async () => {
+    const slugInput = await openAboutRow()
+    normaliseSlugOnSave()
+
+    fireEvent.change(slugInput, { target: { value: 'Bad Slug!!' } })
+    fireEvent.blur(slugInput)
+
+    await waitFor(() => expect(patches).toHaveLength(1))
+    expect(patches[0].body.cells.slug).toBe('Bad Slug!!')
+    const inspector = screen.getByTestId('data-inspector-panel')
+    await waitFor(() =>
+      expect((within(inspector).getByLabelText('Slug') as HTMLInputElement).value).toBe('bad-slug'),
+    )
+    expect(within(screen.getByRole('grid')).queryByText(/Bad Slug!!/)).toBeNull()
+  })
+
+  it('leaves the text alone while the field keeps focus, then shows the stored slug on blur', async () => {
+    const slugInput = await openAboutRow()
+    normaliseSlugOnSave()
+
+    fireEvent.change(slugInput, { target: { value: 'Bad Slug!!' } })
+    await waitFor(() => expect(patches).toHaveLength(1), { timeout: 3000 })
+    await waitFor(() => expect(screen.queryByText('Saving…')).toBeNull())
+    const inspector = screen.getByTestId('data-inspector-panel')
+    expect((within(inspector).getByLabelText('Slug') as HTMLInputElement).value).toBe('Bad Slug!!')
+
+    fireEvent.blur(within(inspector).getByLabelText('Slug'))
+    await waitFor(() =>
+      expect((within(inspector).getByLabelText('Slug') as HTMLInputElement).value).toBe('bad-slug'),
+    )
+    expect(patches).toHaveLength(1)
   })
 
   it('surfaces a rejected slug save next to the form instead of dropping it silently', async () => {

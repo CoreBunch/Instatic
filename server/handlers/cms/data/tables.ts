@@ -41,7 +41,7 @@ import {
   listDataRows,
 } from '../../../repositories/data'
 import { normalizeDataTableFields } from '@core/data/fields'
-import { slugForTable } from '@core/data/cells'
+import { settleRowSlug } from '@core/data/cells'
 import { slugFromTitle } from '@core/utils/slug'
 import { fetchPublishedDataRowItems } from '@core/loops/sources/dataRows'
 import { parseCellFilter } from '@core/loops/cellFilter'
@@ -407,8 +407,14 @@ async function handleTableRows(
       actor: { kind: 'user', userId: user.id },
     })
     // Head settings on a new page need the same right as changing them later.
-    cells = newPageStructuralCells(tableId, cells, userHasCapability(user, 'site.structure.edit'))
-    let slug = slugForTable(table, cells)
+    // The slug is normalised once and stored as that one value in both the
+    // `slug` column and the `slug` cell.
+    const settled = settleRowSlug(
+      table,
+      newPageStructuralCells(tableId, cells, userHasCapability(user, 'site.structure.edit')),
+    )
+    cells = settled.cells
+    let slug = settled.slug
 
     // A slug collision is an ordinary, recoverable authoring conflict, but the
     // unique index raises a driver error that would otherwise surface as an
