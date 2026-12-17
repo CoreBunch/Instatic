@@ -45,6 +45,8 @@ ContentPage.tsx
 
 `TiptapBodyEditor.tsx` is a single Tiptap 3 / ProseMirror document — not a list of independent block widgets.
 
+The document schema (StarterKit, tables, the media node) is one list, `bodyDocumentExtensions()` in `src/admin/pages/content/bodyDocumentExtensions.ts`, shared by `TiptapBodyEditor` (write mode) and `LiveCanvas` (live mode). Each surface adds only its own behaviour extensions on top. Everything in that list must survive the markdown round trip below. Formatting that markdown cannot store is not offered: there is no text alignment in the body editor, because an alignment could not be saved or published. Alignment belongs to the template, as a style on the Outlet or on a class the site's CSS targets.
+
 ### Storage
 
 The canonical body is a **markdown string** in the `body` cell of the data row. The editor converts on each change:
@@ -213,6 +215,7 @@ An entry's publish date (`data_rows.published_at`, copied onto each `data_row_ve
   - `src/admin/pages/content/agent/contentBridge.ts` — content agent browser-tool dispatcher
   - `src/admin/pages/content/agent/contentBridgeHandle.ts` — live content workspace bridge handle
   - `src/admin/pages/content/TiptapBodyEditor.tsx` — body editor
+  - `src/admin/pages/content/bodyDocumentExtensions.ts` — body document schema shared by write and live mode
   - `src/admin/pages/content/hooks/useContentWorkspace.ts` — collection/entry state
   - `src/admin/pages/content/hooks/useContentEntryDraft.ts` — field draft state
   - `src/core/markdown/markdownDocument.ts` — markdown ↔ ProseMirror round-trip
