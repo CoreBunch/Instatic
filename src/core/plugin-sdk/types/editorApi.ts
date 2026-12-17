@@ -45,18 +45,13 @@ export interface EditorPluginApi {
    * use the browser console directly).
    */
   plugin: {
-    /** @experimental May change in any minor release. */
     id: string
-    /** @experimental May change in any minor release. */
     version: string
-    /** @experimental May change in any minor release. */
     permissions: PluginPermission[]
     /**
      * Build a URL for a static file the plugin shipped in its zip. See
      * `ServerPluginApi.plugin.assetUrl` for semantics — both forms return
      * the same `/uploads/plugins/<id>/<version>/<path>` URL.
-     *
-     * @experimental May change in any minor release.
      */
     assetUrl: (path: string) => string
   }

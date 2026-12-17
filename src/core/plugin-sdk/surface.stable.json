@@ -87,7 +87,11 @@
     "editor.fragments.plan",
     "editor.fragments.planTheme",
     "editor.palette.registerCommand",
-    "editor.palette.registerProvider"
+    "editor.palette.registerProvider",
+    "plugin.assetUrl",
+    "plugin.id",
+    "plugin.permissions",
+    "plugin.version"
   ],
   "filters": [
     "publish.html"

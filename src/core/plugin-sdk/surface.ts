@@ -158,10 +158,10 @@ export const PLUGIN_SURFACE = {
 
   /** Members of the `api` an editor entrypoint receives (`EditorPluginApi`). */
   editorApi: {
-    'plugin.id': 'experimental',
-    'plugin.version': 'experimental',
-    'plugin.permissions': 'experimental',
-    'plugin.assetUrl': 'experimental',
+    'plugin.id': 'stable',
+    'plugin.version': 'stable',
+    'plugin.permissions': 'stable',
+    'plugin.assetUrl': 'stable',
     'editor.commands.register': 'stable',
     'editor.palette.registerCommand': 'stable',
     'editor.palette.registerProvider': 'stable',
