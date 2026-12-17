@@ -87,9 +87,12 @@ async function handleConfirm(req: Request, db: DbClient): Promise<Response> {
   if (ipBlock) return ipBlock
   const body = await readValidatedBody(req, ConfirmBodySchema)
   if (!body) return badRequest(PASSWORD_TOO_SHORT_MESSAGE)
+  // Sign-in trims what was typed, so the stored password is trimmed the same way.
+  const password = body.password.trim()
+  if (password.length < MIN_PASSWORD_LENGTH) return badRequest(PASSWORD_TOO_SHORT_MESSAGE)
 
   // Hash first: the token is only spent once the new password is ready.
-  const passwordHash = await hashPassword(body.password)
+  const passwordHash = await hashPassword(password)
   const userId = await consumePasswordResetToken(db, body.token)
   if (!userId || !(await resetUserPassword(db, userId, passwordHash))) return badRequest(LINK_NOT_VALID)
 
