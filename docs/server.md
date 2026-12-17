@@ -291,6 +291,8 @@ Conventions:
 
 `readValidatedBody` is the canonical body parser: it parses JSON and validates the shape against a TypeBox schema in one step, so handlers receive a fully typed value or return `badRequest` immediately.
 
+**A reply never overtakes an upload.** `server/index.ts` passes every reply through `settleUnreadUpload(req, db)` (`server/unreadUpload.ts`), which reads whatever is left of the request body and drops it (`discardRequestBody`) before the reply goes out. A reply sent while the browser is still uploading never reaches it over HTTP/3 behind a reverse proxy (the request stays open with no response), which is every refusal decided before the body was read: not signed in, step-up required, missing capability, too large. HTTP/1.1 and HTTP/2 deliver the early reply, so the fault only shows on installs served over HTTP/3. Handlers need do nothing, with one rule: a handler that takes `req.body.getReader()` itself and stops early releases the lock (`reader.releaseLock()`, or `ZipBodyReader.release()`) instead of cancelling the stream, so the rest can be read. Nothing is buffered. A caller with a live session has the upload read to its end (bounded by `maxRequestBodySize`); anyone else's is read up to `ANONYMOUS_UNREAD_UPLOAD_LIMIT` (64 MiB) and then cancelled, so an anonymous request cannot make the server read a gigabyte.
+
 ### Binary helpers (`server/binary.ts`)
 
 `server/binary.ts` provides two helpers for safely handing `Uint8Array` bytes to `Response` bodies and worker `postMessage` transfers:
