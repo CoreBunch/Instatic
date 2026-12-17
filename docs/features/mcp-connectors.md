@@ -4,6 +4,8 @@ MCP connections let external AI clients operate an Instatic instance through the
 
 In the AI workspace, **API** configures the model providers Instatic calls. **MCP** manages external clients that connect to Instatic.
 
+**MCP is not a headless editing API.** A client can list and read content, upload media, and publish with no browser involved, but every tool that edits a page, a style, or a content document runs in the connection owner's open Site editor or Content workspace. An agent left to edit a site unattended will fail on its first edit until the owner opens that workspace in a browser, signed in as themselves. Both setup panels on the MCP tab say so (`OpenWorkspaceNote` in `src/admin/pages/ai/tabs/McpTab.tsx`), each browser tool's description repeats it, and the error a client gets with no workspace open names the workspace to open. See "Tool execution model" for why.
+
 The wire server uses the stable split `@modelcontextprotocol/server` v2 package. That dependency remains allowed only under `server/ai/mcp/`; provider drivers continue to use their direct REST implementations.
 
 ## Connection modes
