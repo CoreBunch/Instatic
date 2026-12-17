@@ -55,5 +55,13 @@ is a required peer, which the scaffold declares.
 The declaration files need `"moduleResolution": "bundler"`, which the
 scaffold's `tsconfig.json` sets.
 
+## Stable and Experimental
+
+Each part of the SDK is Stable (additive changes only inside a major version
+of Instatic) or Experimental (may change in any minor release). Experimental
+symbols and `api` members carry an `@experimental` tag, which your editor
+shows on hover. The full lists are under "Stability tiers" in the
+documentation below.
+
 Full documentation:
 [plugin-system.md](https://github.com/CoreBunch/Instatic/blob/main/docs/features/plugin-system.md).

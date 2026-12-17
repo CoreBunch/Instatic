@@ -33,6 +33,8 @@ export type PluginEditorPanelAccent =
  * The plugin's bundle externalizes `react` / `@instatic-cms/plugin-sdk/host-ui` /
  * `@instatic-cms/plugin-sdk/host-hooks`, so the component runs against the host's
  * React instance. See `definePluginPanel` in `builders/panel.ts`.
+ *
+ * @experimental May change in any minor release.
  */
 export interface PluginEditorPanel {
   id: string

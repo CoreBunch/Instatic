@@ -107,6 +107,8 @@ export interface CmsServerFilters {
    * `cms.content.write` with a `contentAccess` entry granting both on the
    * entry's table: the handler runs for those tables only. The context
    * carries the table slug, entry id (or `'new'` for create), and the actor.
+   *
+   * @experimental May change in any minor release.
    */
   'content.entry.cells': Record<string, unknown>
 }

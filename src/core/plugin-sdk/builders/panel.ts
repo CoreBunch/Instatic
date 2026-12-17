@@ -77,6 +77,8 @@ const PANEL_ID_PATTERN = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/
 /**
  * Identity wrapper — validates the id shape at definition time so authoring
  * errors surface during `instatic-plugin build`, not at editor activation.
+ *
+ * @experimental May change in any minor release.
  */
 export function definePluginPanel(
   config: DefinePluginEditorPanelConfig,

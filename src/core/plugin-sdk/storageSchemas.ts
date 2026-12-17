@@ -17,6 +17,7 @@ import { Type, type Static } from '@core/utils/typeboxHelpers'
 // PluginRecord — source-of-truth TypeBox schema (replaces the plain interface)
 // ---------------------------------------------------------------------------
 
+/** @experimental May change in any minor release. */
 export const PluginRecordSchema = Type.Object({
   id: Type.String(),
   pluginId: Type.String(),
@@ -46,6 +47,8 @@ export type PluginRecord = Static<typeof PluginRecordSchema>
  * comparison against the field value. Multiple keys on the same operator
  * object produce an AND clause (e.g. `{ gt: 0, lt: 100 }` means
  * `field > 0 AND field < 100`).
+ *
+ * @experimental May change in any minor release.
  */
 export const StorageFilterOperatorSchema = Type.Object(
   {
@@ -66,6 +69,8 @@ export type StorageFilterOperator = Static<typeof StorageFilterOperatorSchema>
 /**
  * A filter value for a single field. Either a shorthand primitive (treated as
  * `{ eq: value }`) or a full operator object.
+ *
+ * @experimental May change in any minor release.
  */
 export const StorageFilterValueSchema = Type.Union([
   Type.String(),
@@ -83,6 +88,8 @@ export type StorageFilterValue = Static<typeof StorageFilterValueSchema>
  * Field keys in `filter` and `orderBy` must be plain ASCII identifiers
  * (`/^[a-zA-Z_][a-zA-Z0-9_]*$/`). The host validates this at the boundary
  * before building SQL to give a clear error instead of a cryptic DB error.
+ *
+ * @experimental May change in any minor release.
  */
 export const StorageListOptionsSchema = Type.Object(
   {
@@ -104,6 +111,7 @@ export type StorageListOptions = Static<typeof StorageListOptionsSchema>
 // Storage list result
 // ---------------------------------------------------------------------------
 
+/** @experimental May change in any minor release. */
 export const StorageListResultSchema = Type.Object({
   records: Type.Array(PluginRecordSchema),
   totalCount: Type.Integer({ minimum: 0 }),
@@ -115,10 +123,18 @@ export type StorageListResult = Static<typeof StorageListResultSchema>
 // Unique keys and conditional writes
 // ---------------------------------------------------------------------------
 
-/** Longest value a resource's `uniqueField` may hold. */
+/**
+ * Longest value a resource's `uniqueField` may hold.
+ *
+ * @experimental May change in any minor release.
+ */
 export const STORAGE_UNIQUE_KEY_MAX_LENGTH = 512
 
-/** Options for `update` and `delete`: apply only while the version matches. */
+/**
+ * Options for `update` and `delete`: apply only while the version matches.
+ *
+ * @experimental May change in any minor release.
+ */
 export const StorageWriteOptionsSchema = Type.Object(
   { ifVersion: Type.Optional(Type.Integer({ minimum: 0 })) },
   { additionalProperties: false },
@@ -126,6 +142,7 @@ export const StorageWriteOptionsSchema = Type.Object(
 
 export type StorageWriteOptions = Static<typeof StorageWriteOptionsSchema>
 
+/** @experimental May change in any minor release. */
 export const StorageCreateIfAbsentResultSchema = Type.Object({
   record: PluginRecordSchema,
   created: Type.Boolean(),
@@ -136,6 +153,9 @@ export type StorageCreateIfAbsentResult = Static<typeof StorageCreateIfAbsentRes
 /**
  * Error-message prefixes for storage refusals. The plugin RPC carries only a
  * message string, so a plugin tells these apart with `message.startsWith(...)`.
+ *
+ * @experimental May change in any minor release.
  */
 export const STORAGE_DUPLICATE_PREFIX = 'storage_duplicate:'
+/** @experimental May change in any minor release. */
 export const STORAGE_CONFLICT_PREFIX = 'storage_conflict:'

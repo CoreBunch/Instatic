@@ -332,6 +332,17 @@ describe('@instatic-cms/plugin-sdk package, used outside the checkout', () => {
     expect(files.filter((file) => file.startsWith(join('core', 'collab')))).toEqual([])
   })
 
+  it('keeps the editor store and the fragment engine out of the public types', async () => {
+    // Plugins see `ExperimentalEditorState` and the SDK's own report types.
+    // If either internal module becomes reachable again, its types (and the
+    // store's zustand and mutative) are back in every plugin author's install.
+    const files = await listRelativeFiles(join(installedDir, 'types'))
+    expect(files.filter((file) => file.startsWith(join('admin', 'pages', 'site')))).toEqual([])
+    expect(files.filter((file) => file.startsWith(join('core', 'fragments')))).toEqual([])
+    const manifest = await readJsonFile(join(installedDir, 'package.json'), PackageManifestSchema)
+    expect(Object.keys(manifest.dependencies).sort()).toEqual(['@sinclair/typebox', 'happy-dom', 'jsdom'])
+  })
+
   it('keeps Node imports out of everything a plugin bundle inlines', async () => {
     // dist/index.js and the shared chunks end up inside sandboxed server and
     // module bundles; only the CLI entry may reach for Node.
