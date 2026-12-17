@@ -2075,4 +2075,16 @@ export const sqliteMigrations: Migration[] = [
         on users (invitation_hash) where invitation_hash is not null;
     `,
   },
+  {
+    // Which form upload storage warning the owner was last emailed, so a
+    // warning is sent once per crossing and not again after a restart.
+    id: '052_form_upload_storage_alert',
+    sql: `
+      create table if not exists form_upload_storage_alert (
+        id text primary key,
+        level text not null,
+        updated_at text not null
+      );
+    `,
+  },
 ]

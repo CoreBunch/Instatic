@@ -1,5 +1,6 @@
 import { readFormSubmissionBody } from './body'
 import { assertUploadStorageHasRoom, FormUploadStorageFullError, prepareFormAttachments } from './attachments'
+import { noteFormUploadStorage } from './storageAlert'
 import { FormAttachmentError } from '../media/attachmentValidation'
 import { insertRowAttachments } from '../repositories/rowAttachments'
 import { notifyRowWrite, serializeCollabAwareWrite } from '../repositories/rowWriteEvents'
@@ -170,8 +171,10 @@ async function handleSubmit(req: Request, db: DbClient): Promise<Response> {
   } catch (err) {
     if (!(err instanceof FormUploadStorageFullError)) throw err
     console.warn('[forms] upload refused: form upload storage is full (INSTATIC_FORM_UPLOAD_STORAGE_MB)')
+    noteFormUploadStorage(db, 'refused')
     return jsonResponse({ error: 'This form cannot accept files right now.' }, { status: 507 })
   }
+  if (attachments.length) noteFormUploadStorage(db, 'stored')
   await emitContentEntryCreated(db, MAIN_SCOPE, row.id, { kind: 'system' })
   return jsonResponse({ ok: true, rowId: row.id })
 }

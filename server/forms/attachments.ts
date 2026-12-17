@@ -1,4 +1,5 @@
 import { nanoid } from 'nanoid'
+import type { FormUploadStorage } from '@core/data/attachments'
 import type { PublishedFormSnapshot } from '@core/forms'
 import type { DbClient } from '../db/client'
 import { totalAttachmentBytes, type StoredRowAttachment } from '../repositories/rowAttachments'
@@ -20,6 +21,12 @@ export function formUploadStorageLimitBytes(): number {
   const megabytes = raw === undefined || raw.trim() === '' ? DEFAULT_UPLOAD_STORAGE_MB : Number(raw)
   if (!Number.isFinite(megabytes) || megabytes < 0) return DEFAULT_UPLOAD_STORAGE_MB * 1024 * 1024
   return Math.floor(megabytes * 1024 * 1024)
+}
+
+/** Bytes of form uploads stored and allowed, for the notice staff see when the store fills up. */
+export async function formUploadStorageUsage(db: DbClient): Promise<FormUploadStorage> {
+  const limitBytes = formUploadStorageLimitBytes()
+  return { usedBytes: await totalAttachmentBytes(db), limitBytes, uploadsEnabled: limitBytes > 0 }
 }
 
 /** Refuse `attachments` when storing them would pass the storage limit. Run inside the insert's transaction. */
