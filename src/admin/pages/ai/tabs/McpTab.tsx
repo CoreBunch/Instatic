@@ -245,8 +245,24 @@ function OAuthSetupPanel({
           <li>Paste the URL above. Leave OAuth Client ID and Secret empty.</li>
           <li>Choose Connect, then approve the requested capabilities in Instatic.</li>
         </ol>
+        <OpenWorkspaceNote />
       </section>
     </article>
+  )
+}
+
+/**
+ * Shown on both setup panels: an agent cannot edit a site on its own. Editing
+ * tools are relayed to the connection owner's open workspace, so a client set
+ * up for unattended editing would only find out from a failed tool call.
+ */
+function OpenWorkspaceNote() {
+  return (
+    <Alert tone="info" title="Editing needs your workspace open">
+      Tools that edit pages or content run in your Site editor or Content workspace. Keep it open
+      in a browser, signed in as you, while the client works. Listing, media upload, and
+      publishing work without it.
+    </Alert>
   )
 }
 
@@ -273,6 +289,7 @@ function TokenSetupPanel({ onCreate }: { onCreate: () => void }) {
           <li>Each client receives its own independently revocable credential.</li>
           <li>Generated setup commands include the correct MCP endpoint and authorization header.</li>
         </ul>
+        <OpenWorkspaceNote />
         <div className={styles.settingsDetailActions}>
           <Button type="button" variant="primary" size="md" onClick={onCreate}>
             <PlusIcon size={14} aria-hidden="true" />
