@@ -71,43 +71,32 @@ export const Sparkline = HostSparkline
 export const Bars = HostBars
 /** Chart primitive. @experimental May change in any minor release. */
 export const StackedBar = HostStackedBar
-/** Chart primitive. @experimental May change in any minor release. */
+/** Chart primitive. */
 export const StatValue = HostStatValue
-/** Chart primitive. @experimental May change in any minor release. */
+/** Chart primitive. */
 export const Delta = HostDelta
 
 /**
  * Dashboard widget chrome: the same card surface, tint-dot title row,
  * drag handle and customize-mode outline as first-party widgets. The widget
  * body owns the content.
- *
- * @experimental May change in any minor release.
  */
 export const Widget = HostWidget
 /**
  * The small inline segmented control used in dashboard headers and widget
  * action slots. Typed on its option value union.
- *
- * @experimental May change in any minor release.
  */
 export const RangeTabs = HostRangeTabs
-/** @experimental May change in any minor release. */
 export const Tabs = HostTabs
-/** @experimental May change in any minor release. */
 export const TabList = HostTabList
-/** @experimental May change in any minor release. */
 export const Tab = HostTab
-/** @experimental May change in any minor release. */
 export const TabPanel = HostTabPanel
-/** @experimental May change in any minor release. */
 export const WidgetList = HostWidgetList
-/** @experimental May change in any minor release. */
 export const WidgetListRow = HostWidgetListRow
 /** @experimental May change in any minor release. */
 export const SkeletonBlock = HostSkeletonBlock
 /** @experimental May change in any minor release. */
 export const SkeletonCards = HostSkeletonCards
-/** @experimental May change in any minor release. */
 export const SkeletonRows = HostSkeletonRows
 
 /**
