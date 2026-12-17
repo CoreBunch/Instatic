@@ -149,7 +149,7 @@ const updateNodePropsTool: AiTool = {
   execution: 'browser',
   requiredCapabilities: SITE_CONTENT_CAPS,
   description:
-    'Shallow-merge a patch onto an existing node\'s props. `breakpointId` is only valid for props marked `breakpointOverridable` in the schema (rejected for content props like text/tag/src). For per-breakpoint visual variation use site_apply_css with an `@media` query, not this. Richtext props are auto-sanitised.',
+    'Shallow-merge a patch onto an existing node\'s props. A key the node\'s module does not have is refused with the list of its props and nothing is written; an HTML attribute the module has no prop for goes inside `htmlAttributes`. `breakpointId` is only valid for props marked `breakpointOverridable` in the schema (rejected for content props like text/tag/src). For per-breakpoint visual variation use site_apply_css with an `@media` query, not this. Richtext props are auto-sanitised.',
   inputSchema: UpdateNodePropsInputSchema,
 }
 

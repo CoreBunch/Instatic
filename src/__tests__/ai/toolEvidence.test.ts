@@ -1,5 +1,4 @@
 import { describe, test, expect, afterEach } from 'bun:test'
-import { Type } from '@core/utils/typeboxHelpers'
 import { anthropicDriver } from '../../../server/ai/drivers/anthropic'
 import { ollamaDriver } from '../../../server/ai/drivers/ollama'
 import type { AiStreamRequest } from '../../../server/ai/drivers/types'
@@ -22,6 +21,7 @@ import type {
  *   4. Text-only providers (Ollama/OpenAI-compatible) drop the image with a
  *      one-line note instead of carrying it.
  */
+import { RenderSnapshotInputSchema } from '@core/ai'
 
 const realFetch = globalThis.fetch
 afterEach(() => {
@@ -72,10 +72,8 @@ const renderSnapshotTool: AiTool = {
   description: 'snapshot',
   scope: 'site',
   execution: 'browser',
-  inputSchema: Type.Object({
-    breakpointId: Type.Optional(Type.String()),
-    captureScreenshot: Type.Optional(Type.Boolean()),
-  }),
+  // The advertised schema: it has no `captureScreenshot`, the server adds it.
+  inputSchema: RenderSnapshotInputSchema,
 }
 
 function makeRequest(
