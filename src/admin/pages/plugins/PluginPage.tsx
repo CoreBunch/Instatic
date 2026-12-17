@@ -9,9 +9,6 @@ import styles from './PluginsPage.module.css'
 const emptyPayload: CmsPluginsPayload = { plugins: [], adminPages: [] }
 
 function pageHeading(page: PluginAdminPageRoute): string {
-  if (page.content.kind === 'map') return page.content.heading
-  if (page.content.kind === 'app') return page.content.heading
-  if (page.content.kind === 'resource') return page.content.heading
   return page.content.heading ?? page.title
 }
 
@@ -58,6 +55,22 @@ export function PluginPage() {
         titleId="plugin-page-title"
         description="The plugin may be disabled, removed, or using a page that no longer exists."
       />
+    )
+  }
+
+  // An app page is a full application with its own header, so the host draws
+  // no title above it; the heading still names the region for screen readers.
+  if (page.content.kind === 'app') {
+    return (
+      <AdminPageLayout workspace="pluginPage">
+        <section
+          className={styles.pluginPageBody}
+          aria-label={page.content.heading}
+          data-testid="plugin-page-admin-canvas"
+        >
+          <PluginPageRenderer page={page} />
+        </section>
+      </AdminPageLayout>
     )
   }
 
