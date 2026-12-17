@@ -15,6 +15,7 @@
  *   /admin/api/cms/data/tables/:id/loop-preview   (GET)
  *   /admin/api/cms/data/rows/:id                  (GET, PUT, DELETE)
  *   /admin/api/cms/data/rows/:id/publish          (POST)
+ *   /admin/api/cms/data/rows/:id/published-at     (PATCH)
  *   /admin/api/cms/data/rows/:id/status           (PATCH)
  *   /admin/api/cms/data/rows/:id/author           (PATCH)
  *   /admin/api/cms/data/rows/:id/table            (PATCH)

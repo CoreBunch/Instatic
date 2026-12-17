@@ -117,7 +117,9 @@ export async function readBytesWithLimit(req: Request, maxBytes: number): Promis
     if (done) break
     received += value.byteLength
     if (received > maxBytes) {
-      await reader.cancel().catch(() => {})
+      await reader.cancel().catch((_err) => {
+        // A broken source may reject cancellation; the size violation still wins.
+      })
       throw new RequestBodyTooLargeError(maxBytes)
     }
     chunks.push(value)

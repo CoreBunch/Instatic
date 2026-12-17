@@ -468,6 +468,8 @@ api.plugin.assetUrl(p)     // '/uploads/plugins/<id>/<version>/<path>'
 
 `entrypoints.editor` and app-kind admin pages run in the admin window, not in QuickJS. They use the browser-side API from `src/core/plugin-sdk/types/editorApi.ts`.
 
+An app-kind admin page owns its whole page: the host draws the toolbar and nothing else, so the app renders its own header. `content.heading` is not shown; it is the accessible name of the page region. The other page kinds (`markdown`, `map`, `resource`) get the host's title header (`src/admin/pages/plugins/PluginPage.tsx`).
+
 Panels, overlays and admin pages use `@instatic/host-ui` (`src/admin/plugin-host-ui/index.ts`) to render shared editor primitives, including `SegmentedControl`, `TagPill`, `Kbd`, and `ShortcutKeys`. Add new exports to the index, `src/admin/pluginRuntimeBootstrap.ts`, and `public/runtime/host-ui.js` together. `plugin-host-ui-runtime-parity.test.ts` checks all three surfaces.
 
 ```js
@@ -912,6 +914,8 @@ Adding a host event or filter means adding its name to `HostEventName` / `HostFi
 
 Every filter handler returns the same runtime value type it received. `src/core/plugins/hookBus.ts` checks each result before passing it to the next handler; a mismatched result keeps the previous value and logs the offending plugin ID. For example, `publish.html` returns a string and `content.entry.cells` returns an object, never `null`.
 
+`publish.html` handlers receive `{ pluginId, siteId, pageId, slug, path }`. `pageId` and `slug` identify the page document that was rendered; on an entry route they are the entry template's, the same for every entry. `path` is the page's canonical public pathname, so it differs per entry: `/` for the home page, `/about` for a page, `/posts/hello-world` for an entry. It always starts with `/`, has no trailing slash (except `/` itself) and no query string, and is percent-encoded the way a browser's `location.pathname` is (`/posts/caf%C3%A9`). The renderer derives it from what was rendered (`RendererOutput.path` in `server/publish/publicRenderer.ts`), never from the request line, so a bake, a live render and `republishAll` report the same value for one page, and `/about/` or `/about?utm=1` still report `/about`. The site's 404 page reports `/404` for every missed address. `path` is a pathname, not a URL: a plugin that needs an absolute canonical or `og:url` joins it to `api.cms.site.publicUrl()`.
+
 **Plugin emits are namespaced.** The host rewrites every `emit('<name>', …)` to `plugin.<your-plugin-id>.<name>` (a name already in your own namespace passes through unchanged), so event provenance is unforgeable — a plugin cannot fire `content.entry.created` or any other core event at other listeners, and emitting a name in *another* plugin's namespace (`plugin.<other-id>.*`) is rejected with an error. `emit` resolves to the canonical namespaced name. Cross-plugin eventing still works: subscribing to a `plugin.*` name is unrestricted, so a plugin listens to another plugin's events by their full namespaced name, e.g. `api.cms.hooks.on('plugin.acme.analytics.page-view', …)`.
 
 ### Loop sources — requires `loops.register`
@@ -1199,7 +1203,7 @@ const { count } = await api.cms.content.republishAll()
 
 `tables.create(input)` accepts the plugin-facing field projection, then maps it to the host's canonical `DataField` schema before storage. The created table records the calling plugin as `createdByPluginId`, which the `@own-created` contentAccess marker resolves against for all subsequent entry access; the table slug is restricted to kebab-case (leading letter), reserving the `@` namespace for markers. `richText` fields default to Markdown format, `select` / `multiSelect` option `value`s become stable option IDs, and `relation.targetTableSlug` must resolve to an existing table slug. `repeater` accepts a one-level `fields` schema made from ordinary authorable fields; nested relation slugs are resolved through the same gate, while recursive repeaters, `pageTree`, and `fieldSchema` item fields are rejected by the boundary schema.
 
-`republishAll` fires the full publish pipeline (`publish.before` → `publish.html` → `publish.after`), so other plugins' filters and listeners participate.
+`republishAll` fires the full publish pipeline (`publish.before` → `publish.html` → `publish.after`) for directly routable published pages, so other plugins' filters and listeners participate. Template documents are skipped because they have no standalone public path.
 
 Tree mutation and replacement payloads are validated against the canonical `@core/page-tree` TypeBox schemas before host dispatch. `insertNode.node` must be a complete `PageNode`, and `replace(tree)` must receive a complete `NodeTree` with a valid `rootNodeId`, matching node-map keys, resolvable child IDs, and no reachable cycles.
 

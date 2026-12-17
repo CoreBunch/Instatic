@@ -39,9 +39,11 @@ server/auth/
 └── deviceLabel.ts    — UA → friendly device name for the sessions panel
 ```
 
-Handler endpoints: `server/handlers/cms/auth.ts`, `server/handlers/cms/passwordReset.ts`, `server/handlers/cms/me.ts`, `server/handlers/cms/setup.ts`, `server/handlers/cms/users.ts`, `server/handlers/cms/roles.ts`.
+Handler endpoints: `server/handlers/cms/auth.ts`, `server/handlers/cms/passwordReset.ts`, `server/handlers/cms/me.ts`, `server/handlers/cms/setup.ts`, `server/handlers/cms/users.ts`, `server/handlers/cms/userInvitations.ts`, `server/handlers/cms/userInvitationAccept.ts`, `server/handlers/cms/roles.ts`.
 
 The Admin users directory reads `GET /admin/api/cms/users?q=&offset=`. The response contains up to 50 `users`, the filtered total `matching`, and the starting `offset`. Search matches the display name or email. Results use creation order with the user ID as a tie-breaker.
+
+Inviting a user instead of creating one is described under [Admin user invitations](#admin-user-invitations).
 
 ---
 
@@ -332,6 +334,31 @@ Lockouts are per-account (keyed on `users.id`), not per-IP. The IP rate limit (`
 
 ---
 
+## Admin user invitations
+
+**Invite user** in Admin users (or Spotlight) asks for an email address and a role, and gives the person a link to choose their own password. Code: `server/auth/userInvitations.ts` (availability, email, link), `server/repositories/userInvitations.ts` (tokens), `server/handlers/cms/userInvitations.ts` (issuing), `server/handlers/cms/userInvitationAccept.ts` (the unauthenticated endpoints), `src/admin/preauth/AcceptUserInvitation.tsx`.
+
+**Who may invite, and to which role.** `POST /admin/api/cms/users/invite` `{ email, roleId, delivery: 'email' | 'link' }` needs `users.manage` and a fresh step-up, and runs the same `rejectsRoleAssignment` check as creating or editing a user: the Owner role is never assignable, and a role holding a capability the inviter lacks is refused with `403`. An address that already has an account, or a pending invitation for a different role, is refused with `409`; the existing row is not touched.
+
+**Only what can work is offered.** `GET /admin/api/cms/users` carries `invitations: { link, email }` (`userInvitationAvailability`). `link` is true when there is an origin a link can be trusted to use (`mailLinkOrigin`). `email` also needs real delivery (`mailDeliveryMode(...) === 'send'`; development capture does not count) and the invitation template's Sending switch on. Without `link` the **Invite user** button is disabled with the reason in its tooltip; without `email` the dialog offers only "Create invitation link" and says why. The endpoint refuses the same cases with `409`.
+
+**A pending invitation is a suspended user row** with `invitation_hash` and `invitation_expires_at` (migration `051`), shown as Pending in the directory. The row holds the hash of a random password nobody knows, so sign-in behaves as for any suspended account, and password reset by email ignores it. With `delivery: 'email'` the row, its audit event and the queued email are written in one transaction (`queueTemplateMail` with `onQueued`): a pending user never exists without the email that carries their link. With `delivery: 'link'` the response returns the link once (`cache-control: no-store`).
+
+**Tokens** are 32 random bytes with only the SHA-256 stored, single use, valid for seven days. The token rides in the link's fragment (`/admin/invitation#invite=…`), which a browser never sends to a server; the page removes it from the address bar as soon as it has read it and sends it in a request body. Inviting the same address again for the same role replaces the token, so the earlier link stops working. Editing the pending user in any way (`updateUser`) or deleting them withdraws the invitation.
+
+| Endpoint | Does |
+|---|---|
+| `POST /admin/api/cms/invitations/check` `{ token }` | `{ valid }`: is the link still usable. Read-only, for the page the link opens. |
+| `POST /admin/api/cms/invitations/accept` `{ token, password }` | Sets the password and activates the account in one conditional update (`acceptUserInvitation`), so of two racing requests one wins. `400` for a short password (the link is not spent) or a link that is unknown, used, expired or withdrawn. Answers the email to sign in with; it does not sign the person in. |
+
+Both are unauthenticated and limited to 20 calls an hour per IP (`userInvitationPerIpRateLimit`).
+
+Audit events: `user.invite` (issued or reissued, with the role and the delivery) and `user.invite.accept`. Revoking is `user.delete`.
+
+**The email** is the `admin.user_invite` template (group "Admin"), editable under Email → Templates.
+
+---
+
 ## Password reset by email
 
 Someone who cannot sign in asks for a link on the sign-in page ("Forgot password?"). The link goes to the account's address and opens `/admin/reset-password`, where a new password is set. Code: `server/auth/passwordReset.ts` (availability, email), `server/repositories/passwordResets.ts` (tokens), `server/handlers/cms/passwordReset.ts` (endpoints), `src/admin/preauth/` (`ForgotPasswordForm`, `PasswordResetPage`).
@@ -346,7 +373,7 @@ Someone who cannot sign in asks for a link on the sign-in page ("Forgot password
 
 **Tokens** (`user_password_resets`, migration `049`) are 32 random bytes with only the SHA-256 stored, single use, valid for one hour. Asking again leaves an earlier link usable, so a request made by someone else cannot cancel the link the owner is about to open. Every link of an account ends when one of them is used, and when the account's email, password or status changes or the account is deleted (`updateUser`, `updateUserPasswordHash`, `softDeleteUser`). The token is sent to the API in the request body, and the reset page removes it from the address bar as soon as it has read it.
 
-**A completed reset** sets the new hash, clears the sign-in lockout (`resetUserPassword`), revokes every session of the account and withdraws its other links. MFA is untouched: an account with TOTP still needs its code at the next sign-in. Audit events: `password.reset.request` (a link was sent) and `password.reset` (a password was set).
+**A completed reset** sets the new hash, clears the sign-in lockout (`resetUserPassword`), revokes every session of the account and withdraws its other links. MFA is untouched: an account with TOTP still needs its code at the next sign-in. Audit events: `password.reset.request` (a link was sent) and `password.reset` (a password was set by link).
 
 **Limits:** 3 requests an hour per email address typed, from any IP, so one inbox gets a few emails an hour at most; and 20 reset calls an hour per IP across the three endpoints.
 
@@ -355,6 +382,38 @@ Someone who cannot sign in asks for a link on the sign-in page ("Forgot password
 **The email** is the `admin.password_reset` template (group "Admin"), editable under Email → Templates like any other. It is queued with `queueMailInBackground`, after the response is decided, and never delivered past the link's expiry.
 
 An install without email has no reset from the sign-in page. That is deliberate: the page never offers an action that cannot work.
+
+### Recovery without email
+
+An install that cannot send email recovers an owner account from the server, with `bun run user:reset-password <email>` (`server/auth/resetPasswordCommand.ts`). It is a command, not an endpoint: no HTTP route reaches it and nothing in the server imports it. Whoever can run it can already read and write the database, so it grants nothing new. It recovers **owner accounts only**: an owner who is back in resets anyone else from Users, so the command never touches another account.
+
+```sh
+DATABASE_URL=sqlite:/path/to/site.db bun run user:reset-password owner@example.com
+```
+
+With Docker, run it in the app's own Compose configuration, which already carries `DATABASE_URL`:
+
+```sh
+docker compose -f compose.prod.yml run --rm --no-deps app bun run user:reset-password owner@example.com
+```
+
+`DATABASE_URL` must be set explicitly, and a SQLite URL must point at an existing file; the command never creates a database. The app can stay running: passwords and sessions are read from the database on every request.
+
+**What it does.** It generates a random 24-character password, stores its hash and prints the password once, alone on stdout (the notes around it go to stderr). It takes no password argument, so none ends up in the shell history, and it never prints a hash. The write is the same one an emailed reset makes (`resetUserPassword`, with `includeSuspended`), in one transaction with its side effects: the sign-in lockout is cleared, every session of the account is revoked, and pending reset links are withdrawn. The person signs in with the printed password and chooses their own under Account.
+
+| Account | Result |
+|---|---|
+| Active owner | Password set. Exit `0`. |
+| Suspended owner | Password set, account stays suspended, and the output says so. The command never reactivates an account. |
+| Unknown address, deleted account, service account | Refused, exit `1`. |
+| Any role other than Owner | Refused, exit `1`. Recover an owner, then reset the password from Users. |
+| Invitation not accepted yet | Refused, exit `1`: there is no password to reset. Send the invitation again. |
+
+**Two-factor sign-in** is left alone by default; the output says when the account still needs its authenticator or a recovery code. `--clear-mfa` turns it off for someone who has lost both (`disableUserTotpMfa`: secret and recovery codes are removed, so it also works when the server secret that encrypted them is gone). It is never implied.
+
+**Audit.** One `password.reset.offline` event with no actor, targeting the account, with `revokedSessions` and `mfaCleared` in its metadata. Activity shows it as a reset "from the server command line".
+
+**Why a password and not a reset link.** A link needs a public origin the command can trust and a reachable admin page, expires in an hour, and cannot serve a suspended account. A printed password needs none of that and works on an install with nothing configured, which is the case the command exists for.
 
 ---
 

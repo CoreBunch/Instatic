@@ -35,6 +35,7 @@ INSTATIC_MANAGER_DIR    optional; Manager API working directory (default: manage
 PUBLIC_ORIGIN        comma-separated public origin(s) the CSRF check trusts and the MCP OAuth issuer is built from; auto-detected from RENDER_EXTERNAL_URL / RAILWAY_PUBLIC_DOMAIN on those platforms; without it MCP OAuth discovery answers 503 (loopback development excepted)
 TRUSTED_PROXY_CIDRS  optional; trusts proxy socket peers for forwarded client-IP attribution only (audit logs, rate-limit keys) — NOT used for CSRF
 RUNTIME_CACHE_DIR    optional; where runtime npm packages are installed (default: runtime-cache/ beside the SQLite file, or beside UPLOADS_DIR for Postgres)
+INSTATIC_FORM_UPLOAD_STORAGE_MB  optional; megabytes of form uploads the database may hold in total (default 1024); 0 turns form uploads off
 NPM_REGISTRY_URL     optional; registry for the Dependencies panel, the dependency resolver and runtime installs (default https://registry.npmjs.org); set it for a private registry or corporate mirror
 ```
 
@@ -64,6 +65,19 @@ served publicly. The default, `manager/` beside the SQLite file, satisfies
 both wherever the database itself is persistent. A restore makes the server
 exit with code 75 to be restarted; any restart-on-failure policy handles
 that.
+
+### Locked out of the admin
+
+When no owner can sign in and the site cannot email a reset link, set a new
+password for an owner account from the server:
+
+```sh
+docker compose -f compose.prod.yml run --rm --no-deps app bun run user:reset-password owner@example.com
+```
+
+It prints a new random password once. See
+[Recovery without email](../features/auth-and-access.md#recovery-without-email)
+for what it changes and the `--clear-mfa` option.
 
 ## Image Availability
 

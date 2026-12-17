@@ -61,6 +61,7 @@ export interface AuthUser extends CmsUser {
 }
 
 export interface JoinedUserRow extends UserRow {
+  invitation_pending: boolean | number
   role_slug: string
   role_name: string
   role_description: string
@@ -79,6 +80,7 @@ export interface JoinedUserRow extends UserRow {
  * `sessions`) — splice the constant directly.
  */
 export const USER_JOINED_COLUMNS = `users.id,
+       (users.invitation_hash is not null) as invitation_pending,
        users.email,
        users.email_normalized,
        users.display_name,
@@ -264,7 +266,7 @@ export async function listUsers(db: DbClient, search: string, requestedOffset: n
      limit ${placeholder(db.dialect, values.length + 1)} offset ${placeholder(db.dialect, values.length + 2)}`,
     [...values, DIRECTORY_PAGE_SIZE, offset],
   )
-  return { users: rows.map((row) => toPublicUser(rowToUser(row))), matching, offset }
+  return { users: rows.map((row) => ({ ...toPublicUser(rowToUser(row)), invitationPending: Boolean(row.invitation_pending) })), matching, offset }
 }
 
 export async function findUserById(db: DbClient, userId: string): Promise<AuthUser | null> {
@@ -359,6 +361,8 @@ export async function updateUser(
         email_normalized = ${emailNormalized},
         display_name = ${displayName},
         password_hash = ${passwordHash},
+        invitation_hash = null,
+        invitation_expires_at = null,
         password_updated_at = ${passwordUpdatedAt},
         status = ${status},
         role_id = ${roleId},
@@ -414,15 +418,22 @@ export async function updateUserPasswordHash(
 }
 
 /**
- * Set a new password after an emailed reset link was used. Unlike a signed-in
- * password change this also clears the sign-in lockout: the person has just
- * proved they own the mailbox, and a lockout must not outlive the reset that
- * answers it. Only an active account can be reset.
+ * Set a new password for someone who could not sign in: after an emailed
+ * reset link was used, or from the offline recovery command. Unlike a
+ * signed-in password change this also clears the sign-in lockout: the person
+ * has just proved they own the mailbox (or the server), and a lockout must
+ * not outlive the reset that answers it.
+ *
+ * Only an active account can be reset, unless `includeSuspended` is set: the
+ * recovery command sets the password of a suspended account and leaves it
+ * suspended. A pending invitation is never reset; its password is chosen when
+ * the invitation is accepted.
  */
 export async function resetUserPassword(
   db: DbClient,
   userId: string,
   passwordHash: string,
+  options: { includeSuspended?: boolean } = {},
 ): Promise<boolean> {
   const now = nowIso()
   const result = await db`
@@ -433,7 +444,8 @@ export async function resetUserPassword(
         locked_until = null,
         updated_at = ${now}
     where id = ${userId}
-      and status = ${'active'}
+      and status in (${'active'}, ${options.includeSuspended ? 'suspended' : 'active'})
+      and invitation_hash is null
       and deleted_at is null
       and not exists (select 1 from service_accounts sa where sa.id = users.id)
   `
@@ -561,6 +573,20 @@ export async function countActiveOwners(db: DbClient): Promise<number> {
       and deleted_at is null
   `
   return Number(rows[0]?.count ?? 0)
+}
+
+/** Where to reach the people who run the site: every owner who can sign in. */
+export async function listActiveOwnerEmails(db: DbClient): Promise<string[]> {
+  const { rows } = await db<{ email: string }>`
+    select email
+    from users
+    where role_id = ${'owner'}
+      and status = ${'active'}
+      and deleted_at is null
+      and invitation_hash is null
+    order by created_at
+  `
+  return rows.map((row) => row.email)
 }
 
 export async function markUserLoggedIn(db: DbClient, userId: string): Promise<void> {
