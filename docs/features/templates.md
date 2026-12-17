@@ -131,6 +131,39 @@ A template normally contains exactly one `base.outlet`. Having **no outlet** is 
 
 The composer remains defensive for data that pre-dates or bypasses the guard: no outlet → the template is skipped; multiple → the first wins.
 
+### Styling the entry body
+
+On an entry route the outlet publishes the entry body as plain semantic HTML: the elements below as direct children of the outlet element, with no wrapper and no classes of their own.
+
+```html
+<main data-instatic-content-region class="post-body">
+  <h2>Heading</h2>
+  <p>Text with a <a href="/pricing">link</a>.</p>
+  <ul><li>Item</li></ul>
+</main>
+```
+
+Nothing styles these elements unless the site does. The site reset (`PUBLISHER_RESET_CSS`, `src/core/publisher/reset.ts`) removes every margin and padding, removes list markers, and makes links inherit their colour and decoration. A body in an unstyled outlet therefore publishes with no space between paragraphs, no bullets, and links that look like the text around them. This is by design: the output carries no opinionated prose stylesheet.
+
+The Content workspace's **write mode** is not a preview of this. Its spacing, underlined links and bullets come from admin CSS (`TiptapBodyEditor.module.css`) that is never published. **Live mode** renders the entry inside its template with the site's real CSS, and is the view to check the body's styling in. One difference remains: while editing there, the body sits in one extra wrapper element inside the outlet (the editor's own `div`), so a direct-child selector such as `.post-body > * + *` applies on the published page but not in Live mode.
+
+To style the body, give the Outlet a class in the Site editor (`post-body` here) and add selector rules scoped to it in the Selectors panel. The body's elements have no classes, so the rules are descendant selectors:
+
+| What | Selector |
+|---|---|
+| Space between blocks | `.post-body > * + *` |
+| Paragraphs | `.post-body p` |
+| Headings (the body uses `h2` to `h4`; `h1` is the entry title) | `.post-body h2`, `.post-body h3`, `.post-body h4` |
+| Links | `.post-body a`, `.post-body a:hover` |
+| Lists and their markers (set `list-style` and a left padding) | `.post-body ul`, `.post-body ol`, `.post-body li` |
+| Nested lists | `.post-body li > ul`, `.post-body li > ol` |
+| Quotes | `.post-body blockquote` |
+| Inline code and code blocks | `.post-body code`, `.post-body pre` |
+| Bold, italic, underline, strikethrough | `.post-body strong`, `.post-body em`, `.post-body u`, `.post-body del` |
+| Images (each sits alone in a `<p>`) | `.post-body img` |
+
+Without a class, `[data-instatic-content-region]` selects the outlet on entry routes only: the marker is not published where a page fills the outlet.
+
 ---
 
 ## Routing — templates are not directly accessible

@@ -143,6 +143,8 @@ When the panel is collapsed and an entry is selected, `AdminWorkspaceCanvasLayou
 
 The mode switch is client-only. The markdown body is the source of truth in both modes.
 
+Write mode's typography is admin CSS and is not published. The published body is plain semantic HTML styled only by the site's own CSS, which Live mode shows. The elements and the selectors that reach them are listed in [templates.md](templates.md) under "Styling the entry body".
+
 ---
 
 ## Hooks
