@@ -67,6 +67,8 @@ ghcr.io/corebunch/instatic:latest
 
 From `1.0.0` on it also moves the major tag, so `v1.2.3` publishes `:1.2.3`, `:1.2`, `:1`, and `:latest`. Pre-1.0 tags never publish `:0`.
 
+A prerelease tag such as `v1.0.0-rc.1` publishes `:1.0.0-rc.1` only. It does not move `:latest`, the minor tag or the major tag, and its GitHub release is marked as a pre-release, so new installs and anything that follows the latest release stay on the last stable version. It still needs its own dated `CHANGELOG.md` section (`## 1.0.0-rc.1 - <date>`) and the matching `version` in `package.json`.
+
 It also uploads:
 
 ```txt
