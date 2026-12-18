@@ -111,6 +111,10 @@ type StepState = 'done' | 'next' | 'todo'
 const GITHUB_URL = 'https://github.com/CoreBunch/Instatic'
 const PRO_URL = 'https://instatic.com/pro'
 
+function openExternal(url: string) {
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
 interface OnboardingPanelProps {
   facts: OnboardingFacts
   onDismiss: () => void
@@ -211,21 +215,17 @@ export function OnboardingPanel({ facts, onDismiss, onFrameworkImported }: Onboa
         </div>
         <div className={styles.headFoot}>
           {/* Not setup steps: nothing here counts toward progress. */}
-          <nav className={styles.headLinks} aria-label="Instatic links">
-            <a className={styles.headLink} href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
-              <StarSolidIcon size={12} aria-hidden="true" />
-              Star on GitHub
-            </a>
-            <a className={styles.headLink} href={PRO_URL} target="_blank" rel="noopener noreferrer">
-              <SparklesSolidIcon size={12} aria-hidden="true" />
-              Explore Instatic Pro
-            </a>
-          </nav>
-          <div className={styles.headActions}>
-            <Button variant="ghost" size="sm" onClick={onDismiss}>
-              Dismiss
-            </Button>
-          </div>
+          <Button variant="primary" size="sm" onClick={() => openExternal(GITHUB_URL)}>
+            <StarSolidIcon size={11} aria-hidden="true" />
+            Star on GitHub
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => openExternal(PRO_URL)}>
+            <SparklesSolidIcon size={11} aria-hidden="true" />
+            Explore Instatic Pro
+          </Button>
+          <Button variant="secondary" size="sm" onClick={onDismiss}>
+            Dismiss
+          </Button>
         </div>
       </header>
       <ol className={styles.steps}>

@@ -101,13 +101,20 @@ describe('OnboardingPanel links', () => {
     )
   }
 
-  it('offers the GitHub and Pro links beside the steps without counting them as steps', () => {
-    renderPanel(FACTS)
-    expect(screen.getByRole('link', { name: 'Star on GitHub' }).getAttribute('href'))
-      .toBe('https://github.com/CoreBunch/Instatic')
-    expect(screen.getByRole('link', { name: 'Explore Instatic Pro' }).getAttribute('href'))
-      .toBe('https://instatic.com/pro')
-    expect(screen.getByText(/0 of 5 steps complete/)).toBeTruthy()
+  it('opens GitHub and the Pro page in a new tab without counting them as steps', () => {
+    const openSpy = spyOn(window, 'open').mockImplementation(() => null)
+    try {
+      renderPanel(FACTS)
+      fireEvent.click(screen.getByRole('button', { name: 'Star on GitHub' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Explore Instatic Pro' }))
+      expect(openSpy.mock.calls.map((call) => call[0])).toEqual([
+        'https://github.com/CoreBunch/Instatic',
+        'https://instatic.com/pro',
+      ])
+      expect(screen.getByText(/0 of 5 steps complete/)).toBeTruthy()
+    } finally {
+      openSpy.mockRestore()
+    }
   })
 
   it('says the site is all set once every step is done', () => {

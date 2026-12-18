@@ -341,7 +341,7 @@ Who sees it: `canRunOnboarding(user)` requires `site.structure.edit`, `mail.mana
 
 Step states in the panel are `done`, `next`, and `todo`. The first step that is not done is `next` and is the only one with a primary button; later open steps use a secondary button and done steps a ghost button. Every step's button stays usable, so steps can be taken in any order.
 
-The header card also carries two outbound links, "Star on GitHub" and "Explore Instatic Pro" (`GITHUB_URL`, `PRO_URL` in `OnboardingPanel.tsx`). They are not steps and never count toward progress. When every step is done the heading reads "You're all set".
+The header card also carries two outbound buttons, "Star on GitHub" and "Explore Instatic Pro" (`GITHUB_URL`, `PRO_URL` in `OnboardingPanel.tsx`). They are not steps and never count toward progress. When every step is done the heading reads "You're all set".
 
 Dismissal is per-user and saved in the `dashboard-layout` preference (`dismissOnboarding()`). "Show setup guide" in the customize bar calls `restoreOnboarding()`, which clears the same flag.
 
