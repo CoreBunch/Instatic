@@ -314,7 +314,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" ".tmp/plugin-sdk/${ASSET}"
 
   plugin-sdk-npm:
-    name: Publish Plugin SDK to npm
+    name: Stage Plugin SDK on npm
     # Off until the repository variable PUBLISH_PLUGIN_SDK_TO_NPM is "true".
     # Set it once @instatic-cms/plugin-sdk exists on npm with this workflow as its
     # trusted publisher: npm then accepts this job's OIDC token, so the
@@ -330,9 +330,13 @@ jobs:
     env:
       SDK_VERSION: ${{ needs.image.outputs.version }}
     steps:
-      # Trusted publishing needs npm 11.5.1 or newer; the runner ships an older one.
+      # Staged publishing (`npm stage`) needs npm 12, which needs Node 24.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       - name: Update npm
-        run: npm install --global npm@^11.5.1
+        run: npm install --global npm@^12
 
       - name: Check whether this version is already on npm
         id: npm
@@ -369,8 +373,10 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --pattern "instatic-cms-plugin-sdk-${SDK_VERSION}.tgz"
 
+      # The trusted publisher may only stage: the version reaches the registry
+      # once a maintainer approves it on npmjs.com (or `npm stage approve`).
       # A prerelease must not become what `bun add @instatic-cms/plugin-sdk` installs.
-      - name: Publish to npm
+      - name: Stage on npm
         if: steps.npm.outputs.publish == 'true'
         shell: bash
         run: |
@@ -378,4 +384,5 @@ jobs:
             *-*) DIST_TAG=next ;;
             *) DIST_TAG=latest ;;
           esac
-          npm publish "instatic-cms-plugin-sdk-${SDK_VERSION}.tgz" --access public --tag "$DIST_TAG"
+          npm stage publish "instatic-cms-plugin-sdk-${SDK_VERSION}.tgz" --access public --tag "$DIST_TAG"
+          echo "::notice::@instatic-cms/plugin-sdk ${SDK_VERSION} is staged. Approve it on npmjs.com to publish it."

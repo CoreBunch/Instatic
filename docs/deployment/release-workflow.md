@@ -87,12 +87,15 @@ repo, built by `bun run sdk:pack`. See
 [plugin-system.md](../features/plugin-system.md) → "Working outside the
 Instatic checkout".
 
-The `Publish Plugin SDK to npm` job publishes that same file to npm. It is
-off until the repository variable `PUBLISH_PLUGIN_SDK_TO_NPM` is `true`, and
-skipped (not failed) while it is off. It uses
+The `Stage Plugin SDK on npm` job sends that same file to npm as a staged
+version. A staged version is not installable: a maintainer approves it on
+npmjs.com (the package's staged versions, or `npm stage approve <stage-id>`),
+which asks for their second factor, and only then does it reach the registry.
+The job is off until the repository variable `PUBLISH_PLUGIN_SDK_TO_NPM` is
+`true`, and skipped (not failed) while it is off. It uses
 [trusted publishing](https://docs.npmjs.com/trusted-publishers): npm accepts
-the workflow's OIDC token, so the repository holds no npm token, and the
-package gets a provenance attestation. One-time setup, in this order:
+the workflow's OIDC token, so the repository holds no npm token. One-time
+setup, in this order:
 
 1. Create the `instatic-cms` organisation on npm (the `instatic` scope
    belongs to someone else), with a second owner.
@@ -100,17 +103,21 @@ package gets a provenance attestation. One-time setup, in this order:
    release and run `npm publish instatic-cms-plugin-sdk-<version>.tgz --access public`.
    For a prerelease add `--tag next`, so it does not become `latest`.
 3. In the package's settings on npm, add a trusted publisher: GitHub Actions,
-   repository `CoreBunch/Instatic`, workflow file `release.yml`.
+   repository `CoreBunch/Instatic`, workflow file `release.yml`. Leave
+   "Allow npm publish" and "Allow npm dist-tag" off, so the workflow can
+   stage a version and nothing more.
 4. Set the repository variable `PUBLISH_PLUGIN_SDK_TO_NPM` to `true`.
 
-Once it is on, the job skips a version that is already on npm, publishes a
+Once it is on, the job skips a version that is already on npm, stages a
 prerelease (`1.2.3-rc.1`) under the `next` dist-tag instead of `latest`, and
 fails on anything else that goes wrong: a registry or network error, or a
 trusted publisher that is not set up. A failure there does not undo the
-release; fix the cause and re-run the job.
+release; fix the cause and re-run the job. A version that is staged but not
+yet approved does not count as "already on npm", so approve or reject it
+before re-running the job.
 
-It uses the npm CLI rather than Bun because trusted publishing is an npm CLI
-feature (11.5.1 or newer). Scaffolded plugins depend on the release asset,
+It uses the npm CLI rather than Bun because trusted and staged publishing are npm
+CLI features (`npm stage` needs npm 12). Scaffolded plugins depend on the release asset,
 not on npm, until a later change switches them.
 
 The `instatic-server-*` assets are per-platform **runnable server artifacts**: a
