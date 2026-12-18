@@ -54,7 +54,7 @@ export function MergeBranchDialog({ branchName, changes, deleteAfter, onCancel, 
         </>
       )}
     >
-      <div className={styles.route} role="group" aria-label={`From ${branchName} into main’s draft`}>
+      <figure className={styles.route} aria-label={`From ${branchName} into main’s draft`}>
         <span className={styles.source}>
           <GitBranchSolidIcon size={18} aria-hidden="true" />
           <bdi>{branchName}</bdi>
@@ -64,7 +64,7 @@ export function MergeBranchDialog({ branchName, changes, deleteAfter, onCancel, 
           <GitMergeSolidIcon size={18} aria-hidden="true" />
           main <span className={styles.draft}>Draft</span>
         </span>
-      </div>
+      </figure>
       <ul className={styles.changes}>
         {preview.map(change => (
           <li className={styles.change} key={change.key}>
