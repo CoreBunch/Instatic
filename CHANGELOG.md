@@ -24,6 +24,7 @@ Instatic 1.0 is the first stable release. From here on, an upgrade within a majo
 - **Member sign-in emails from plugins.** With permission, a plugin can request a sign-in email for a member, for example after a purchase.
 - **Fragments with optional classes.** A fragment can carry extra shared classes, such as the size variants of a button, and importing it reuses classes the site already has.
 - **A cleaner dashboard.** A new site opens on an even grid of tiles, and the setup guide walks through styling, the home page, email, inviting your team and plugins, with one step marked as next. Customize mode can reset the layout and bring a dismissed guide back.
+- **Clearer branch merges.** The merge confirmation lists what will change, says when the live site changes and how long Undo stays available, and warns when deleting the branch makes the merge permanent.
 
 ### Bug fixes
 
@@ -58,6 +59,7 @@ Instatic 1.0 is the first stable release. From here on, an upgrade within a majo
 - Plugins that use less common React features failed to load in the editor.
 - Dashboard tiles could stay in their loading state forever when their data failed to load or the account had no access to it. A failed tile now says so and offers Retry, and tiles an account cannot read are left off.
 - A dashboard layout change could be lost when you left the page right after making it.
+- The schedule dialog left a wide empty strip beside its calendar. The calendar now fills the dialog, and the time controls move below it on narrow screens.
 - Inserting HTML through the AI tools silently dropped scripts and head-only tags such as `<link>`. The result now names what was left out.
 
 ### Security
