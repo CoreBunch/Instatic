@@ -7,7 +7,7 @@ import type { PluginCanvasOverlay } from './canvasOverlays'
 import type { PluginCommand, PluginPaletteProvider, PluginToolbarButton } from './commands'
 import type { PluginDashboardWidget } from './dashboardWidgets'
 import type { EditorFragmentsApi } from './fragments'
-import type { PluginEditorPanel } from './panels'
+import type { PluginEditorPanel, PluginEditorPanelPlacement } from './panels'
 import type { PluginPermission } from './permissions'
 
 // ---------------------------------------------------------------------------
@@ -65,7 +65,8 @@ export interface EditorPluginApi {
     }
     panels: {
       /**
-       * Register a left-sidebar panel that the user can open from the rail.
+       * Register a panel that the user can open from the rail, in the left
+       * sidebar or (with `placement: 'bottom'`) the drawer below the canvas.
        * Requires the `editor.panels` permission. The panel id MUST start
        * with `<pluginId>.` — the runtime enforces the namespace at
        * registration time.
@@ -73,6 +74,21 @@ export interface EditorPluginApi {
        * @experimental May change in any minor release.
        */
       register: (panel: PluginEditorPanel) => void
+      /**
+       * The placements this editor supports.
+       *
+       * @experimental May change in any minor release.
+       */
+      placements: readonly PluginEditorPanelPlacement[]
+      /**
+       * Open one of this plugin's panels, or leave it open. Use it right after
+       * an action that needs the panel next (e.g. a class was just added and
+       * the author will write its CSS). Requires the `editor.panels`
+       * permission; the id must be the plugin's own.
+       *
+       * @experimental May change in any minor release.
+       */
+      reveal: (panelId: string) => void
     }
     canvas: {
       /** Show the editable Live surface with breakpoint controls until released. */

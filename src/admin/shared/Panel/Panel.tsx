@@ -68,6 +68,8 @@ interface PanelProps extends DockablePanelProps {
   /** Optional extra action buttons rendered in the header between the
    *  title and the close button. */
   headerActions?: ReactNode
+  /** Controls rendered right after the title (scrolls sideways). */
+  titleAccessory?: ReactNode
   /** Body layout. `padded` (default) wraps children in a scrollable
    *  flex column with 8px padding + 10px gap. `bare` mounts children
    *  directly under the header so the panel can own its own scroll
@@ -104,6 +106,7 @@ export function Panel({
   onClose,
   headerless = false,
   headerActions,
+  titleAccessory,
   dragHandleProps,
   mode = 'docked',
   onToggleMode,
@@ -133,6 +136,7 @@ export function Panel({
           panelId={panelId}
           title={title}
           titleContent={titleContent}
+          titleAccessory={titleAccessory}
           onClose={onClose}
           dragHandleProps={dragHandleProps}
         >
