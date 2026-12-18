@@ -91,3 +91,28 @@ describe('OnboardingPanel framework import', () => {
     }
   })
 })
+
+describe('OnboardingPanel links', () => {
+  function renderPanel(facts: OnboardingFacts) {
+    render(
+      <MemoryRouter initialEntries={['/admin/dashboard']}>
+        <OnboardingPanel facts={facts} onDismiss={() => {}} onFrameworkImported={() => {}} />
+      </MemoryRouter>,
+    )
+  }
+
+  it('offers the GitHub and Pro links beside the steps without counting them as steps', () => {
+    renderPanel(FACTS)
+    expect(screen.getByRole('link', { name: 'Star on GitHub' }).getAttribute('href'))
+      .toBe('https://github.com/CoreBunch/Instatic')
+    expect(screen.getByRole('link', { name: 'Explore Instatic Pro' }).getAttribute('href'))
+      .toBe('https://instatic.com/pro')
+    expect(screen.getByText(/0 of 5 steps complete/)).toBeTruthy()
+  })
+
+  it('says the site is all set once every step is done', () => {
+    renderPanel({ loading: false, framework: true, homePage: true, email: true, team: true, plugin: true })
+    expect(screen.getByRole('heading', { name: 'You’re all set' })).toBeTruthy()
+    expect(screen.getByText(/5 of 5 steps complete/)).toBeTruthy()
+  })
+})
