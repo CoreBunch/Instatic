@@ -1,5 +1,5 @@
 /**
- * OnboardingPanel — five-step setup checklist rendered above the widget
+ * OnboardingPanel: five-step setup checklist rendered above the widget
  * grid. Step state comes from `useOnboardingState` (live CMS lookups),
  * so steps tick to "done" as the user actually completes them.
  *
@@ -8,7 +8,7 @@
  * Two-column grid (collapses to a single column on narrow viewports):
  *
  *   ┌──────────────────────┬───────────────────────────────────┐
- *   │                      │  step 1 — full-width row          │
+ *   │            [Dismiss] │  step 1 — full-width row          │
  *   │   (big progress      ├───────────────────────────────────┤
  *   │    ring)             │  step 2 — full-width row          │
  *   │                      ├───────────────────────────────────┤
@@ -19,27 +19,29 @@
  *   │                      │                                   │
  *   │   short description  │                                   │
  *   │                      │                                   │
- *   │   [Dismiss]          │                                   │
+ *   │   [Star] [Pro]       │                                   │
  *   └──────────────────────┴───────────────────────────────────┘
  *
  * The panel stays visible at all times until the user dismisses it
- * (the previous "Hide steps" toggle was removed — there's no in-between
- * collapsed state). Dismissal persists in localStorage per user.
+ * (there is no collapsed state). Dismissal is saved with the user's dashboard
+ * layout preference, and customize mode offers "Show setup guide" to bring it
+ * back. Only the first step still open carries the primary button.
  */
 import { useState } from 'react'
 import { CheckIcon } from 'pixel-art-icons/icons/check'
 import { ChevronRightIcon } from 'pixel-art-icons/icons/chevron-right'
 import { FileTextSolidIcon } from 'pixel-art-icons/icons/file-text-solid'
-import { ImageSolidIcon } from 'pixel-art-icons/icons/image-solid'
+import { MailSolidIcon } from 'pixel-art-icons/icons/mail-solid'
 import { PackageSolidIcon } from 'pixel-art-icons/icons/package-solid'
 import { UsersSolidIcon } from 'pixel-art-icons/icons/users-solid'
 import { CodeIcon } from 'pixel-art-icons/icons/code'
+import { StarSolidIcon } from 'pixel-art-icons/icons/star-solid'
+import { SparklesSolidIcon } from 'pixel-art-icons/icons/sparkles-solid'
 import { useAdminNavigate } from '@admin/lib/useAdminNavigate'
-import { useAdminUi } from '@admin/state/adminUi'
 import { requestCmsSiteReload } from '@admin/state/adminEvents'
 import { Button } from '@ui/components/Button'
 import type { PixelArtIconComponent } from '@core/dashboard'
-import type { OnboardingFacts, OnboardingStepState } from '../hooks/useOnboardingState'
+import type { OnboardingFacts, OnboardingStepId } from '../hooks/useOnboardingState'
 import { LiquidProgressRing } from './LiquidProgressRing'
 import {
   FrameworkManagerDialog,
@@ -51,64 +53,67 @@ import { reconcileFrameworkClasses } from '@site/store/slices/site/framework/rec
 import styles from './OnboardingPanel.module.css'
 
 interface StepDef {
-  id: keyof Pick<OnboardingFacts, 'identity' | 'framework' | 'homePage' | 'plugin' | 'team'>
+  id: OnboardingStepId
   title: string
   desc: string
   cta: string
   icon: PixelArtIconComponent
   action:
     | { kind: 'navigate'; to: string }
-    | { kind: 'settings-modal' }
     | { kind: 'framework-import' }
 }
 
 const STEPS: readonly StepDef[] = [
   {
-    id: 'identity',
-    title: 'Set site identity',
-    desc:
-      'Pick a favicon, logo and site title. Used everywhere — admin chrome, OG tags, published pages.',
-    cta: 'Open settings',
-    icon: ImageSolidIcon,
-    action: { kind: 'settings-modal' },
-  },
-  {
     id: 'framework',
-    title: 'Choose Core Framework import',
-    desc:
-      'Variables only, the full utility framework, or skip it and bring your own CSS.',
-    cta: 'Import',
+    title: 'Choose your styling base',
+    desc: 'Start from Core Framework’s variables or its full set of utility classes, or leave it out and write your own CSS.',
+    cta: 'Choose',
     icon: CodeIcon,
     action: { kind: 'framework-import' },
   },
   {
     id: 'homePage',
-    title: 'Edit the Home page',
-    desc:
-      'It starts empty. Add content, then publish to put it live.',
+    title: 'Build and publish your home page',
+    desc: 'It starts empty. Add content in the site editor, then publish to put it live.',
     cta: 'Open editor',
     icon: FileTextSolidIcon,
     action: { kind: 'navigate', to: '/admin/site' },
   },
   {
-    id: 'plugin',
-    title: 'Install a plugin',
-    desc:
-      'Add SEO, comments, image optimization or workflow extensions from the registry.',
-    cta: 'Browse plugins',
-    icon: PackageSolidIcon,
-    action: { kind: 'navigate', to: '/admin/plugins' },
+    id: 'email',
+    title: 'Set up email',
+    desc: 'Connect a mail provider so password resets and invitations can be sent.',
+    cta: 'Set up email',
+    icon: MailSolidIcon,
+    action: { kind: 'navigate', to: '/admin/email' },
   },
   {
     id: 'team',
     title: 'Invite your team',
-    desc:
-      'Editors, designers and developers — each role gets a tuned set of editor permissions.',
-    cta: 'Add members',
+    desc: 'Add the people who work on this site and choose what each of them can do.',
+    cta: 'Invite a user',
     icon: UsersSolidIcon,
-    action: { kind: 'navigate', to: '/admin/users' },
+    action: { kind: 'navigate', to: '/admin/users?invite' },
+  },
+  {
+    id: 'plugin',
+    title: 'Install a plugin',
+    desc: 'Upload a plugin to add features such as forms, analytics or commerce.',
+    cta: 'Open plugins',
+    icon: PackageSolidIcon,
+    action: { kind: 'navigate', to: '/admin/plugins' },
   },
 ]
+
+type StepState = 'done' | 'next' | 'todo'
+
+const GITHUB_URL = 'https://github.com/CoreBunch/Instatic'
+const PRO_URL = 'https://instatic.com/pro'
+
+function openExternal(url: string) {
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
 
 interface OnboardingPanelProps {
   facts: OnboardingFacts
@@ -117,15 +122,14 @@ interface OnboardingPanelProps {
   onFrameworkImported: () => void
 }
 
-function stateLabel(state: OnboardingStepState): string {
+function stateLabel(state: StepState): string {
   if (state === 'done') return 'Completed'
-  if (state === 'active') return 'In progress'
+  if (state === 'next') return 'Up next'
   return 'Not started'
 }
 
 export function OnboardingPanel({ facts, onDismiss, onFrameworkImported }: OnboardingPanelProps) {
   const navigate = useAdminNavigate()
-  const openSettings = useAdminUi((s) => s.openSettings)
   const [frameworkImportOpen, setFrameworkImportOpen] = useState(false)
 
   // Same dialog, same behaviour as the in-editor Manage Framework host: the
@@ -176,17 +180,22 @@ export function OnboardingPanel({ facts, onDismiss, onFrameworkImported }: Onboa
     },
   }
 
-  const states = STEPS.map((step) => ({ step, state: facts[step.id] }))
+  // The first step still open is the one the guide points at; it gets the
+  // primary button so there is a single obvious next action.
+  const nextStepId = STEPS.find((step) => !facts[step.id])?.id
+  const states = STEPS.map((step): { step: StepDef; state: StepState } => ({
+    step,
+    state: facts[step.id] ? 'done' : step.id === nextStepId ? 'next' : 'todo',
+  }))
   const done = states.filter((s) => s.state === 'done').length
   const total = STEPS.length
+  const allDone = done === total
 
   function runStep(step: StepDef) {
     if (step.action.kind === 'navigate') {
       navigate(step.action.to)
-    } else if (step.action.kind === 'framework-import') {
-      setFrameworkImportOpen(true)
     } else {
-      openSettings('general')
+      setFrameworkImportOpen(true)
     }
   }
 
@@ -195,14 +204,28 @@ export function OnboardingPanel({ facts, onDismiss, onFrameworkImported }: Onboa
       <header className={styles.head}>
         <div className={styles.headBlock}>
           <LiquidProgressRing value={done} total={total} />
-          <h2 className={styles.headTitle}>Finish setting up your site</h2>
+          <h2 className={styles.headTitle}>
+            {allDone ? 'You’re all set' : 'Finish setting up your site'}
+          </h2>
           <p className={styles.headDesc}>
-            {done} of {total} steps complete. Hit each one in any order — your site is live the
-            moment you publish a page.
+            {allDone
+              ? `${done} of ${total} steps complete. If Instatic is useful to you, a star helps others find it.`
+              : `${done} of ${total} steps complete. Take them in any order. Your site is live the moment you publish a page.`}
           </p>
         </div>
-        <div className={styles.headActions}>
-          <Button variant="ghost" size="sm" onClick={onDismiss}>
+        <div className={styles.headFoot}>
+          {/* Not setup steps: nothing here counts toward progress. */}
+          <Button variant="primary" size="sm" onClick={() => openExternal(GITHUB_URL)}>
+            <StarSolidIcon size={11} aria-hidden="true" />
+            Star on GitHub
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => openExternal(PRO_URL)}>
+            <SparklesSolidIcon size={11} aria-hidden="true" />
+            Explore Instatic Pro
+          </Button>
+        </div>
+        <div className={styles.headDismiss}>
+          <Button variant="secondary" size="sm" onClick={onDismiss}>
             Dismiss
           </Button>
         </div>
@@ -211,7 +234,7 @@ export function OnboardingPanel({ facts, onDismiss, onFrameworkImported }: Onboa
         {states.map(({ step, state }, i) => {
           const StepIcon = step.icon
           const variant: 'ghost' | 'secondary' | 'primary' =
-            state === 'done' ? 'ghost' : state === 'active' ? 'primary' : 'secondary'
+            state === 'done' ? 'ghost' : state === 'next' ? 'primary' : 'secondary'
           return (
             <li className={styles.step} data-state={state} key={step.id}>
               <span className={styles.stepCheck} aria-hidden="true">
@@ -253,7 +276,7 @@ export function OnboardingPanel({ facts, onDismiss, onFrameworkImported }: Onboa
         open={frameworkImportOpen}
         onClose={() => setFrameworkImportOpen(false)}
         applier={onboardingApplier}
-        currentState={facts.framework === 'done' ? 'full' : 'none'}
+        currentState={facts.framework ? 'full' : 'none'}
         // The onboarding step's intent is "import the framework" — open with
         // Full pre-selected so the primary button reads "Import framework" and
         // one click imports, rather than landing on the no-op current state.

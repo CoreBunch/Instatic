@@ -2,10 +2,10 @@
  * DashboardPage — `/admin/dashboard`.
  *
  * The admin home. Renders:
- *   • A page header with a personal greeting and a New page action.
+ *   • A page header with a personal greeting and a link into the site editor.
  *   • The setup onboarding panel (wired to live CMS state via
- *     `useOnboardingState`). Per-user dismissed / collapsed in
- *     localStorage.
+ *     `useOnboardingState`), for users who can act on every step. Dismissal
+ *     is saved with the user's dashboard layout preference.
  *   • A configurable widget grid (12 columns). Customize mode shows drag
  *     handles + resize handles per widget + the bottom Block library.
  *
@@ -51,6 +51,7 @@ import { LayoutSolidIcon } from 'pixel-art-icons/icons/layout-solid'
 import { ChevronRightIcon } from 'pixel-art-icons/icons/chevron-right'
 import { AdminPageLayout } from '@admin/layouts/AdminPageLayout'
 import { useAuthenticatedAdminUser } from '@admin/sessionContext'
+import { canAccessWorkspace } from '@admin/access'
 import { useAdminNavigate } from '@admin/lib/useAdminNavigate'
 import { Button } from '@ui/components/Button'
 import { FloatingActionBar } from '@ui/components/FloatingActionBar'
@@ -67,8 +68,8 @@ import {
   type DashboardItem,
 } from './hooks/useDashboardLayout'
 import { useDashboardWidgets } from './hooks/useDashboardWidgets'
-import { useOnboardingState } from './hooks/useOnboardingState'
-import { registerFirstPartyDashboardWidgets } from './widgets'
+import { canRunOnboarding, useOnboardingState } from './hooks/useOnboardingState'
+import { canSeeDashboardWidget, registerFirstPartyDashboardWidgets } from './widgets'
 import { OnboardingPanel } from './components/OnboardingPanel'
 import {
   BlockLibrary,
@@ -76,7 +77,6 @@ import {
   LIBRARY_DROP_ID,
 } from './components/BlockLibrary'
 import { DashboardGrid } from './components/DashboardGrid'
-import { RangeTabs } from '@ui/components/RangeTabs'
 import styles from './DashboardPage.module.css'
 import gridStyles from './components/DashboardGrid.module.css'
 
@@ -87,7 +87,13 @@ import gridStyles from './components/DashboardGrid.module.css'
 // already have an icon mapping by the time their `activate()` runs.
 registerFirstPartyDashboardWidgets()
 
-type RangeKey = 'today' | '7d' | '30d' | 'all'
+/**
+ * How long a grid slot may wait for its widget to register. Plugin widgets
+ * register after mount, so a slot without a definition shows a skeleton at
+ * first. Past this, the widget is not coming (its plugin was removed or
+ * failed to load) and the slot is hidden instead of loading forever.
+ */
+const WIDGET_REGISTRATION_GRACE_MS = 8000
 
 /** Default rows used when the library drops a new widget. Matches the
  *  preview tile's row count in `BlockLibrary.tsx`. */
@@ -120,16 +126,21 @@ const PILL_FOOTPRINT_PX = 72
 function greetingFor(displayName: string | null | undefined): string {
   const hour = new Date().getHours()
   const time = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'
-  const name = displayName?.split(' ')[0] ?? 'there'
+  const name = displayName?.trim().split(' ')[0] || 'there'
   return `Good ${time}, ${name}.`
 }
+
+/** Stands in for the registry while the saved layout is still loading. */
+const NO_DEFINITIONS: ReadonlyMap<string, DashboardWidgetDefinition> = new Map()
 
 export function DashboardPage() {
   const currentUser = useAuthenticatedAdminUser()
   const navigate = useAdminNavigate()
-  const widgets = useDashboardWidgets()
-  const { facts, refresh: refreshOnboarding } = useOnboardingState()
-  const layoutApi = useDashboardLayout()
+  const canShowWidget = (widgetId: string) => canSeeDashboardWidget(currentUser, widgetId)
+  const widgets = useDashboardWidgets().filter((w) => canShowWidget(w.id))
+  const canSetUpSite = canRunOnboarding(currentUser)
+  const { facts, refresh: refreshOnboarding } = useOnboardingState(canSetUpSite)
+  const layoutApi = useDashboardLayout(canShowWidget)
   const {
     layout,
     addWidget,
@@ -137,13 +148,14 @@ export function DashboardPage() {
     removeWidget,
     resize,
     resizeRows,
+    resetLayout,
     dismissOnboarding,
+    restoreOnboarding,
     setLibraryHeight,
   } = layoutApi
 
   const [editing, setEditing] = useState(false)
   const [libraryOpen, setLibraryOpenRaw] = useState(false)
-  const [range, setRange] = useState<RangeKey>('today')
 
   // Deferred mount of non-critical dashboard children — drag-and-drop
   // surfaces (BlockLibrary, DragOverlay), the FloatingActionBar, and the
@@ -250,28 +262,27 @@ export function DashboardPage() {
     return map
   })()
 
-  // KEEP layout entries whose widget definition isn't yet registered.
-  // The grid now renders a `<WidgetSkeleton>` placeholder for those
-  // slots so the layout reads as "loading" from first paint instead
-  // of empty holes that snap into a widget once the plugin activates.
-  //
-  // Plugin widgets register asynchronously after mount (the activate()
-  // hook fires once `useInstalledEditorPlugins` finishes loading each
-  // editor entrypoint) — keeping the slot in the grid means the
-  // skeleton placeholder reserves the exact `col / row / size / rows`
-  // footprint until the real widget swaps in, with zero layout shift.
-  //
-  // We deliberately do NOT prune the layout on mount; the layout
-  // legitimately contains ids the registry hasn't caught up to yet.
-  // Removals from the persisted layout only happen when the user
-  // explicitly drops a tile via the customize-mode kebab menu.
-  // `layout.items` IS the visible set — the layout legitimately keeps ids the
-  // registry hasn't caught up to yet (plugin widgets register after mount), and
-  // the grid renders a skeleton for those slots rather than pruning them. No
-  // memo needed: this is a plain alias, not a derived array.
-  const visibleItems = layout.items
+  // A layout entry whose widget isn't registered yet keeps its slot: plugin
+  // widgets register after mount, and the grid shows a skeleton there so the
+  // real tile swaps in with no layout shift. Once the grace period is over a
+  // still-missing widget is hidden (never deleted from the saved layout, so it
+  // returns if its plugin does). Widgets the viewer may not see are hidden too.
+  const [registrationGraceOver, setRegistrationGraceOver] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setRegistrationGraceOver(true), WIDGET_REGISTRATION_GRACE_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  const visibleItems = layout.items.filter((item) =>
+    canShowWidget(item.id) && (!registrationGraceOver || definitionsById.has(item.id)),
+  )
 
-  const showOnboarding = !layout.onboardingDismissed && !facts.loading
+  // Until the saved layout has arrived the grid shows skeleton slots only, so
+  // a customised dashboard never paints (or fetches for) the default widgets.
+  const gridDefinitions = layoutApi.isLoading ? NO_DEFINITIONS : definitionsById
+
+  // Wait for both reads: showing the panel before the saved preference lands
+  // would flash it at someone who already dismissed it.
+  const showOnboarding = canSetUpSite && !layoutApi.isLoading && !layout.onboardingDismissed && !facts.loading
 
   /**
    * One-copy model: the library only shows widgets that are NOT already
@@ -497,9 +508,9 @@ export function DashboardPage() {
     <AdminPageLayout
       workspace="dashboard"
       title={greetingFor(currentUser.displayName)}
-      actions={(
+      actions={canAccessWorkspace(currentUser, 'site') && (
         <Button variant="primary" onClick={() => navigate('/admin/site')}>
-          <PlusIcon size={12} aria-hidden="true" /> New page
+          <LayoutSolidIcon size={12} aria-hidden="true" /> Open site editor
         </Button>
       )}
     >
@@ -521,17 +532,6 @@ export function DashboardPage() {
           </span>
         </div>
         <div className={styles.gridHeaderRight}>
-          <RangeTabs<RangeKey>
-            value={range}
-            options={[
-              { value: 'today', label: 'Today' },
-              { value: '7d', label: '7d' },
-              { value: '30d', label: '30d' },
-              { value: 'all', label: 'All' },
-            ]}
-            onChange={setRange}
-            ariaLabel="Time range"
-          />
           <Button
             variant="secondary"
             size="sm"
@@ -571,7 +571,7 @@ export function DashboardPage() {
       >
         <DashboardGrid
           items={visibleItems}
-          definitions={definitionsById}
+          definitions={gridDefinitions}
           editing={editing}
           onResize={resize}
           onResizeRows={resizeRows}
@@ -629,7 +629,7 @@ export function DashboardPage() {
       {mounted && <FloatingActionBar
         open={editing && !libraryOpen && activeId === null}
         ariaLabel="Customize dashboard"
-        label={<><strong>Customize mode</strong> — drag, resize, or add blocks.</>}
+        label={<><strong>Customize mode</strong> Drag, resize or add blocks.</>}
       >
         <Button
           variant="ghost"
@@ -639,6 +639,14 @@ export function DashboardPage() {
         >
           <PlusIcon size={11} aria-hidden="true" /> Add block
         </Button>
+        <Button variant="ghost" size="sm" shape="pill" onClick={resetLayout}>
+          Reset layout
+        </Button>
+        {canSetUpSite && layout.onboardingDismissed && (
+          <Button variant="ghost" size="sm" shape="pill" onClick={restoreOnboarding}>
+            Show setup guide
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"

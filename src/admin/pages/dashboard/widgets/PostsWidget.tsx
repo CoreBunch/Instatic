@@ -12,12 +12,13 @@ import { Bars, StatValue } from '@ui/components/charts'
 import type { DashboardWidgetRendererProps } from '@core/dashboard'
 import { Widget } from '@ui/components/Widget'
 import { usePostsStats } from '../hooks/useDashboardStats'
+import { WidgetLoadError, WidgetRetry } from './WidgetLoadError'
 
-// Last 6 days of the histogram are highlighted as the "current week".
+// The last six days of the 28-day histogram are highlighted.
 const ACCENT_INDEXES = [22, 23, 24, 25, 26, 27]
 
 export function PostsWidget({ span, editing }: DashboardWidgetRendererProps) {
-  const stats = usePostsStats()
+  const { data: stats, loading, error, refresh } = usePostsStats()
   return (
     <Widget
       widgetId="posts"
@@ -26,8 +27,10 @@ export function PostsWidget({ span, editing }: DashboardWidgetRendererProps) {
       tint="peach"
       span={span}
       editing={editing}
-      loading={stats === null}
+      loading={loading}
+      action={<WidgetRetry error={error} editing={editing} onRetry={refresh} />}
     >
+      <WidgetLoadError message={error} />
       {stats && (
         <>
           <StatValue
