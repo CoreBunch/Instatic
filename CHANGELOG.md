@@ -4,9 +4,9 @@ All notable changes to Instatic will be documented here.
 
 This project is pre-1.0. Breaking changes may appear in minor or patch releases until a stable release line exists.
 
-## 1.0.0 - 2026-12-17
+## 1.0.0 - 2026-12-18
 
-Instatic 1.0 is the first stable release. From here on, an upgrade within a major version keeps your content and settings, and plugins built on the stable SDK, working. This release also makes the plugin SDK an installable package, adds password reset and invitations for admin users, and stores form uploads privately.
+Instatic 1.0 is the first stable release. From here on, an upgrade within a major version keeps your content and settings, and plugins built on the stable SDK, working. This release also makes the plugin SDK an installable package, adds password reset and invitations for admin users, and stores form uploads privately. It also fixes seven security advisories; if you give custom roles to people you do not fully trust, upgrade and read the Security section below.
 
 ### Features
 
@@ -60,8 +60,15 @@ Instatic 1.0 is the first stable release. From here on, an upgrade within a majo
 - A dashboard layout change could be lost when you left the page right after making it.
 - Inserting HTML through the AI tools silently dropped scripts and head-only tags such as `<link>`. The result now names what was left out.
 
+### Security
+
+- Building a site's scripts could read server files outside the site, and a saved dependency lock could install packages from outside the npm registry ([GHSA-36qw-rg7h-8v3c](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-36qw-rg7h-8v3c), [GHSA-g9v2-2f4m-mxmm](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-g9v2-2f4m-mxmm)). Any signed-in account that could open the site could do this. Builds now read only the site and its installed packages, and changing the lock needs the **Manage runtime dependencies** permission. Reported by [@davisgamedev](https://github.com/davisgamedev) and [@boy00720](https://github.com/boy00720).
+- A custom role could reach tables it was never given ([GHSA-5546-chcf-56r7](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-5546-chcf-56r7), [GHSA-c5j2-9528-mf94](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-c5j2-9528-mf94), [GHSA-fg49-hh4g-5vqw](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-fg49-hh4g-5vqw), [GHSA-mr5w-5h7g-88pr](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-mr5w-5h7g-88pr), [GHSA-m3wh-x2h7-24wq](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-m3wh-x2h7-24wq)). A role allowed to create, move, import or export entries, or to use the AI and MCP content tools, could read or write entries and table definitions in a table family it had no access to. All of these now apply the same table access as the Data workspace. Owner and Admin accounts were not affected. Reported by [@wsparks-vc](https://github.com/wsparks-vc), Liam Giannini ([@Liam-G](https://github.com/Liam-G)), [@adityasunny06help-coder](https://github.com/adityasunny06help-coder) and [@sivaprasathl57-ctrl](https://github.com/sivaprasathl57-ctrl).
+
 ### Other changes
 
+- **Check custom roles when you upgrade.** Opening a table now includes reading its entries. A role with table read, such as Client, sees form submissions, uploaded files and draft entries of the tables it can open, and exports them if it can export. A role limited to its own entries still reads only its own.
+- A custom role that imports, exports, creates or moves entries now also needs read access to that table family, and a role that can open only custom tables can no longer import a full-site bundle.
 - Old published snapshots that no page version uses are removed on publish, which keeps the database from growing with every publish.
 - Browsers cache a plugin's own scripts and styles instead of re-checking them on every page view.
 - A new command resets stored co-editing documents after the database was edited directly while the site was stopped.
