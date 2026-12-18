@@ -108,6 +108,8 @@ The Blueprint runs the published image. Redeploy the web service from the Render
 - `curl http://localhost:3001/health` (or your public URL) answers.
 - The admin opens and your pages are there.
 - The server log has no migration error. If it does, the server did not start: restore the backup and report the error.
+- Publish the site once. After an upgrade the Site editor can show unpublished changes on a site nobody edited, because the new version builds pages slightly differently. Publishing brings the two back in step.
+- If a CDN or caching proxy sits in front of the site, clear its cache after that publish. Pages link their stylesheets by a versioned address, and a cached copy of an old page can point at one that is no longer served.
 
 ## Related
 

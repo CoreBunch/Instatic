@@ -1,6 +1,6 @@
 # Contributing To Instatic
 
-Thanks for helping improve Instatic. The project is pre-1.0, self-hosted, and intentionally moving quickly, so contributions should favor clean architecture over compatibility shims.
+Thanks for helping improve Instatic. The project is self-hosted and has live installations, so contributions should favor clean architecture inside the codebase while keeping what users and plugin authors rely on stable.
 
 ## Start Here
 
@@ -50,7 +50,9 @@ docker compose -f compose.prod.yml -f compose.sqlite.yml -f compose.build.yml co
 
 ## Project Conventions
 
-Instatic is pre-release. Do not add deprecation shims or backwards-compatibility wrappers for old internal APIs. If a shape is wrong, update the source of truth and all callers in the same change.
+Internal code carries no compatibility promise. Do not add deprecation shims or backwards-compatibility wrappers for old internal APIs. If a shape is wrong, update the source of truth and all callers in the same change.
+
+Three things are promises to people outside the codebase and must not break within a major version: the database schema (additive migrations only), the parts of the plugin SDK marked stable, and stored content.
 
 Important rules live in:
 

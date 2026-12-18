@@ -2,7 +2,7 @@
 
 All notable changes to Instatic will be documented here.
 
-This project is pre-1.0. Breaking changes may appear in minor or patch releases until a stable release line exists.
+From 1.0.0 on, Instatic follows semantic versioning: an upgrade within a major version keeps your content and settings, and plugins built on the stable SDK, working. Releases before 1.0.0 could include breaking changes in any version.
 
 ## 0.0.24 - 2026-11-24
 
