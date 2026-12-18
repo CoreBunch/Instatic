@@ -634,7 +634,7 @@ local fork. Every frame carries the doc's lineage (`generation`, minted
 when the relay seeds a doc): a write from a dead lineage is reset as
 `stale`, and the client provider holds local updates back until the first
 inbound frame names the lineage, then sends them as one update — so a row
-created and placed inside the bind round trip is never refused. Two more socket-level defenses: per-frame payload caps (64 KB
+created and placed inside the bind round trip is never refused. A doc id names its table by kind (`page:` is a row of `pages`), so a doc named after a row that lives in another table is neither seeded from that row nor written over it, trashed or not. A row id in a doc id never holds the `:` separator. Two more socket-level defenses: per-frame payload caps (64 KB
 awareness / 4 MB sync, plus the transport `maxPayloadLength`) drop oversized
 frames before any decode work, and every awareness frame is decoded and
 checked against the session — a state whose identity (id, name, avatar,

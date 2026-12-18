@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 import { createCapabilityTestHarness } from '../helpers/capabilityHarness'
 import { createDataTable, createDataRow, getDataRow } from '../../../server/repositories/data'
 import { insertRowAttachments, getRowAttachment, listRowAttachments } from '../../../server/repositories/rowAttachments'
-import { findUserByEmail } from '../../../server/repositories/users'
 import { forkBranch } from '../../../server/branches/fork'
 import { collectBranchEntities } from '../../../server/branches/entities'
 import { pgMigrations } from '../../../server/db/migrations-pg'
@@ -48,28 +47,41 @@ test('ZIP export cannot bypass private attachment table permissions', async () =
   }
 })
 
-test('export requires row read rights even for rows created by the caller', async () => {
+test('private files follow table read: a table reader gets them, a caller without the table gets none', async () => {
   const h = await createCapabilityTestHarness()
   try {
     await h.setupOwner()
-    const exporter = await h.createRoleUser({
-      name: 'Export without content read', slug: 'export-no-read', capabilities: ['data.export', 'data.custom.tables.read'],
+    const reader = await h.createRoleUser({
+      name: 'Export with table read', slug: 'export-table-read', capabilities: ['data.export', 'data.custom.tables.read'],
     })
-    const user = (await findUserByEmail(h.db, exporter.email))!
+    const outsider = await h.createRoleUser({
+      name: 'Export without the table', slug: 'export-no-table', capabilities: ['data.export', 'content.edit.any'],
+    })
     const table = await createDataTable(h.db, MAIN_SCOPE, {
       name: 'Submissions', slug: 'submissions', singularLabel: 'Submission', pluralLabel: 'Submissions', fields: [],
     })
-    const row = await createDataRow(h.db, MAIN_SCOPE, { tableId: table.id, cells: {}, slug: '' }, user.id)
+    const row = await createDataRow(h.db, MAIN_SCOPE, { tableId: table.id, cells: {}, slug: '' })
     const bytes = new TextEncoder().encode('Private')
     await h.db.transaction((tx) => insertRowAttachments(tx, MAIN_SCOPE, row.id, [{
       id: 'private-file', name: 'document', filename: 'private.txt', mimeType: 'text/plain', sizeBytes: bytes.length, bytes,
     }]))
-    expect((await h.cms(`/admin/api/cms/data/rows/${row.id}/attachments`, { cookie: exporter.cookie })).status).toBe(403)
-    const response = await h.cms('/admin/api/cms/export', { cookie: exporter.cookie })
-    expect(response.status).toBe(200)
-    const bundle = parseSiteBundleArchive(new Uint8Array(await response.arrayBuffer()))!
-    expect(bundle.rows).toEqual([])
-    expect(bundle.attachments).toEqual([])
+    const exported = async (cookie: string) => {
+      const response = await h.cms('/admin/api/cms/export', { cookie })
+      expect(response.status).toBe(200)
+      return parseSiteBundleArchive(new Uint8Array(await response.arrayBuffer()))!
+    }
+
+    // Reading the table opens its rows, and a row's private files with it.
+    expect((await h.cms(`/admin/api/cms/data/rows/${row.id}/attachments`, { cookie: reader.cookie })).status).toBe(200)
+    const readerBundle = await exported(reader.cookie)
+    expect(readerBundle.rows.map((entry) => entry.id)).toEqual([row.id])
+    expect(readerBundle.attachments?.map((entry) => entry.id)).toEqual(['private-file'])
+
+    // A content right without the table family opens neither.
+    expect((await h.cms(`/admin/api/cms/data/rows/${row.id}/attachments`, { cookie: outsider.cookie })).status).not.toBe(200)
+    const outsiderBundle = await exported(outsider.cookie)
+    expect(outsiderBundle.rows).toEqual([])
+    expect(outsiderBundle.attachments).toEqual([])
   } finally {
     await h.cleanup()
   }

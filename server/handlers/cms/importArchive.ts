@@ -52,7 +52,9 @@ import { createCrc32 } from '../../archive/storedZip'
 import { CMS_API_PREFIX, type CmsHandlerOptions } from './shared'
 import type { BranchScope } from '../../branches/scope'
 import {
+  authorizeImportedDependencyLock,
   authorizeImportedShell,
+  authorizeImportedTables,
   authorizeImportedTableAccess,
   recordImportedTableAccess,
   authorizeImportedPublication,
@@ -135,8 +137,12 @@ async function importArchive(
 
   const shellDenied = authorizeImportedShell(user, selectedManifest.site !== undefined)
   if (shellDenied) return shellDenied
+  const lockDenied = authorizeImportedDependencyLock(user, selectedManifest)
+  if (lockDenied) return lockDenied
+  const tablesDenied = await authorizeImportedTables(db, scope, user, selectedManifest, strategy)
+  if (tablesDenied) return tablesDenied
 
-  const tableAccessDenied = await authorizeImportedTableAccess(req, db, user, selectedManifest)
+  const tableAccessDenied = await authorizeImportedTableAccess(req, db, scope, user, selectedManifest)
   if (tableAccessDenied) return tableAccessDenied
 
   const publicationInvalid = validateImportedPublication(siteBundleWithoutMediaBytes(selectedManifest))

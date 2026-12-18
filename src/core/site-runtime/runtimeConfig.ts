@@ -1,4 +1,4 @@
-import { isSafePackageName } from '@core/site-dependencies/packageNames'
+import { isExactPackageVersion, isSafePackageName } from '@core/site-dependencies/packageNames'
 import { isRecord } from '@core/utils/isRecord'
 import type { SiteFile } from '@core/files/schemas'
 import type {
@@ -125,7 +125,9 @@ function normalizeLockedDependency(rawKey: string, raw: unknown): LockedSiteDepe
   const version = typeof raw.version === 'string' && raw.version.trim()
     ? raw.version.trim()
     : ''
-  if (!requested || !version) return null
+  // The server installs the lock, so a version is one exact published version
+  // or the entry is dropped (see `isExactPackageVersion`).
+  if (!requested || !isExactPackageVersion(version)) return null
 
   return {
     name: key,

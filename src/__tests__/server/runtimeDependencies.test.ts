@@ -136,7 +136,7 @@ describe('runtime dependency resolution', () => {
       expect(cache.nodeModulesDir).toBe(join(cache.workspaceDir, 'node_modules'))
       expect(generatedPackage.dependencies).toEqual({ 'canvas-confetti': '1.9.3' })
       expect(calls).toHaveLength(1)
-      expect(calls[0].command).toEqual([process.execPath, 'install', '--ignore-scripts'])
+      expect(calls[0].command).toEqual([process.execPath, 'install', '--ignore-scripts', '--save-text-lockfile'])
       // Install runs in a temp sibling dir, then the dir is atomically renamed
       // into its final hash slot. The cwd passed to runInstall must therefore
       // NOT be the final workspaceDir.
@@ -145,7 +145,7 @@ describe('runtime dependency resolution', () => {
       // Sentinel marker proves the install completed; it must be present at
       // the final cache path.
       const sentinel = JSON.parse(
-        await readFile(join(cache.workspaceDir, '.instatic-install-complete'), 'utf8'),
+        await readFile(join(cache.workspaceDir, '.instatic-install-checked'), 'utf8'),
       ) as { hash: string; packageCount: number }
       expect(sentinel.hash).toBe(cache.hash)
       expect(sentinel.packageCount).toBe(1)
@@ -213,7 +213,7 @@ describe('runtime dependency resolution', () => {
         },
       })).hash
       const workspaceDir = join(cacheRoot, 'deps', hash)
-      await rm(join(workspaceDir, '.instatic-install-complete'), { force: true })
+      await rm(join(workspaceDir, '.instatic-install-checked'), { force: true })
       await rm(join(workspaceDir, 'node_modules'), { recursive: true, force: true })
       await mkdir(join(workspaceDir, 'node_modules', 'canvas-confetti'), { recursive: true })
 
@@ -232,7 +232,7 @@ describe('runtime dependency resolution', () => {
       // After self-heal, the sentinel exists and the package files written by
       // the new install are visible at the final path.
       expect(
-        JSON.parse(await readFile(join(workspaceDir, '.instatic-install-complete'), 'utf8')),
+        JSON.parse(await readFile(join(workspaceDir, '.instatic-install-checked'), 'utf8')),
       ).toMatchObject({ hash })
       expect(
         await readFile(join(workspaceDir, 'node_modules', 'canvas-confetti', 'package.json'), 'utf8'),
@@ -275,7 +275,7 @@ describe('runtime dependency resolution', () => {
       // directories and the freshly written marker.
       await rm(join(pkgRoot, 'package.json'))
       await rm(join(pkgRoot, 'dist', 'confetti.module.mjs'))
-      expect(existsSync(join(first.workspaceDir, '.instatic-install-complete'))).toBe(true)
+      expect(existsSync(join(first.workspaceDir, '.instatic-install-checked'))).toBe(true)
       expect(existsSync(join(pkgRoot, 'dist'))).toBe(true)
 
       const second = await ensureRuntimeDependencyCache(lock, { cacheRoot, runInstall })
@@ -324,7 +324,7 @@ describe('runtime dependency resolution', () => {
       // keeps the package.json the importmap builder reads on every build.
       await rm(entryFile)
       expect(existsSync(join(first.nodeModulesDir, 'canvas-confetti', 'package.json'))).toBe(true)
-      expect(existsSync(join(first.workspaceDir, '.instatic-install-complete'))).toBe(true)
+      expect(existsSync(join(first.workspaceDir, '.instatic-install-checked'))).toBe(true)
 
       const second = await ensureRuntimeDependencyCache(lock, { cacheRoot, runInstall })
 

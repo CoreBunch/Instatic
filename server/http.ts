@@ -74,6 +74,28 @@ export async function readValidatedBody<T extends TSchema>(
   return parsed.ok ? (parsed.value as Static<T>) : null
 }
 
+/** Read a JSON request body's bytes, within the default JSON body limit. */
+export async function readJsonBodyBytes(req: Request): Promise<Uint8Array<ArrayBuffer>> {
+  return readBytesWithLimit(req, DEFAULT_MAX_JSON_BODY_BYTES)
+}
+
+/**
+ * Parse and validate JSON bytes already read with `readJsonBodyBytes`, for a
+ * handler that needs to look at the raw body first. Null when the bytes are
+ * not JSON or do not match the schema, as `readValidatedBody` answers.
+ */
+export function validatedJsonBytes<T extends TSchema>(bytes: Uint8Array, schema: T): Static<T> | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(new TextDecoder().decode(bytes))
+  } catch (_err) {
+    // Not JSON: the caller answers 400, as for a schema mismatch.
+    return null
+  }
+  const parsed = safeParseValue(schema, raw)
+  return parsed.ok ? (parsed.value as Static<T>) : null
+}
+
 function shouldReadFormJsonField(req: Request, fieldName: string | undefined): boolean {
   if (!fieldName) return false
   const contentType = req.headers.get('content-type')?.toLowerCase() ?? ''

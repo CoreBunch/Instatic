@@ -74,6 +74,7 @@ import {
   canEditDataRow,
   canPublishDataRow,
   canReadDataRow,
+  loadReadableTable,
   resolveRowAccess,
   type RowCheck,
 } from '../../../auth/dataAccess'
@@ -521,6 +522,12 @@ async function handleRowTable(
 
   const currentRow = await loadRowForAccess(db, scope, rowId, user, canEditDataRow)
   if (currentRow instanceof Response) return currentRow
+
+  // The destination is a table the mover writes a row into, so it rides the
+  // same table-family boundary as the source row: without it a mover could
+  // place a row (published state included) in a table it cannot open.
+  const toTable = await loadReadableTable(db, scope, body.tableId, user)
+  if (!toTable) return jsonResponse({ error: 'Table not found' }, { status: 404 })
 
   const fromTable = await getDataTable(db, scope, currentRow.tableId)
   const result = await updateDataRowTable(db, scope, rowId, body.tableId, user.id)

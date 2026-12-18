@@ -7,7 +7,11 @@ import '@core/loops/sources'
 import '@modules/base'
 
 function makeFakeDb(
-  capabilities: string[] = ['runtime.dependencies', 'site.read', 'pages.edit'],
+  capabilities: string[] = [
+    'runtime.dependencies', 'site.read', 'pages.edit',
+    // The preview's loops read rows, which follow what the caller may open.
+    'data.system.tables.read', 'data.custom.tables.read', 'content.edit.any',
+  ],
 ): DbClient {
   const handle = async <Row extends Record<string, unknown> = Record<string, unknown>>(
     strings: TemplateStringsArray,
