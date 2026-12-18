@@ -7,10 +7,9 @@
  * for the spotlight content provider. Full row cells are not returned — callers
  * navigate to the content workspace where the full row is loaded.
  *
- * Access gate: any capability that lets the user read data rows
- * (`content.*`). Callers without `content.edit.any` / `content.publish.any` /
- * `content.manage` see only their own rows — same ownership rule the
- * per-table list endpoint enforces. Without this, a slug fragment typed in
+ * Access gate: a content right or the right to open a table family. Hits
+ * come only from the families the caller can open, and a caller held to its
+ * own rows sees only those — the rule the per-table list endpoint enforces. Without this, a slug fragment typed in
  * the spotlight palette would leak other authors' row metadata.
  */
 import type { DbClient } from '../../../db/client'

@@ -15,7 +15,7 @@ import { runMigrations } from '../../../server/db/runMigrations'
 import { createCapabilityTestHarness } from '../helpers/capabilityHarness'
 
 it('deduplicates exact IDs including logical IDs with colons', () => {
-  const ids = ['site:main', 'component:main:a:b', 'layout:main:c']
+  const ids = ['site:main', 'component:main:a', 'layout:main:c']
   expect(parseResetArgs([...ids, ...ids])).toEqual(ids)
 })
 

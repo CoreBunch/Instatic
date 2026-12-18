@@ -431,7 +431,7 @@ test('merge-overwrite of a bundle without publication leaves a retracted row off
     expect(await getPublishedDataRowByRoute(harness.db, '/posts', 'gone')).toBeNull()
 
     // An importer who may not publish: the bundle carries no publication, so no publishing rights are asked for.
-    const importer = await harness.createRoleUser({ name: 'Importer', slug: 'bundle-importer', capabilities: ['data.import', 'site.structure.edit'] })
+    const importer = await harness.createRoleUser({ name: 'Importer', slug: 'bundle-importer', capabilities: ['data.import', 'site.structure.edit', 'data.system.tables.read', 'data.custom.tables.read'] })
     const response = await harness.cms('/admin/api/cms/import/archive?strategy=merge-overwrite', { method: 'POST', cookie: importer.cookie, body: archive })
     expect(response.status, await response.clone().text()).toBe(200)
 
@@ -520,7 +520,7 @@ test('merge-overwrite of a bundle without publication cancels the pending schedu
     await createDataRow(harness.db, MAIN_SCOPE, { id: 'soon', tableId: 'posts', slug: 'soon', cells: { title: 'Approved for release' } })
     await scheduleDataRowPublish(harness.db, MAIN_SCOPE, 'soon', '2020-01-01T00:00:00.000Z')
 
-    const importer = await harness.createRoleUser({ name: 'Importer', slug: 'schedule-overwriter', capabilities: ['data.import', 'site.structure.edit'] })
+    const importer = await harness.createRoleUser({ name: 'Importer', slug: 'schedule-overwriter', capabilities: ['data.import', 'site.structure.edit', 'data.system.tables.read', 'data.custom.tables.read'] })
     const response = await harness.cms('/admin/api/cms/import/archive?strategy=merge-overwrite', { method: 'POST', cookie: importer.cookie, body: archive })
     expect(response.status, await response.clone().text()).toBe(200)
 

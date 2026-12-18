@@ -43,7 +43,8 @@ import { getDataRowBySlug, listDataTables } from '../repositories/data'
 import { getDraftSiteDocument } from '../repositories/publish'
 import { buildPublishedSiteModuleJsMap, resolveModuleScripts } from './moduleJsBundle'
 import { applyPublishedHtmlPipeline } from './publishedHtmlPipeline'
-import { prefetchLoopData, publishedDataRowToEntryItem } from './loopPrefetch'
+import { draftLoopRowsFor, prefetchLoopData, publishedDataRowToEntryItem } from './loopPrefetch'
+import { loadReadableTable, seesOnlyOwnRows, type DataPrincipal } from '../auth/dataAccess'
 import { LOOP_RUNTIME_VERSION } from './loopRuntime'
 import { prefetchMediaAssets } from './mediaPrefetch'
 import { contentRouteFromPath, publicSlugFromPath } from './publicRouter'
@@ -215,6 +216,8 @@ export async function renderBranchPreview(
   branchId: string,
   url: URL,
   audience: 'reviewer' | 'signed-out' = 'reviewer',
+  /** The signed-in admin the render is for; absent for a preview link, which shows the whole draft. */
+  reader?: DataPrincipal,
 ): Promise<Response | null> {
   const scope: BranchScope = { branchId }
   const [branch, site] = await Promise.all([getBranch(db, branchId), getDraftSiteDocument(db, scope)])
@@ -234,6 +237,14 @@ export async function renderBranchPreview(
     if (decision !== 'allow') return jsonResponse({ error: 'Member sign-in required for this branch route' }, { status: 403 })
     closed = closedContentFor(index, null)
   }
+  // Draft rows, of the entry and of every table the loops bind, follow what
+  // the reader may open. The entry is a draft row of this branch, so its own
+  // table decides, as it does for the row's data route.
+  if (reader && resolved.entryTableId) {
+    const entryTable = await loadReadableTable(db, scope, resolved.entryTableId, reader)
+    if (!entryTable || seesOnlyOwnRows(reader)) return null
+  }
+  const readerRows = reader ? await draftLoopRowsFor(db, scope, reader) : undefined
   const { runtimeAssets, runtimePackageImportmap } = await buildPreviewRuntime(site, scriptPage)
   // A preview is one uncached render with the request in hand, so
   // request-dependent nodes resolve inline instead of becoming holes that
@@ -250,7 +261,11 @@ export async function renderBranchPreview(
   }
   const loopData = await prefetchLoopData(merged, site, db, url, {
     branchId,
-    closed,
+    ...readerRows,
+    // The members-only pages of the branch's draft and of the published site both stay out.
+    closed: closed && readerRows?.closed
+      ? { tableIds: closed.tableIds, pageSlugs: new Set([...closed.pageSlugs, ...readerRows.closed.pageSlugs]) }
+      : (closed ?? readerRows?.closed),
     requestFor: (source) => sourceRequestFor(source, requestScope),
   })
   const mediaAssets = await prefetchMediaAssets(merged, site, registry, db, { templateContext, loopData })

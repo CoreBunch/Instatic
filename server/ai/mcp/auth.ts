@@ -3,6 +3,7 @@
  * a short-lived OAuth access token; both resolve to the same connector grant
  * and capability set consumed by the tool gate.
  */
+import { delegatedCapabilities } from '../../auth/dataAccess'
 import type { DbClient } from '../../db/client'
 import type { CoreCapability } from '@core/capabilities'
 import { findUserById } from '../../repositories/users'
@@ -42,7 +43,7 @@ export async function resolveMcpAuth(req: Request, db: DbClient): Promise<McpAut
   return {
     ok: true,
     ...grant,
-    capabilities: grant.capabilities.filter((capability) => user.capabilities.includes(capability)),
+    capabilities: delegatedCapabilities(grant.capabilities, user),
   }
 }
 

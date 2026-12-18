@@ -1,3 +1,4 @@
+import { delegatedCapabilities } from '../auth/dataAccess'
 import { randomUUID } from 'node:crypto'
 import { ServiceCapabilitySchema, type ServiceAccount, type ServiceAccountInputSchema } from '@core/serviceAccounts'
 import { filterArray, type Static } from '@core/utils/typeboxHelpers'
@@ -94,7 +95,7 @@ export async function resolveServiceActor(db: DbClient, token: string): Promise<
   if (owner?.status !== 'active' || !owner.capabilities.includes('ai.providers.manage')) return null
   const actor = await findUserById(db, account.id)
   if (!actor || actor.status !== 'suspended') return null
-  const capabilities = filterArray(ServiceCapabilitySchema, account.capabilities_json).filter(c => owner.capabilities.includes(c))
+  const capabilities = delegatedCapabilities(filterArray(ServiceCapabilitySchema, account.capabilities_json), owner)
   return {
     user: { ...actor, capabilities, role: { ...actor.role, capabilities } },
     expiresAt: account.expires_at,
