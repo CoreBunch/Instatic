@@ -8,7 +8,7 @@
  * Two-column grid (collapses to a single column on narrow viewports):
  *
  *   ┌──────────────────────┬───────────────────────────────────┐
- *   │                      │  step 1 — full-width row          │
+ *   │            [Dismiss] │  step 1 — full-width row          │
  *   │   (big progress      ├───────────────────────────────────┤
  *   │    ring)             │  step 2 — full-width row          │
  *   │                      ├───────────────────────────────────┤
@@ -19,7 +19,7 @@
  *   │                      │                                   │
  *   │   short description  │                                   │
  *   │                      │                                   │
- *   │   [Dismiss]          │                                   │
+ *   │   [Star] [Pro]       │                                   │
  *   └──────────────────────┴───────────────────────────────────┘
  *
  * The panel stays visible at all times until the user dismisses it
@@ -223,6 +223,8 @@ export function OnboardingPanel({ facts, onDismiss, onFrameworkImported }: Onboa
             <SparklesSolidIcon size={11} aria-hidden="true" />
             Explore Instatic Pro
           </Button>
+        </div>
+        <div className={styles.headDismiss}>
           <Button variant="secondary" size="sm" onClick={onDismiss}>
             Dismiss
           </Button>
