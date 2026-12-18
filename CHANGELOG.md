@@ -4,6 +4,69 @@ All notable changes to Instatic will be documented here.
 
 This project is pre-1.0. Breaking changes may appear in minor or patch releases until a stable release line exists.
 
+## 1.0.0 - 2026-12-17
+
+Instatic 1.0 is the first stable release. From here on, an upgrade within a major version keeps your content and settings, and plugins built on the stable SDK, working. This release also makes the plugin SDK an installable package, adds password reset and invitations for admin users, and stores form uploads privately.
+
+### Features
+
+- **Stable plugin SDK.** Plugins are now built against the `@instatic-cms/plugin-sdk` package. Every part of it is marked Stable or Experimental, and Stable parts only gain additions until the next major version. See the [plugin guide](https://github.com/CoreBunch/Instatic/blob/main/docs/features/plugin-system.md).
+- **Plugin compatibility check.** A plugin can state the oldest Instatic release it runs on. Installing it on an older site is refused with a message that says which version is needed.
+- **Password reset for admin users.** The sign-in page offers **Forgot password?** once outgoing email is set up. Without email, a server command resets the password for an owner who is locked out.
+- **Invite admin users.** Invite someone by email or by link from Admin users and pick their role. They choose their own password, and a pending invitation can be reissued or revoked.
+- **Private form uploads.** Files that visitors attach to a form are stored privately with the submission and downloaded from the Data workspace, instead of landing in the public Media Library. Owners get a notice and an email when upload storage is nearly full or full.
+- **Publish dates.** Publishing an entry again keeps its original date, so fixing a typo no longer moves a post to the top of a listing. You can also set the date yourself in the Content settings panel.
+- **Loops over repeater fields.** A loop over the current entry's repeater field exposes each item's sub-fields, and a nested loop can iterate a list inside an item.
+- **Account overview.** Profile and security settings share one page. Change your email or password in place without switching tabs.
+- **Version in Settings.** Settings shows which Instatic version the site runs.
+- **Images for ARM servers.** The Docker image is published for both x86-64 and ARM64, so it runs natively on ARM hosts such as Raspberry Pi, Ampere and Apple silicon.
+- **Plugin commands in the Site dock.** A plugin can put a command on the Site dock and open its own full-screen tool from there. Full-page plugin apps also get the whole page, without a repeated title above them.
+- **Member sign-in emails from plugins.** With permission, a plugin can request a sign-in email for a member, for example after a purchase.
+- **Fragments with optional classes.** A fragment can carry extra shared classes, such as the size variants of a button, and importing it reuses classes the site already has.
+
+### Bug fixes
+
+- Site stylesheets that use CSS cascade layers were overridden by Instatic's baseline styles. The baseline now sits in its own layers, so layered styles apply as written.
+- Replacing a file in Media gave it a new address and broke every image that used it. The address now stays the same.
+- Restoring a page from Version history could bring back an empty page. Restored versions now include their content.
+- Images inside narrow columns were published at full viewport width. They are sized for the space they occupy again, and the editor canvas loads a suitably small file too.
+- Copy, cut and paste did nothing inside a Visual Component. They now work there and between documents.
+- Typing on the canvas into text styled as uppercase saved the text in capitals. It is stored as you typed it.
+- Framework utility classes assigned to an element did not show on the canvas.
+- Deleting or cutting on the canvas could remove a locked layer.
+- A URL with a trailing slash, such as `/about/`, could miss the published page.
+- Links, overlapping bold and italic, tables and dividers in an entry body were published differently from what the editor showed. Text alignment buttons that never saved were removed.
+- Shift+Enter line breaks in Markdown content were lost on save.
+- A large upload that the server refused could leave the browser waiting without an answer on HTTP/3 connections.
+- A password with a leading or trailing space could be saved in a form that sign-in did not accept.
+- Saving a plugin's settings could erase a saved credential that the dialog had not shown.
+- Custom attributes typed in the Attributes view were dropped from SVGs, lists, videos, form messages and entry template outlets.
+- A styled or custom-tag content outlet in a site-wide template lost its wrapper on published pages.
+- Text containing `$1` or similar, for example a label reading "Save $10", was published garbled.
+- Lazily loaded sections lost image alt text and sizes.
+- A content entry could keep two different addresses after its slug was edited.
+- Imported sites: nested CSS rules are kept, Google Fonts linked from a page are installed, the space next to bold or linked text is kept, `defer` on scripts is preserved, and a root `llms.txt` is published. Other external stylesheets are listed in the import report.
+- The colour token menu left out some colours, and the URL field rejected relative links.
+- A context menu closed when you pressed an item that opens a submenu.
+- The row inspector in Data could freeze with a row open.
+- Saving several AI model defaults saved only the last one.
+- The AI agent could lose track of earlier tool results and call working tools broken. It also accepted settings that a tool or element does not have; those are now refused with a message.
+- A stuck editor tool could block every later request from an external MCP client until the tab was reloaded.
+- A branch preview kept running an old script after the script was edited.
+- Edits made by a plugin in the editor could be missed by Undo and by other people editing the same page.
+- Plugins that use less common React features failed to load in the editor.
+
+### Other changes
+
+- Old published snapshots that no page version uses are removed on publish, which keeps the database from growing with every publish.
+- Browsers cache a plugin's own scripts and styles instead of re-checking them on every page view.
+- A new command resets stored co-editing documents after the database was edited directly while the site was stopped.
+- The deployment docs include an upgrade guide for every install type.
+- `bun run dev` takes the next free ports when the default ones are busy, instead of stopping whatever holds them.
+- Alerts and segmented controls look consistent across the admin.
+
+**Deployment guides** · [Docker](https://github.com/CoreBunch/Instatic/blob/main/docs/deployment/docker-image.md) · [VPS](https://github.com/CoreBunch/Instatic/blob/main/docs/deployment/vps.md) · [Railway](https://github.com/CoreBunch/Instatic/blob/main/docs/deployment/railway.md) · [Render](https://github.com/CoreBunch/Instatic/blob/main/docs/deployment/render.md) · [Backup and restore](https://github.com/CoreBunch/Instatic/blob/main/docs/deployment/backup-restore.md)
+
 ## 0.0.24 - 2026-11-24
 
 Instatic adds a CLI for external agents, signed plugin updates, and a branch review that shows exactly which styles and content changed. If you use Instatic Desktop or a standalone server, this release also restores plugins that failed to start on 0.0.23.
