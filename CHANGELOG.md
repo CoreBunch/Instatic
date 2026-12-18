@@ -23,6 +23,7 @@ Instatic 1.0 is the first stable release. From here on, an upgrade within a majo
 - **Plugin commands in the Site dock.** A plugin can put a command on the Site dock and open its own full-screen tool from there. Full-page plugin apps also get the whole page, without a repeated title above them.
 - **Member sign-in emails from plugins.** With permission, a plugin can request a sign-in email for a member, for example after a purchase.
 - **Fragments with optional classes.** A fragment can carry extra shared classes, such as the size variants of a button, and importing it reuses classes the site already has.
+- **A cleaner dashboard.** A new site opens on an even grid of tiles, and the setup guide walks through styling, the home page, email, inviting your team and plugins, with one step marked as next. Customize mode can reset the layout and bring a dismissed guide back.
 
 ### Bug fixes
 
@@ -55,6 +56,9 @@ Instatic 1.0 is the first stable release. From here on, an upgrade within a majo
 - A branch preview kept running an old script after the script was edited.
 - Edits made by a plugin in the editor could be missed by Undo and by other people editing the same page.
 - Plugins that use less common React features failed to load in the editor.
+- Dashboard tiles could stay in their loading state forever when their data failed to load or the account had no access to it. A failed tile now says so and offers Retry, and tiles an account cannot read are left off.
+- A dashboard layout change could be lost when you left the page right after making it.
+- Inserting HTML through the AI tools silently dropped scripts and head-only tags such as `<link>`. The result now names what was left out.
 
 ### Other changes
 
@@ -64,6 +68,7 @@ Instatic 1.0 is the first stable release. From here on, an upgrade within a majo
 - The deployment docs include an upgrade guide for every install type.
 - `bun run dev` takes the next free ports when the default ones are busy, instead of stopping whatever holds them.
 - Alerts and segmented controls look consistent across the admin.
+- The dashboard's Today / 7d / 30d / All switch, which changed nothing, has been removed, and **New page** is now **Open site editor**, which is what it opened.
 
 **Deployment guides** · [Docker](https://github.com/CoreBunch/Instatic/blob/main/docs/deployment/docker-image.md) · [VPS](https://github.com/CoreBunch/Instatic/blob/main/docs/deployment/vps.md) · [Railway](https://github.com/CoreBunch/Instatic/blob/main/docs/deployment/railway.md) · [Render](https://github.com/CoreBunch/Instatic/blob/main/docs/deployment/render.md) · [Backup and restore](https://github.com/CoreBunch/Instatic/blob/main/docs/deployment/backup-restore.md)
 
