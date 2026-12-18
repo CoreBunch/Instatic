@@ -36,6 +36,8 @@ import { attachmentArchivePath, type BundleAttachment } from '@core/data/attachm
  * Additionally: table and row visibility use the same predicates as direct
  * row/attachment reads. The transfer capability never grants access to
  * otherwise unreadable content or private attachments.
+ * The bundle holds the rows the caller can read: every row of the table
+ * families it can open, or only its own rows when it is held to those.
  */
 import { exportBundlePublication } from '../../repositories/bundlePublication'
 import { runtimeArchivePath, type BundlePublication } from '@core/data/bundlePublication'
@@ -204,6 +206,8 @@ export async function handleExportRoute(
 
       // Resolve the table set: all tables for a full export, or just the named ones.
       const selectionByTable = selections ? new Map(selections.map((s) => [s.tableId, s])) : null
+      // A table family the caller cannot open is not exported: `data.export`
+      // says the caller may take a bundle, not which tables it may read.
       let tables = (await listDataTables(db, exportScope)).filter((table) => canReadTable(user, table))
       if (selectionByTable) {
         tables = tables.filter((t) => selectionByTable.has(t.id))
@@ -248,6 +252,14 @@ export async function handleExportRoute(
       )
 
       const { publication, bytes: runtimeBytes } = await exportBundlePublication(db, exportScope, rows.map((row) => row.id))
+      // A published site snapshot holds every page, component and layout. A
+      // row that was once a page keeps its link to one after it is moved to a
+      // custom table, so an exporter who cannot open the system tables gets
+      // the versions without their snapshots.
+      if (!canReadTable(user, { system: true })) {
+        publication.snapshots = []
+        for (const row of publication.rows) row.versions = row.versions.map((version) => ({ ...version, siteSnapshotId: null }))
+      }
       const { attachments, paths: attachmentPaths } = await exportRowAttachments(db, exportScope, rows.map((row) => row.id), isEstimate ? undefined : (bytes) => privateFiles.add(bytes))
       const selection: ExportSelection = {
         attachments, attachmentPaths,

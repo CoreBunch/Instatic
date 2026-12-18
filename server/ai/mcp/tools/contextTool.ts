@@ -21,6 +21,7 @@ import {
   type EditorBridgeScope,
 } from '../editorBridge'
 import { MAIN_SCOPE } from '../../../branches/scope'
+import { userHasAnyCapability } from '../../../auth/authz'
 
 const CONTEXT_READ_CAPS: readonly CoreCapability[] = [
   'site.read',
@@ -65,11 +66,19 @@ export const contextMcpTools: AiTool[] = [
       const { entryId } = input as { entryId?: string }
       const site = await getDraftSite(ctx.db, MAIN_SCOPE)
 
-      const { rows } = await ctx.db<PageRow>`
-        select id, table_id, cells_json
-        from data_rows
-        where branch_id = 'main' and table_id = 'pages' and deleted_at is null
-      `
+      // Pages are site structure for a site caller and system-table rows for
+      // a data caller; one limited to custom tables gets none of them.
+      const seesPages = userHasAnyCapability(
+        { capabilities: ctx.capabilities },
+        ['site.read', 'pages.edit', 'data.system.tables.read', 'data.system.tables.manage'],
+      )
+      const { rows } = seesPages
+        ? await ctx.db<PageRow>`
+          select id, table_id, cells_json
+          from data_rows
+          where branch_id = 'main' and table_id = 'pages' and deleted_at is null
+        `
+        : { rows: [] }
       const templates = rows
         .filter((r) => r.cells_json?.templateEnabled)
         .map((r) => ({

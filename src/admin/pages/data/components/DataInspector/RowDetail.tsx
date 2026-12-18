@@ -1,3 +1,4 @@
+import { cn } from '@ui/cn'
 import { RowAttachments } from './RowAttachments'
 import { useEffect, useEffectEvent, useState, type ReactElement, type ReactNode } from 'react'
 import { Button } from '@ui/components/Button'
@@ -228,7 +229,12 @@ function DataRowForm({
 
   return (
     <>
-      <div className={styles.section}>
+      <div className={cn(styles.section, !canEdit && styles.readOnlyForm)}>
+        {!canEdit && (
+          <p className={styles.readOnlyNote} role="note">
+            View only. Editing entries here is not part of your role.
+          </p>
+        )}
         {table.fields.map((field) => (
           <div key={field.id} className={styles.formGroup}>
             {field.type !== 'repeater' && (

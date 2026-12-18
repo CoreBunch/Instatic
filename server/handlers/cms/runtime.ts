@@ -15,6 +15,11 @@
  *   POST /admin/api/cms/runtime/validate — compile every enabled draft
  *        script and return file/line diagnostics without publishing.
  *
+ *        Both build the posted draft, so both go through the confined
+ *        bundler (`buildConfinement.ts`), and a caller without
+ *        `runtime.dependencies` builds against the site's saved dependency
+ *        lock rather than the posted one.
+ *
  *   GET  /admin/api/cms/runtime/canvas-stylesheets — the stylesheets that
  *        plugins add to published pages, resolved to CSS text for the
  *        editing canvas (gated by `site.read`, like the preview: anyone who
@@ -24,7 +29,9 @@
  * loading the persisted draft — preview must reflect unsaved edits.
  */
 import type { DbClient } from '../../db/client'
-import { requireCapability } from '../../auth/authz'
+import { requireCapability, userHasCapability } from '../../auth/authz'
+import type { AuthUser } from '../../repositories/users'
+import { getDraftSite } from '../../repositories/site'
 import { resolveSiteDependencyLock } from '../../publish/runtime/dependencyResolver'
 import { ensureRuntimeDependencyCache } from '../../publish/runtime/dependencyCache'
 import { buildRuntimePackageImportmap } from '../../publish/runtime/packageImportmap'
@@ -47,6 +54,7 @@ import { badRequest, jsonResponse, methodNotAllowed, readValidatedBody } from '.
 import { Type } from '@core/utils/typeboxHelpers'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import type { BranchScope } from '../../branches/scope'
+import { draftLoopRowsFor } from '../../publish/loopPrefetch'
 import type { CmsHandlerOptions } from './shared'
 
 function runtimeDependencyMap(raw: unknown): Record<string, string> {
@@ -123,6 +131,31 @@ export const RuntimePreviewBodySchema = Type.Object({
   templateContext: Type.Optional(Type.Unknown()),
   site: Type.Record(Type.String(), Type.Unknown()),
 })
+
+/**
+ * The posted draft with the dependency lock this caller may build against.
+ *
+ * Building a draft installs its locked packages on the server. Choosing what
+ * gets installed is what `runtime.dependencies` grants, so a caller without it
+ * builds against the lock already saved for the site, whatever lock the
+ * request carried. Their canvas still shows the site's real packages.
+ */
+async function withPermittedDependencyLock(
+  site: SiteDocument,
+  user: AuthUser,
+  db: DbClient,
+  scope: BranchScope,
+): Promise<SiteDocument> {
+  if (userHasCapability(user, 'runtime.dependencies')) return site
+  const saved = await getDraftSite(db, scope)
+  return {
+    ...site,
+    runtime: {
+      ...normalizeSiteRuntimeConfig(site.runtime),
+      dependencyLock: normalizeSiteRuntimeConfig(saved?.runtime).dependencyLock,
+    },
+  }
+}
 
 async function runtimeDependencyCache(site: SiteDocument) {
   const runtime = normalizeSiteRuntimeConfig(site.runtime)
@@ -202,7 +235,7 @@ export async function handleRuntimeRoutes(
     if (!body) return badRequest('Invalid request body')
 
     try {
-      const site = runtimeRequestSite(body.site)
+      const site = await withPermittedDependencyLock(runtimeRequestSite(body.site), user, db, scope)
       const build = await buildSiteRuntimeScripts({
         site,
         target: 'publish',
@@ -237,7 +270,7 @@ export async function handleRuntimeRoutes(
     if (!pageId) return badRequest('Missing pageId')
 
     try {
-      const site = runtimeRequestSite(body.site)
+      const site = await withPermittedDependencyLock(runtimeRequestSite(body.site), user, db, scope)
       const page = resolvePreviewPage(site, pageId)
       if (!page) return jsonResponse({ error: 'Page not found' }, { status: 404 })
 
@@ -250,8 +283,10 @@ export async function handleRuntimeRoutes(
         breakpointId,
         templateContext,
         db,
-        // Loops on the canvas read the rows of the branch being edited.
-        branchId: scope.branchId,
+        // Loops on the canvas read the rows of the branch being edited. The
+        // page comes from the request and can bind any table, so the rows
+        // follow what this caller may open: published on main, drafts off it.
+        loopRows: await draftLoopRowsFor(db, scope, user),
       })
 
       return jsonResponse({

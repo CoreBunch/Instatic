@@ -318,7 +318,7 @@ Use `binaryResponse` whenever a route handler returns binary content (runtime as
 | `sessions.ts`     | Session lookup, MFA gate, step-up timer                                    |
 | `authz.ts`        | `requireAuthenticatedUser`, `requireCapability`, `requireAnyCapability`    |
 | `capabilities.ts` | `CoreCapability` enum and per-capability membership rules                  |
-| `dataAccess.ts`   | Table-family and row-ownership rules for data rows (`canReadTable`, `canReadDataRow`, `resolveRowAccess`, `rowVisibilityFor`), shared by the HTTP data handlers, the AI read tools, and the MCP relay |
+| `dataAccess.ts`   | Table-family and row-ownership rules for data rows (`canReadTable`, `canSeeTableSchema`, `loadReadableTable`, `canReadDataRow`, `resolveRowAccess`, `rowVisibilityFor`), shared by the HTTP data handlers, bundle export and import, the AI read tools, and the MCP relay. A floor capability such as `content.create`, `data.export` or `data.rows.move` never says which table family a caller may open; every path that loads a table or row decides that here. Gated by `data-table-family-boundary.test.ts` |
 | `lockout.ts`      | Failed-login lockout policy                                                |
 | `mfa.ts`          | TOTP enrollment, verification                                              |
 | `rateLimit.ts`    | Sliding-window rate limiters (sign-in, MFA, members)                       |

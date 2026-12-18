@@ -12,7 +12,7 @@ import { operation as op } from './operation'
 
 const listTables = [...TABLE_READ_CAPABILITIES, ...DATA_ACCESS_CAPABILITIES]
 const manage = ['data.custom.tables.manage', 'data.system.tables.manage'] as const
-const readRow = [TABLE_READ_CAPABILITIES, [...DATA_EDIT_CAPABILITIES, ...DATA_PUBLISH_CAPABILITIES]]
+const readRow = TABLE_READ_CAPABILITIES
 const editRow = [TABLE_READ_CAPABILITIES, DATA_EDIT_CAPABILITIES]
 const publishRow = [TABLE_READ_CAPABILITIES, DATA_PUBLISH_CAPABILITIES]
 const reassign = [TABLE_READ_CAPABILITIES, DATA_REASSIGN_CAPABILITIES]
@@ -22,8 +22,8 @@ const exportQuery = Type.Partial(Type.Object({
   includeSite: Type.Literal('0'), includeRedirects: Type.Literal('0'), includeMediaFolders: Type.Literal('0'),
 }))
 export const dataOperations = [
-  op('GET', 'data/_meta', DATA_ACCESS_CAPABILITIES, 'Read the data workspace metadata'),
-  op('GET', 'data/search', DATA_ACCESS_CAPABILITIES, 'Search visible rows', { querySchema: query }),
+  op('GET', 'data/_meta', listTables, 'Read the data workspace metadata'),
+  op('GET', 'data/search', TABLE_READ_CAPABILITIES, 'Search visible rows', { querySchema: query }),
   op('GET', 'data/authors', DATA_REASSIGN_CAPABILITIES, 'List eligible authors'),
   op('GET', 'data/tables', listTables, 'List visible tables', { querySchema: query }),
   op('POST', 'data/tables', 'data.custom.tables.manage', 'Create a custom table', { bodySchema: Type.Object({ ...TableCreateBodySchema.properties, fields: Type.Optional(Type.Array(DataFieldSchema)) }) }),
@@ -32,9 +32,9 @@ export const dataOperations = [
   op('DELETE', 'data/tables/:id', 'data.custom.tables.manage', 'Delete a custom table'),
   op('GET', 'data/tables/:id/access', TABLE_READ_CAPABILITIES, 'Read live member access rules for a visible table'),
   op('PUT', 'data/tables/:id/access', manage, 'Set live member access rules for a table you manage', { bodySchema: TableAccessBodySchema }),
-  op('GET', 'data/tables/:id/rows', [TABLE_READ_CAPABILITIES, DATA_ACCESS_CAPABILITIES], 'List rows within your table and ownership scope'),
+  op('GET', 'data/tables/:id/rows', TABLE_READ_CAPABILITIES, 'List rows within your table and ownership scope'),
   op('POST', 'data/tables/:id/rows', 'content.create', 'Create a draft row. Use table field IDs as cells keys.', { bodySchema: RowCreateBodySchema }),
-  op('GET', 'data/tables/:id/loop-preview', DATA_ACCESS_CAPABILITIES, 'Preview entries for a loop', { querySchema: Type.Partial(Type.Object({
+  op('GET', 'data/tables/:id/loop-preview', TABLE_READ_CAPABILITIES, 'Preview entries for a loop', { querySchema: Type.Partial(Type.Object({
     orderBy: Type.String(), direction: Type.Union([Type.Literal('asc'), Type.Literal('desc')]), limit: Type.Integer(), offset: Type.Integer(),
     cellField: Type.String(), cellOperator: Type.String(), cellValue: Type.String(),
   })) }),

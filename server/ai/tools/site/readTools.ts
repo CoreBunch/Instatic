@@ -14,12 +14,25 @@ import { describeLoopSources } from '../../../canvas/loopCatalog'
 import type { AiTool } from '../types'
 import type { SiteAgentSnapshot } from './snapshot'
 import { listDataTablesWithCounts } from '../../../repositories/data'
+import { canSeeTableSchema } from '../../../auth/dataAccess'
+import type { BranchScope } from '../../../branches/scope'
+import type { CoreCapability } from '@core/capabilities'
+import type { DbClient } from '../../../db/client'
 import {
   describeAgentModules,
   describeAgentTokens,
   filterTokenFamily,
   type TokenFamily,
 } from './render'
+
+/**
+ * The tables this caller may see the schema of: the same rule the HTTP table
+ * list and the canvas catalog apply, so a site tool shows no table they hide.
+ */
+async function visibleTables(ctx: { db: DbClient; branch: BranchScope; userId: string; capabilities: readonly CoreCapability[] }) {
+  const tables = await listDataTablesWithCounts(ctx.db, ctx.branch)
+  return tables.filter((table) => canSeeTableSchema({ id: ctx.userId, capabilities: ctx.capabilities }, table))
+}
 
 function asSnap(snapshot: unknown): SiteAgentSnapshot {
   return snapshot as SiteAgentSnapshot
@@ -120,8 +133,7 @@ const listPostTypesTool: AiTool = {
     'List the routable post types a `postTypes` template can target. Each entry has { slug, label, routeBase, kind }; pass the `slug` values to site_set_page_template\'s `target.tableSlugs`. System tables, pages, components, layouts, and reusable data tables are excluded.',
   inputSchema: ListPostTypesInput,
   handler: async (_input, ctx) => {
-    const tables = await listDataTablesWithCounts(ctx.db, ctx.branch)
-    const postTypes = tables
+    const postTypes = (await visibleTables(ctx))
       .filter((t) => t.kind === 'postType' && t.routeBase.trim() !== '')
       .map((t) => ({
         slug: t.slug,
@@ -147,7 +159,7 @@ const listLoopSourcesTool: AiTool = {
   description:
     'List loop source ids and the valid dynamic data tokens for loop children. Use before creating a <instatic-loop>. For posts/custom tables use sourceId "data.rows" and pass the chosen table id as data-table-id; inside the loop use returned tokens like {currentEntry.title}, never {{post.title}}.',
   inputSchema: ListLoopSourcesInput,
-  handler: async (_input, ctx) => describeLoopSources(await listDataTablesWithCounts(ctx.db, ctx.branch)),
+  handler: async (_input, ctx) => describeLoopSources(await visibleTables(ctx)),
 }
 
 // ---------------------------------------------------------------------------

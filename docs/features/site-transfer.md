@@ -161,7 +161,7 @@ The handler:
 4. Assembles `.instatic/site-bundle.json` as the first stored entry.
 5. Returns a stored ZIP64 stream with `Content-Type: application/zip` and `Content-Disposition: attachment`.
 
-Row visibility: callers without `content.edit.any` / `content.publish.any` / `content.manage` only export their own rows (gated by `canSeeAllDataRows`).
+Row visibility: the bundle holds the rows the caller can read, every row of the table families it can open, or only its own rows when it holds `content.edit.own` / `content.publish.own` without an any-row right (`rowVisibilityFor`).
 
 ---
 

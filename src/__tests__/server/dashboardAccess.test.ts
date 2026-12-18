@@ -106,8 +106,8 @@ test('publish lineup uses canonical paths and keeps editor row identities', asyn
 const cases: { name: string; caps: CoreCapability[]; system: boolean; custom: boolean; own: boolean; all: boolean }[] = [
   { name: 'dashboard-only', caps: [], system: false, custom: false, own: false, all: false },
   { name: 'site-reader', caps: ['site.read'], system: false, custom: false, own: false, all: false },
-  { name: 'table-reader', caps: ['data.system.tables.read', 'data.custom.tables.read'], system: true, custom: true, own: false, all: false },
-  { name: 'create-only', caps: ['content.create', 'data.system.tables.read'], system: true, custom: false, own: false, all: false },
+  { name: 'table-reader', caps: ['data.system.tables.read', 'data.custom.tables.read'], system: true, custom: true, own: true, all: true },
+  { name: 'create-only', caps: ['content.create', 'data.system.tables.read'], system: true, custom: false, own: true, all: true },
   { name: 'own-editor', caps: ['content.edit.own', 'data.system.tables.read'], system: true, custom: false, own: true, all: false },
   { name: 'own-publisher', caps: ['content.publish.own', 'data.custom.tables.read'], system: false, custom: true, own: true, all: false },
   { name: 'custom-editor', caps: ['content.edit.any', 'data.custom.tables.manage'], system: false, custom: true, own: true, all: true },
