@@ -40,11 +40,12 @@ function fakeSite(): SiteDocument {
 }
 
 const FACTS: OnboardingFacts = {
-  identity: 'active',
-  framework: 'active',
-  homePage: 'active',
-  plugin: 'active',
-  team: 'active',
+  loading: false,
+  framework: false,
+  homePage: false,
+  email: false,
+  team: false,
+  plugin: false,
 }
 
 describe('OnboardingPanel framework import', () => {
@@ -70,9 +71,9 @@ describe('OnboardingPanel framework import', () => {
         </MemoryRouter>,
       )
 
-      // Open the framework-import dialog from the "Choose Core Framework import" step.
+      // Open the framework-import dialog from the "Choose your styling base" step.
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /^import$/i }))
+        fireEvent.click(screen.getByRole('button', { name: /^choose$/i }))
       })
 
       // Apply the default (full) import.

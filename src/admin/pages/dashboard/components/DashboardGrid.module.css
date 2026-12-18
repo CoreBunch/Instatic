@@ -7,12 +7,12 @@
  * grid would collapse rows to the tallest widget and all neighbours
  * would inherit the same height.
  *
- * `--row-h` and `--gap` are mirrored from the GRID_ROW_HEIGHT / GRID_GAP
- * constants in useDashboardLayout.ts so the JS resize handler can
- * compute snap deltas without a duplicated magic number.
+ * `--row-h` mirrors GRID_ROW_HEIGHT in useDashboardLayout.ts; the JS drag
+ * and resize handlers read the live gap with `readDashboardGridGap`, so
+ * neither number is duplicated.
  *
- * `auto-flow: dense` lets later widgets backfill earlier gaps so the
- * layout reads as densely-packed even when sizes vary.
+ * Every cell is placed explicitly from its saved `col` / `row`; nothing
+ * auto-flows.
  */
 
 .gridLayout {

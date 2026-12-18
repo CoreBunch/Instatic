@@ -41,21 +41,11 @@ test.describe('dashboard', () => {
       await expect(page.getByText('Admin').first()).toBeVisible()
       await expect(page.getByText('Dashboard', { exact: true }).first()).toBeVisible()
       await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
-      await expect(page.getByRole('button', { name: 'New page', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Open site editor', exact: true })).toBeVisible()
       await expect(page.getByRole('button', { name: 'Publish all', exact: true })).toHaveCount(0)
       await expect(page.getByText('09 blocks')).toBeVisible()
 
-      const rangeTabs = page.getByRole('tablist', { name: 'Time range' })
-      await expect(rangeTabs).toBeVisible()
-      await expect(rangeTabs.getByRole('tab', { name: 'Today' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      )
-      await rangeTabs.getByRole('tab', { name: '7d' }).click()
-      await expect(rangeTabs.getByRole('tab', { name: '7d' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      )
+      await expect(page.getByRole('tablist', { name: 'Time range' })).toHaveCount(0)
 
       await expect(page.getByRole('button', { name: 'Customize' })).toBeVisible()
       await expect(page.getByRole('button', { name: 'Add block' })).toBeVisible()
@@ -107,11 +97,6 @@ test.describe('dashboard', () => {
       await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
       await expect(page.locator('[data-widget="storage"]')).toBeVisible()
       await expectPageContained(page)
-      await expectControlContained(
-        page,
-        page.getByRole('tablist', { name: 'Time range' }),
-        'time range tabs',
-      )
       await expectControlContained(
         page,
         page.getByRole('button', { name: 'Customize' }),
@@ -224,32 +209,32 @@ test.describe('dashboard', () => {
 
     const panel = onboardingPanel(page)
     await expect(panel).toBeVisible({ timeout: 20_000 })
-    await expect(panel).toContainText('1 of 5 steps complete.')
+    await expect(panel).toContainText('0 of 5 steps complete.')
 
-    await expectOnboardingStep(panel, 'Set site identity', 'Completed', 'Open settings')
-    await expectOnboardingStep(panel, 'Choose Core Framework import', 'In progress', 'Import')
-    await expectOnboardingStep(panel, 'Edit the Home page', 'In progress', 'Open editor')
-    await expectOnboardingStep(panel, 'Install a plugin', 'Not started', 'Browse plugins')
-    await expectOnboardingStep(panel, 'Invite your team', 'Not started', 'Add members')
+    await expectOnboardingStep(panel, 'Choose your styling base', 'Up next', 'Choose')
+    await expectOnboardingStep(panel, 'Build and publish your home page', 'Not started', 'Open editor')
+    await expectOnboardingStep(panel, 'Set up email', 'Not started', 'Set up email')
+    await expectOnboardingStep(panel, 'Invite your team', 'Not started', 'Invite a user')
+    await expectOnboardingStep(panel, 'Install a plugin', 'Not started', 'Open plugins')
 
     await test.step('step actions route to the expected workspaces', async () => {
-      await panel.getByRole('button', { name: 'Open settings' }).click()
-      await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
-      await page.keyboard.press('Escape')
-      await expect(page.getByRole('dialog', { name: 'Settings' })).toBeHidden()
-
       await panel.getByRole('button', { name: 'Open editor' }).click()
       await expect(page).toHaveURL(/\/admin\/site$/)
       await page.goto('/admin/dashboard')
       await expect(panel).toBeVisible({ timeout: 20_000 })
 
-      await panel.getByRole('button', { name: 'Browse plugins' }).click()
+      await panel.getByRole('button', { name: 'Set up email' }).click()
+      await expect(page).toHaveURL(/\/admin\/email$/)
+      await page.goto('/admin/dashboard')
+      await expect(panel).toBeVisible({ timeout: 20_000 })
+
+      await panel.getByRole('button', { name: 'Open plugins' }).click()
       await expect(page).toHaveURL(/\/admin\/plugins$/)
       await page.goto('/admin/dashboard')
       await expect(panel).toBeVisible({ timeout: 20_000 })
 
-      await panel.getByRole('button', { name: 'Add members' }).click()
-      await expect(page).toHaveURL(/\/admin\/users$/)
+      await panel.getByRole('button', { name: 'Invite a user' }).click()
+      await expect(page).toHaveURL(/\/admin\/users\?invite$/)
       await page.goto('/admin/dashboard')
       await expect(panel).toBeVisible({ timeout: 20_000 })
     })
@@ -262,8 +247,8 @@ test.describe('dashboard', () => {
       await expectControlContained(page, panel, 'mobile onboarding panel')
       await expectControlContained(
         page,
-        onboardingStep(panel, 'Invite your team').getByRole('button', { name: 'Add members' }),
-        'mobile add members action',
+        onboardingStep(panel, 'Invite your team').getByRole('button', { name: 'Invite a user' }),
+        'mobile invite action',
       )
     })
 

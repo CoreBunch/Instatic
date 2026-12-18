@@ -142,7 +142,7 @@
     color: var(--bg-body);
 }
 
-.step[data-state="active"] .stepCheck {
+.step[data-state="next"] .stepCheck {
     border: 1px solid var(--text);
     border-style: solid;
     color: var(--text-bright);
@@ -163,7 +163,7 @@
     color: var(--success);
 }
 
-.step[data-state="active"] .stepIcon {
+.step[data-state="next"] .stepIcon {
     color: var(--text-bright);
 }
 

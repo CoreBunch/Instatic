@@ -43,7 +43,7 @@
 import type { TSchema, TProperties } from '@sinclair/typebox'
 import { PublishLineupStatsSchema } from '@core/dashboard'
 import { Type, type Static } from '@core/utils/typeboxHelpers'
-import { ApiError, apiRequest } from '@core/http'
+import { ApiError, apiRequest, isAbortError } from '@core/http'
 import { useAsyncResource } from '@admin/lib/useAsyncResource'
 
 // ---------------------------------------------------------------------------
@@ -111,7 +111,6 @@ export const DashboardPagesStatsSchema = looseObject({
   scheduled: Type.Number(),
   deltaPublishedThisWeek: Type.Number(),
 })
-type DashboardPagesStats = Static<typeof DashboardPagesStatsSchema>
 
 const DashboardPostsStatsSchema = looseObject({
   total: Type.Number(),
@@ -119,14 +118,12 @@ const DashboardPostsStatsSchema = looseObject({
   scheduled: Type.Number(),
   daily28: Type.Array(Type.Number()),
 })
-type DashboardPostsStats = Static<typeof DashboardPostsStatsSchema>
 
 const DashboardMediaStatsSchema = looseObject({
   count: Type.Number(),
   totalBytes: Type.Number(),
   latestThumbs: Type.Array(DashboardMediaThumbSchema),
 })
-type DashboardMediaStats = Static<typeof DashboardMediaStatsSchema>
 
 const DashboardPluginsStatsSchema = looseObject({
   total: Type.Number(),
@@ -135,7 +132,6 @@ const DashboardPluginsStatsSchema = looseObject({
   errored: Type.Number(),
   rows: Type.Array(DashboardPluginRowSchema),
 })
-type DashboardPluginsStats = Static<typeof DashboardPluginsStatsSchema>
 
 /**
  * Storage widget payload. Mirrors `StorageStats` on the server (see
@@ -163,7 +159,6 @@ type DashboardStorageStats = Static<typeof DashboardStorageStatsSchema>
 const DashboardActivityStatsSchema = looseObject({
   rows: Type.Array(DashboardActivityEntrySchema),
 })
-type DashboardActivityStats = Static<typeof DashboardActivityStatsSchema>
 
 const DashboardDomainStatsSchema = looseObject({
   publicOrigin: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
@@ -173,15 +168,6 @@ const DashboardDomainStatsSchema = looseObject({
 // Generic fetch hook factory
 // ---------------------------------------------------------------------------
 
-/**
- * Generic per-domain fetcher over {@link useAsyncResource}: TypeBox boundary
- * validation via `apiRequest`, abort-on-unmount, and `swallowErrors` so any
- * failure leaves the value `null` and the widget keeps its skeleton.
- *
- * Every request carries the viewer's IANA timezone (`tz`) so server readers
- * that bin timestamps per calendar day (the Posts histogram) bucket into the
- * operator's local day rather than UTC. Endpoints that don't bucket ignore it.
- */
 /**
  * One validated read of a dashboard endpoint. `useDashboardEndpoint` wraps it
  * for the widgets; `useOnboardingState` calls it directly inside its own
@@ -200,12 +186,29 @@ export function fetchDashboardEndpoint<S extends TSchema>(
   })
 }
 
-function useDashboardEndpoint<S extends TSchema>(endpoint: string, schema: S): Static<S> | null {
-  return useAsyncResource(
-    (signal) => fetchDashboardEndpoint(endpoint, schema, signal),
+/**
+ * Per-domain fetcher over {@link useAsyncResource}: TypeBox boundary validation
+ * via `apiRequest` and abort-on-unmount. A failed read surfaces as `error`, so
+ * the widget shows a message with a Retry action instead of a skeleton that
+ * never resolves.
+ *
+ * Every request carries the viewer's IANA timezone (`tz`) so server readers
+ * that bin timestamps per calendar day (the Posts histogram) bucket into the
+ * operator's local day rather than UTC. Endpoints that don't bucket ignore it.
+ */
+function useDashboardEndpoint<S extends TSchema>(endpoint: string, schema: S, what: string) {
+  return useAsyncResource<Static<S>>(
+    async (signal) => {
+      try {
+        return await fetchDashboardEndpoint(endpoint, schema, signal)
+      } catch (err) {
+        if (isAbortError(err)) throw err
+        // One plain sentence per tile, not the server's raw envelope text.
+        throw new Error(`Couldn’t load ${what}.`, { cause: err })
+      }
+    },
     [endpoint, schema],
-    { swallowErrors: true },
-  ).data
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -213,23 +216,23 @@ function useDashboardEndpoint<S extends TSchema>(endpoint: string, schema: S): S
 // ---------------------------------------------------------------------------
 
 /** Pages widget. Two cheap counts on `data_rows` for the system pages table. */
-export function usePagesStats(): DashboardPagesStats | null {
-  return useDashboardEndpoint('pages', DashboardPagesStatsSchema)
+export function usePagesStats() {
+  return useDashboardEndpoint('pages', DashboardPagesStatsSchema, 'pages')
 }
 
 /** Posts widget. One query per postType table + a 28-day histogram. */
-export function usePostsStats(): DashboardPostsStats | null {
-  return useDashboardEndpoint('posts', DashboardPostsStatsSchema)
+export function usePostsStats() {
+  return useDashboardEndpoint('posts', DashboardPostsStatsSchema, 'posts')
 }
 
 /** Media widget. Totals + 16 most-recent image thumbnails. */
-export function useMediaStats(): DashboardMediaStats | null {
-  return useDashboardEndpoint('media', DashboardMediaStatsSchema)
+export function useMediaStats() {
+  return useDashboardEndpoint('media', DashboardMediaStatsSchema, 'media')
 }
 
 /** Plugins widget. One scan of `installed_plugins`. */
-export function usePluginsStats(): DashboardPluginsStats | null {
-  return useDashboardEndpoint('plugins', DashboardPluginsStatsSchema)
+export function usePluginsStats() {
+  return useDashboardEndpoint('plugins', DashboardPluginsStatsSchema, 'plugins')
 }
 
 /**
@@ -243,27 +246,23 @@ export function useStorageStats() {
       return await fetchDashboardEndpoint('storage', DashboardStorageStatsSchema, signal)
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
-        throw new Error("You don't have permission to view storage usage.", { cause: err })
+        throw new Error('You don’t have permission to view storage usage.', { cause: err })
       }
       throw err
     }
-  }, [], { fallbackError: 'Unable to load storage usage.' })
+  }, [], { fallbackError: 'Couldn’t load storage usage.' })
 }
 
 /** Publish Lineup widget. Three small queries against `data_rows`. */
 export function usePublishLineupStats() {
-  return useAsyncResource(
-    (signal) => fetchDashboardEndpoint('publish-lineup', PublishLineupStatsSchema, signal),
-    [],
-    { swallowErrors: true },
-  )
+  return useDashboardEndpoint('publish-lineup', PublishLineupStatsSchema, 'the publish lineup')
 }
 
 /** Activity widget. The heaviest endpoint — a 50-row `audit_events` scan. */
-export function useRecentActivityStats(): DashboardActivityStats | null {
-  return useDashboardEndpoint('activity', DashboardActivityStatsSchema)
+export function useRecentActivityStats() {
+  return useDashboardEndpoint('activity', DashboardActivityStatsSchema, 'recent activity')
 }
 
 export function useDomainStats() {
-  return useAsyncResource((signal) => fetchDashboardEndpoint('domain', DashboardDomainStatsSchema, signal), [])
+  return useDashboardEndpoint('domain', DashboardDomainStatsSchema, 'the public URL')
 }
