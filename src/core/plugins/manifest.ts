@@ -1,27 +1,27 @@
-import { Type, Value, type Static } from '@core/utils/typeboxHelpers'
+/**
+ * The host's manifest parser. The manifest's shape is the SDK's
+ * (`PluginManifestSchema` in `src/core/plugin-sdk/manifest/schema.ts`); this
+ * module validates an input against it and then applies the rules a schema
+ * cannot express, several of which need host modules (`@core/members`,
+ * `@core/mail`).
+ */
+import { Value } from '@core/utils/typeboxHelpers'
 import { compiled } from '@core/utils/typeboxCompiler'
-import type {
-  PluginAdminPage,
-  PluginManifest,
-  PluginPermission,
-  PluginPageContent,
-  PluginResource,
-} from '@core/plugin-sdk'
+import type { PluginManifest, PluginPermission } from '@core/plugin-sdk'
 import {
   CONTENT_ACCESS_MODE_PERMISSIONS,
   isCompatiblePluginApiVersion,
   MIN_SUPPORTED_PLUGIN_API_VERSION,
   OWN_CREATED_TABLES_MARKER,
   PLUGIN_API_VERSION,
-  PLUGIN_PERMISSION_VALUES,
+  PluginManifestSchema,
   permissionLabel as sdkPermissionLabel,
 } from '@core/plugin-sdk'
-import { PLUGIN_APP_SCOPE_NAME_PATTERN, plainLine, readsAsBuiltInAppScope } from '@core/members'
+import { MANIFEST_SLUG_PATTERN, RESOURCE_FIELD_ID_PATTERN } from '@core/plugin-sdk/manifest/patterns'
+import { plainLine, readsAsBuiltInAppScope } from '@core/members'
 import { collectEnabledAdminPages, pluginAdminPageRoute } from './manifestAdminPages'
-import { settingDefinitionSchema } from './manifestSettings'
-import { assertFrontendCoherent, frontendDeclarations, frontendSchema } from './manifestFrontend'
-import { assertMailCoherent, mailDeclarations, mailSchema } from './manifestMail'
-import { SAFE_ASSET_PATH_PATTERN } from './manifestPatterns'
+import { assertFrontendCoherent } from './manifestFrontend'
+import { assertMailCoherent } from './manifestMail'
 
 // Admin-page route helpers and resource-record helpers live in sibling
 // modules (responsibility split); re-exported here so
@@ -38,221 +38,6 @@ export {
   pluginRecordUniqueKey,
   validatePluginRecordData,
 } from './resourceRecords'
-
-const PLUGIN_ID_PATTERN = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/
-/**
- * Used for resource IDs and admin page IDs — these become URL path segments,
- * so they are restricted to lowercase kebab-case.
- * Examples: `subscribers`, `seo-entries`, `my-posts`
- */
-const MANIFEST_SLUG_PATTERN = /^[a-z][a-z0-9-]*$/
-/**
- * Used for resource field IDs — these are JSON object keys only, not URL
- * segments. Allows camelCase, snake_case, and kebab-case.
- * Examples: `email`, `subscribedAt`, `page_id`, `first-name`
- */
-const RESOURCE_FIELD_ID_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_-]*$/
-const SEMVERISH_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9a-zA-Z.-]+)?$/
-// `assetBasePath` is server-controlled. The only legitimate shape is
-// `/uploads/plugins/{pluginId}/{version}` (optionally trailing `/`),
-// produced by `writePluginPackageFiles` on zip install. Any other shape
-// — including `..` traversal, empty segments, or non-uploads paths —
-// is rejected at the schema boundary so it can't reach the filesystem
-// sinks (`loadServerPluginModule`, `removePluginAssets`).
-const ASSET_BASE_PATH_PATTERN =
-  /^\/uploads\/plugins\/[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+\/\d+\.\d+\.\d+(?:[-+][0-9a-zA-Z.-]+)?\/?$/
-// `adminPages[].content.assetPath` (app pages) — must look like an uploads
-// path with no `.`/`..` segments. The post-check in `parsePluginManifest`
-// further pins it to the declaring plugin's own asset subtree.
-const ADMIN_APP_ASSET_PATH_PATTERN =
-  /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))\/uploads\/plugins\/[a-zA-Z0-9._/-]+$/
-// Outbound network allowlist: lowercase hostname, optional leading `*.`
-// wildcard. No paths, ports, query strings — just the host. This is the
-// allowlist the host's `network.fetch` bridge checks against.
-const NETWORK_HOST_PATTERN = /^(?:\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
-
-const permissionSchema = Type.Union(
-  PLUGIN_PERMISSION_VALUES.map((v) => Type.Literal(v)),
-)
-
-const pinSchema = Type.Object({
-  label: Type.String({ minLength: 1, maxLength: 80 }),
-  detail: Type.Optional(Type.String({ maxLength: 160 })),
-  x: Type.Number({ minimum: 0, maximum: 100 }),
-  y: Type.Number({ minimum: 0, maximum: 100 }),
-})
-
-// `pins` is optional in the schema so the union default can be handled
-// explicitly in parsePluginManifest post-processing (TypeBox union defaults
-// are not reliably applied within discriminated-union variants).
-const contentSchema = Type.Union([
-  Type.Object({
-    kind: Type.Literal('markdown'),
-    heading: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
-    body: Type.String({ maxLength: 20_000 }),
-  }),
-  Type.Object({
-    kind: Type.Literal('map'),
-    heading: Type.String({ minLength: 1, maxLength: 120 }),
-    body: Type.Optional(Type.String({ maxLength: 500 })),
-    centerLabel: Type.Optional(Type.String({ maxLength: 80 })),
-    pins: Type.Optional(Type.Array(pinSchema, { maxItems: 40 })),
-  }),
-  Type.Object({
-    kind: Type.Literal('resource'),
-    heading: Type.String({ minLength: 1, maxLength: 120 }),
-    resource: Type.String({ pattern: MANIFEST_SLUG_PATTERN.source }),
-  }),
-  Type.Object({
-    kind: Type.Literal('app'),
-    heading: Type.String({ minLength: 1, maxLength: 120 }),
-    entry: Type.String({ pattern: SAFE_ASSET_PATH_PATTERN.source }),
-    // Optional override for where the host resolves `entry` from; defaults
-    // to the plugin's `assetBasePath`. The schema pattern rejects dot
-    // segments and foreign URL shapes; parsePluginManifest additionally
-    // pins the path to THIS plugin's own `/uploads/plugins/{id}/{version}`
-    // subtree so a manifest can't point the admin shell's dynamic import()
-    // at an arbitrary location.
-    assetPath: Type.Optional(Type.String({
-      pattern: ADMIN_APP_ASSET_PATH_PATTERN.source,
-      maxLength: 500,
-    })),
-  }),
-])
-
-const resourceFieldSchema = Type.Object({
-  id: Type.String({ pattern: RESOURCE_FIELD_ID_PATTERN.source }),
-  label: Type.String({ minLength: 1, maxLength: 80 }),
-  type: Type.Union([
-    Type.Literal('text'),
-    Type.Literal('longtext'),
-    Type.Literal('number'),
-    Type.Literal('date'),
-    Type.Literal('boolean'),
-  ]),
-  required: Type.Optional(Type.Boolean()),
-})
-
-const resourceSchema = Type.Object({
-  id: Type.String({ pattern: MANIFEST_SLUG_PATTERN.source }),
-  title: Type.String({ minLength: 1, maxLength: 80 }),
-  singularLabel: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
-  pluralLabel: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
-  fields: Type.Array(resourceFieldSchema, { minItems: 1, maxItems: 50 }),
-  /**
-   * A `text` field whose value must be unique among the resource's records.
-   * The host keeps it in an indexed column, which is what makes
-   * `createIfAbsent` and `getByKey` atomic. See docs/features/plugin-system.md.
-   */
-  uniqueField: Type.Optional(Type.String({ pattern: RESOURCE_FIELD_ID_PATTERN.source })),
-})
-
-const adminPageSchema = Type.Object({
-  id: Type.String({ pattern: MANIFEST_SLUG_PATTERN.source }),
-  title: Type.String({ minLength: 1, maxLength: 80 }),
-  navLabel: Type.Optional(Type.String({ minLength: 1, maxLength: 30 })),
-  icon: Type.Optional(Type.String({ minLength: 1, maxLength: 30 })),
-  route: Type.Optional(Type.String()),
-  content: contentSchema,
-})
-
-
-// Marketplace metadata — author, license, URLs, keywords, visual icon.
-// Validated at the manifest boundary so a malicious zip can't inject
-// arbitrary HTML or filesystem-traversing icon paths.
-const URL_PATTERN = /^https?:\/\/[^\s<>"'`]+$/
-const EMAIL_PATTERN = /^[^\s<>"'`@]+@[^\s<>"'`@]+\.[^\s<>"'`@]+$/
-const SPDX_PATTERN = /^[A-Za-z0-9.+-]{1,40}$/
-const KEYWORD_PATTERN = /^[A-Za-z0-9_-]{1,30}$/
-const ICON_PATH_PATTERN = /^[a-zA-Z0-9._-]+\.(png|svg|webp|jpg|jpeg)$/
-
-const authorSchema = Type.Object({
-  name: Type.String({ minLength: 1, maxLength: 120 }),
-  email: Type.Optional(Type.String({ pattern: EMAIL_PATTERN.source, maxLength: 240 })),
-  url: Type.Optional(Type.String({ pattern: URL_PATTERN.source, maxLength: 500 })),
-})
-
-export const PluginManifestSchema = Type.Object({
-  id: Type.String({ pattern: PLUGIN_ID_PATTERN.source }),
-  name: Type.String({ minLength: 1, maxLength: 80 }),
-  version: Type.String({ pattern: SEMVERISH_PATTERN.source }),
-  // Schema accepts any positive integer; the parser narrows to the
-  // host-supported range via `isCompatiblePluginApiVersion`. Rejecting at
-  // a literal would force every old plugin offline the day a host bumps
-  // PLUGIN_API_VERSION, even when the host explicitly wants to keep
-  // serving older plugins via MIN_SUPPORTED_PLUGIN_API_VERSION.
-  apiVersion: Type.Integer({ minimum: 1 }),
-  description: Type.Optional(Type.String({ maxLength: 500 })),
-  author: Type.Optional(authorSchema),
-  license: Type.Optional(Type.String({ pattern: SPDX_PATTERN.source })),
-  updatePublicKey: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9+/]{43}=$' })),
-  homepage: Type.Optional(Type.String({ pattern: URL_PATTERN.source, maxLength: 500 })),
-  repository: Type.Optional(Type.String({ pattern: URL_PATTERN.source, maxLength: 500 })),
-  keywords: Type.Optional(Type.Array(Type.String({ pattern: KEYWORD_PATTERN.source }), { maxItems: 20 })),
-  icon: Type.Optional(Type.String({ pattern: ICON_PATH_PATTERN.source, maxLength: 80 })),
-  permissions: Type.Array(permissionSchema, { default: [] }),
-  grantedPermissions: Type.Optional(Type.Array(permissionSchema)),
-  // Per-host allowlist for outbound HTTP. Plain hostnames (`api.example.com`)
-  // match exactly; the leading `*.` wildcard matches one subdomain segment.
-  // Hostnames are normalized (lowercased, trimmed) at manifest parse time.
-  networkAllowedHosts: Type.Optional(Type.Array(
-    Type.String({ pattern: NETWORK_HOST_PATTERN.source, maxLength: 253 }),
-    { maxItems: 50 },
-  )),
-  // Per-table allowlist for the `api.cms.content.*` surface; each mode must
-  // match a granted permission (`assertContentAccessCoherent` below). `table`
-  // is a slug or the `@own-created` marker (see OWN_CREATED_TABLES_MARKER) —
-  // the slug pattern's leading-letter rule reserves the `@` namespace.
-  contentAccess: Type.Optional(Type.Array(
-    Type.Object({
-      table: Type.Union([
-        Type.Literal(OWN_CREATED_TABLES_MARKER),
-        Type.String({ pattern: MANIFEST_SLUG_PATTERN.source, maxLength: 80 }),
-      ]),
-      modes: Type.Array(
-        Type.Union([
-          Type.Literal('read'),
-          Type.Literal('write'),
-          Type.Literal('publish'),
-          Type.Literal('delete'),
-        ]),
-        { minItems: 1 },
-      ),
-    }, { additionalProperties: false }),
-    { maxItems: 50 },
-  )),
-  // What an app a member signed in to may do through this plugin; see
-  // `PluginManifest.appScopes`. Coherence (unique names, `members.read`) is
-  // checked below.
-  appScopes: Type.Optional(Type.Array(
-    Type.Object({
-      name: Type.String({ pattern: PLUGIN_APP_SCOPE_NAME_PATTERN }),
-      description: Type.String({ minLength: 1, maxLength: 120 }),
-    }, { additionalProperties: false }),
-    { maxItems: 20 },
-  )),
-  // Adds a section to a member's data export; see `PluginManifest.memberDataExport`.
-  memberDataExport: Type.Optional(Type.Boolean()),
-  entrypoints: Type.Optional(Type.Object({
-    server: Type.Optional(Type.String({ pattern: SAFE_ASSET_PATH_PATTERN.source })),
-    editor: Type.Optional(Type.String({ pattern: SAFE_ASSET_PATH_PATTERN.source })),
-    admin: Type.Optional(Type.String({ pattern: SAFE_ASSET_PATH_PATTERN.source })),
-    modules: Type.Optional(Type.String({ pattern: SAFE_ASSET_PATH_PATTERN.source })),
-  })),
-  // Published-page tags and third-party origins: see `./manifestFrontend`.
-  frontend: Type.Optional(frontendSchema),
-  // Email templates the plugin can send: see `./manifestMail`.
-  mail: Type.Optional(mailSchema),
-  assetBasePath: Type.Optional(Type.String({ pattern: ASSET_BASE_PATH_PATTERN.source })),
-  resources: Type.Array(resourceSchema, { maxItems: 20, default: [] }),
-  adminPages: Type.Array(adminPageSchema, { maxItems: 20, default: [] }),
-  pack: Type.Optional(Type.Object({
-    path: Type.String({ pattern: SAFE_ASSET_PATH_PATTERN.source }),
-  })),
-  settings: Type.Optional(Type.Array(settingDefinitionSchema, { maxItems: 50 })),
-})
-
-type ManifestRaw = Static<typeof PluginManifestSchema>
 
 /**
  * Convert a raw TypeBox pattern-validation error into a human-readable
@@ -274,10 +59,21 @@ function friendlyManifestError(message: string, path: string): string {
   return message
 }
 
+/**
+ * Validate a manifest and return it. Accepts `plugin.json` as a build wrote
+ * it and the manifest of an installed plugin (the same, plus host-stamped
+ * fields). Keys the schema does not know are left out of the result, except
+ * inside the few objects that reject them outright.
+ *
+ * The result is the validated value itself, with two things filled in: each
+ * admin page's `route`, and `pins: []` on a map page that declares none.
+ * Nothing is copied field by field, so a field added to the schema is
+ * carried through without a change here.
+ */
 export function parsePluginManifest(input: unknown): PluginManifest {
-  let data: ManifestRaw
+  let data: PluginManifest
   try {
-    data = Value.Parse(PluginManifestSchema, input) as ManifestRaw
+    data = Value.Parse(PluginManifestSchema, input)
   } catch {
     const errors = [...compiled(PluginManifestSchema).Errors(input)]
     const first = errors[0]
@@ -376,7 +172,7 @@ export function parsePluginManifest(input: unknown): PluginManifest {
   }
 
   const duplicateResources = new Set<string>()
-  const resources: PluginResource[] = data.resources.map((resource) => {
+  for (const resource of data.resources) {
     if (duplicateResources.has(resource.id)) {
       throw new Error(`Invalid plugin manifest: duplicate resource "${resource.id}"`)
     }
@@ -405,9 +201,7 @@ export function parsePluginManifest(input: unknown): PluginManifest {
         )
       }
     }
-
-    return resource as PluginResource
-  })
+  }
 
   // Admin pages mount in the CMS sidebar — that surface is gated by the
   // `admin.navigation` permission. A manifest declaring pages without the
@@ -421,7 +215,7 @@ export function parsePluginManifest(input: unknown): PluginManifest {
   }
 
   const duplicatePages = new Set<string>()
-  const adminPages: PluginAdminPage[] = data.adminPages.map((page) => {
+  for (const page of data.adminPages) {
     if (duplicatePages.has(page.id)) {
       throw new Error(`Invalid plugin manifest: duplicate admin page "${page.id}"`)
     }
@@ -456,21 +250,13 @@ export function parsePluginManifest(input: unknown): PluginManifest {
       }
     }
 
-    // Normalise the content: apply the pins default for map pages explicitly,
-    // since TypeBox union defaults are not reliably applied within union variants.
-    const content: PluginPageContent = page.content.kind === 'map'
-      ? { ...page.content, pins: page.content.pins ?? [] }
-      : page.content as PluginPageContent
-
-    return {
-      id: page.id,
-      title: page.title,
-      navLabel: page.navLabel,
-      icon: page.icon,
-      route: pluginAdminPageRoute(data.id, page.id),
-      content,
-    }
-  })
+    // The route is the host's to decide: derived from the plugin id and the
+    // page id, whatever the input carried.
+    page.route = pluginAdminPageRoute(data.id, page.id)
+    // TypeBox does not reliably apply a default inside a union variant, so
+    // the map page's `pins` default is applied here.
+    if (page.content.kind === 'map') page.content.pins ??= []
+  }
 
   // Frontend asset coherence — `frontend.assets[]` requires the
   // `frontend.assets` permission. Allowing the array without the permission
@@ -564,41 +350,7 @@ export function parsePluginManifest(input: unknown): PluginManifest {
     }
   }
 
-  return {
-    id: data.id,
-    name: data.name,
-    version: data.version,
-    apiVersion: data.apiVersion,
-    description: data.description,
-    permissions: data.permissions as PluginPermission[],
-    grantedPermissions: data.grantedPermissions as PluginPermission[] | undefined,
-    // Per-host outbound-fetch allowlist — required for the `network.outbound`
-    // permission to work. Dropping this field would silently turn every gated
-    // fetch into a "host not in allowlist" 403 even with the permission granted.
-    networkAllowedHosts: data.networkAllowedHosts ? [...data.networkAllowedHosts] : undefined,
-    // Per-table allowlist for the `api.cms.content.*` surface — required
-    // when any `cms.content.*` permission is granted (coherence checked above).
-    appScopes: data.appScopes ? data.appScopes.map((scope) => ({ name: scope.name, description: scope.description })) : undefined,
-    memberDataExport: data.memberDataExport,
-    contentAccess: data.contentAccess
-      ? data.contentAccess.map((entry) => ({ table: entry.table, modes: [...entry.modes] }))
-      : undefined,
-    entrypoints: data.entrypoints,
-    assetBasePath: data.assetBasePath,
-    resources,
-    adminPages,
-    pack: data.pack,
-    frontend: data.frontend ? frontendDeclarations(data.frontend) : undefined,
-    mail: data.mail ? mailDeclarations(data.mail) : undefined,
-    settings: data.settings,
-    author: data.author,
-    license: data.license,
-    updatePublicKey: data.updatePublicKey,
-    homepage: data.homepage,
-    repository: data.repository,
-    keywords: data.keywords ? [...data.keywords] : undefined,
-    icon: data.icon,
-  }
+  return data
 }
 
 export function missingPluginPermissionGrants(

@@ -6,7 +6,7 @@ The published output has **no framework runtime**, **no client-side hydration of
 
 ---
 
-Published module scripts are minified by `server/publish/runtime/bundleScripts.ts`. Canvas bundles remain readable with inline source maps; classic scripts retain their original bytes.
+Published module scripts are minified by `server/publish/runtime/bundleScripts.ts`. Canvas bundles remain readable with inline source maps; classic scripts retain their original bytes. The runtime manifest carries an external classic script’s imported `defer` flag into its published HTML tag.
 
 ## TL;DR
 
@@ -64,6 +64,7 @@ src/core/publisher/
 ├── responsiveBackground.ts         — rewrite media-library background-image url(...) values to optimized image-set(...) ladders
 ├── cssCollector.ts                 — CssCollector + collectClassCSS + sanitizeModuleCSS
 ├── reset.ts                        — PUBLISHER_RESET_CSS (cross-browser baseline)
+├── baselineLayers.ts               — cascade layers for the reset and framework tokens (PUBLISHER_LAYERED_RESET_CSS, inFrameworkLayer)
 ├── frameworkCss.ts                 — site framework CSS (spacing scale, typography)
 ├── userStylesheets.ts              — site-level user stylesheets
 ├── siteCssBundle.ts                — hash-named bundle composition (reset + framework + style)
@@ -235,12 +236,35 @@ cascade order. Source order resolves specificity ties: user CSS wins over the
 class registry, which wins over framework, which wins over reset.
 
 ```text
-reset-<hash>.css       = PUBLISHER_RESET_CSS                       ← reset.ts (cross-browser baseline)
+reset-<hash>.css       = PUBLISHER_LAYERED_RESET_CSS               ← baselineLayers.ts (layer order + reset.ts in its layer)
 framework-<hash>.css   = buildSiteFrameworkCss(site)               ← frameworkCss.ts (root font size when opted in, spacing, typography, …)
                        + collectModuleCSS(via CssCollector)        ← deduped per-moduleId CSS
 style-<hash>.css       = collectClassCSS(site, registry)           ← user-defined StyleRule entries, incl. raw @keyframes
 userStyles-<hash>.css  = collectUserStylesheetCss(site, page)      ← author stylesheets, scoped to this page
 ```
+
+**Cascade layers.** Unlayered CSS beats every cascade layer, whatever the
+specificity or order. A stylesheet that keeps all its rules in layers (every
+Tailwind v4 build) would therefore lose to an unlayered baseline and do
+nothing. So the CSS nobody chose goes in two named layers
+(`baselineLayers.ts`), declared first on the page so they sit below any layer
+a stylesheet declares later:
+
+| CSS | Layer |
+|---|---|
+| Publisher reset | `instatic-reset` |
+| `@font-face` rules and framework `:root` tokens | `instatic-framework` |
+| Framework utility classes, module CSS, the class registry | unlayered |
+| Site stylesheets (`userStyles`) | as written: their own layers, or unlayered |
+
+What an author put on the page stays unlayered and keeps beating layered
+imported CSS: a utility class was applied to a node by hand, and a placed
+module needs its structural rules to hold against an imported
+`img { height: auto }`. A token with the same name in a layered stylesheet
+(`--primary`) wins over the framework's, so a utility that reads the token
+shows the stylesheet's value. The inline path of `publishPage` and the editor
+canvas (`canvasClassCss.ts`) build from the same helpers, so all three rank
+CSS identically.
 
 `styleRuleTreeShake.ts` computes the site-wide used class-id set once across
 page and Visual Component trees, plus every class rule whose name appears
@@ -263,7 +287,10 @@ Media-library background images are optimized in the same publish pass as
 `<img srcset>`. `mediaPrefetch.ts` collects `/uploads/...` URLs from
 image/media module props, literal Visual Component param overrides bound to image/media props, node `inlineStyles.backgroundImage`, and StyleRule
 `backgroundImage` values (including breakpoint/context overrides), then
-batch-fetches their media rows. During CSS emission,
+batch-fetches their media rows. The hole and loop fragment endpoints run the
+same prefetch for their own subtree (`rootNodeId`), with the route's entry
+stack and the fragment's loop items, so an image inside a lazily fetched
+fragment keeps its srcset, alt text and intrinsic size. During CSS emission,
 `responsiveBackground.ts` rewrites each matched `url('/uploads/original.png')`
 to two `background-image` declarations: an optimized variant URL fallback and
 an `image-set(...)` ladder built only from `media_assets.variants_json`. The
@@ -451,7 +478,8 @@ Plugins inject at four anchors. The order matters — see [docs/features/plugin-
 
 The CSP is modelled as **data**, not a string assembled with regex. `src/core/publisher/cspPlan.ts` owns one `CspPlan` (`Map<directive, Set<source>>`) and the deterministic `serializeCsp` (directives sorted by name, sources sorted within each directive). Every stage contributes to the same plan:
 
-- `createBaseCspPlan` (in `render.ts`) emits the base policy: `default-src 'self'`, restricted `script-src` (`'none'` → `'self'` + importmap `sha256` once any script tag is present), `style-src 'self' 'unsafe-inline'`, `img-src 'self' data: https:`, `media-src 'self' data: https:`, `frame-src 'none'`, and `worker-src` (`'none'` → `'self' blob:`).
+- `createBaseCspPlan` (in `render.ts`) emits the base policy: `default-src 'self'`, restricted `script-src` (`'none'` → `'self'` + importmap `sha256` once any script tag is present), `style-src 'self' 'unsafe-inline'`, `img-src 'self' data: https:`, `media-src 'self' data: https:`, `font-src 'self' data: https:`, `frame-src 'none'`, and `worker-src` (`'none'` → `'self' blob:`).
+  - `font-src` mirrors `img-src` for the same reason, and because third-party CSS routinely inlines icon fonts as `data:` URLs: without it they fall back to `default-src 'self'` and text silently renders in the fallback family.
   - `media-src` deliberately mirrors `img-src`. Both govern passive references that execute nothing, so allowing a remote image while blocking a remote `<video>` would be an arbitrary line. It has to be stated explicitly: an unset `media-src` falls back to `default-src 'self'`, and the only symptom is a video that silently never loads.
 - The server injection pipeline (`server/publish/frontendInjections.ts`) merges plugin `frontend.assets[]` relaxations + elected media-adapter origins into the plan in **one** pass via `rewriteCspMeta` — no second regex pass, no per-directive `RegExp`. Every relaxation is a union (`addCspSources`): a plugin script adds `'self'` to `script-src` and never drops the importmap hash; an executed inline plugin script adds its own `sha256` and nothing else. `'unsafe-inline'` is never added to `script-src`: a policy that carries a hash ignores it, so inline event handlers and undeclared inline scripts do not run on a published page. A plugin that can run code in the visitor's browser (a declared asset or origin, or a canvas module pack) adds its `networkAllowedHosts` to `connect-src` whether or not it ships a tag. Plugin-declared `frontend.origins` add `https://<host>` sources to `script-src` (`scripts`) and `frame-src` (`frames`). `frame-src` leaves `'none'` two ways: a module's `cspSources` at render time (the video module's embeds) and these plugin origins. See [plugin-system.md](plugin-system.md) → "Third-party origins".
 - The module-JS injector (`injectModuleScripts` in `server/publish/moduleJsBundle.ts`) merges `script-src 'self'` through the same `rewriteCspMeta` helper — only when at least one `/_instatic/module-js/<moduleId>.js` script tag was injected.
@@ -480,13 +508,13 @@ Because `serializeCsp` sorts, the same plugins + adapters always emit a **byte-i
 | `server/publish/renderCache.ts`                 | In-memory LRU keyed by `(urlPath, canonicalQuery)`, entries versioned. `getOrRender` (single-flight). Reads the version from `publishState`; version captured at render start — a publish landing mid-render discards the result rather than caching stale HTML. Layer B. |
 | `server/publish/publishState.ts`                | Publish-time process state: `publishVersion` (`bumpPublishVersion`/`getPublishVersion`), `withPublishLock` (ISS-038 publish serializer), and `createVersionedSingleFlight` — the generalized version-keyed single-flight memo the hole endpoint reuses. Repositories import the version + lock from here (not from the cache). |
 | `server/publish/holeRuntime.ts`                 | Exports `runInstaticHoleRuntime` (the TypeScript source of the Layer C runtime) and `HOLE_RUNTIME_JS` (IIFE-serialized string, ~1.1 KB, served to browsers). Tests call `runInstaticHoleRuntime()` directly to avoid dynamic eval. |
-| `server/publish/publicRenderer.ts`              | `renderPublishedSnapshot`, `renderPublishedDataRowTemplate` — thin wrappers (resolve + compose the template chain, seed the context) over one shared `renderMergedTemplate` (CSS bundle + loop/media prefetch + `publishPage` + publish-version stamping). The entry path also passes the row's `readEntrySeoOverride(...)` through as `documentMeta`. |
+| `server/publish/publicRenderer.ts`              | `renderPublishedSnapshot`, `renderPublishedDataRowTemplate` — thin wrappers (resolve + compose the template chain, seed the context) over one shared `renderMergedTemplate` (CSS bundle + loop/media prefetch + `publishPage` + publish-version stamping). Each wrapper also reports the render's canonical public `path` (page: `pageArtefactUrlPath(slug)`; entry: `publicDataPath(routeBase, slug)`; 404: `/404`), percent-encoded and independent of the request URL, which the pipeline hands to `publish.html` filters. The entry path also passes the row's `readEntrySeoOverride(...)` through as `documentMeta`. |
 | `server/publish/publishedHtmlPipeline.ts`       | Post-process: DOMPurify the final HTML, run plugin `publish.html` filter, splice in declarative tags from plugin manifests, inject runtime assets. Runs at publish time only — never per-request. |
 | `server/publish/siteCssBundle.ts`               | Hash the four CSS strings, write `uploads/css/...` files. The framework bundle's module-CSS half comes from the shared walk in `siteModuleAssets.ts`. |
 | `server/publish/siteModuleAssets.ts`            | `collectSiteModuleAssets` — the one full-site render walk whose accumulators feed BOTH the framework CSS bundle (`cssMap`) and the published module-JS map (`jsMap`). |
 | `server/publish/moduleJsBundle.ts`              | Module-JS channel: `buildSiteModuleJsMap` (fresh), `buildPublishedSiteModuleJsMap` (memoised per publishVersion + site, invalidated by `bumpPublishVersion()`), `resolveModuleScripts` (a page's candidate ids → the scripts it loads, each with its body's content hash), and `injectModuleScripts` (per-page `<script defer>` tags + CSP `script-src 'self'` relaxation). |
 | `server/publish/assetVersion.ts`                | `assetContentVersion(body)`: the short SHA-256 stamped as `?v=` on module-JS, hole-runtime and loop-runtime script tags, so a script URL is a content address that survives restarts. `serveVersionedScript(req, url, { body, version })`: the one response rule the three routes share (1 h public cache only when `?v=` names the body, `no-cache` otherwise, `ETag` and `304` on both). |
-| `server/publish/republish.ts`                   | Bulk re-publish on settings change (touches every page).            |
+| `server/publish/republish.ts`                   | `republishAllPages` (plugin API `cms.content.republishAll`): re-renders every directly routable published page through `applyPublishedHtmlPipeline` so plugin hooks and filters fire, discarding the HTML. Skips template documents (no standalone public path). |
 | `server/publish/publishScheduler.ts`            | Scheduled publish jobs (cron-style).                                |
 | `server/publish/frontendInjections.ts`          | Compute plugin `<script>`/`<link>`/`<meta>` tags, preserve per-kind manifest attributes, protect host-owned attributes, and derive CSP entries. |
 | `server/publish/mediaPresentation.ts`           | Materialize media paths (originals + responsive variants) for publisher consumers. |
@@ -514,7 +542,7 @@ applyPublishedHtmlPipeline(renderedOutput, db)
     ├─→ Splice in declarative tags from plugin manifests' `frontend.assets[]`
     ├─→ Stamp form page tokens onto CMS-native <form> tags (`stampFormPageTokens`)
     ├─→ Inject per-module published JS: one `<script src="/_instatic/module-js/<id>.js?v=<contentHash>" defer data-instatic-module-js="<id>">` per moduleId in the page's injection set (render-emitted ∪ hole-subtree ∩ site jsMap), sorted; CSP script-src → 'self' iff ≥ 1 tag
-    ├─→ Run `publish.html` filters in registration order (plugins transform the HTML string)
+    ├─→ Run `publish.html` filters in registration order with `{ siteId, pageId, slug, path }` (plugins transform the HTML string)
     ├─→ Emit `publish.after` hook
     └─→ Return final HTML
 ```
@@ -541,7 +569,8 @@ publishDraftSite (server/publish/publishSite.ts)
     ├─→ short transaction: write the SiteDocument ONCE into site_snapshots
     │     (content hash stamped for the publish-status check); each page's
     │     data_row_versions row references it via site_snapshot_id + carries
-    │     its runtime_assets_json
+    │     its runtime_assets_json; the page's tree goes to page_trees once per
+    │     distinct content (page_tree_hash)
     ├─→ flip data_rows.status = 'published', set active_version_id
     │
     ├─→ Layer A bake — the 404 page (when a notFound template exists):
@@ -621,13 +650,13 @@ tryServePublicRoute (server/router.ts)
 ```
 
 The visitor-facing artefacts are:
-1. **Disk files in the active slot** (`uploads/published/current/<route>.html`) — every route, as a complete document or a hole shell. Final HTML, post-filter, frontend assets baked in. Rebuilt on each full publish; a row publish rewrites the row's own file and removes the files that loop over its table.
+1. **Disk files in the active slot** (`uploads/published/current/<route>.html`) — every route, as a complete document or a hole shell. A route has one file whatever form its URL takes: `/about` and `/about/` both read `about.html`, and the only `index.html` is the site root. Final HTML, post-filter, frontend assets baked in. Rebuilt on each full publish; a row publish rewrites the row's own file and removes the files that loop over its table.
 2. **In-memory LRU entries** — for requests Layer A does not answer: loop pagination, a route whose bake failed, and a route removed from the slot because a table it loops over changed. Filled lazily, evicted on every publish.
 3. **`<instatic-hole>` fragment responses** at `/_instatic/hole/<nodeId>?v=<snapshotHash>&u=<page-url>` — for dynamic nodes inside otherwise-cacheable pages. Fetched lazily by the IntersectionObserver runtime; shared responses are cached in Layer B, while per-visitor holes bypass it and are sent `Cache-Control: private, no-store`. A hole is per-visitor when any list in its subtree uses a `perVisitor` source, including a list nested in another list's item or inside a Visual Component (`subtreeHasPerVisitorSource`). Each source gets its own request (`server/publish/loopSourceRequest.ts`, shared with the `/_instatic/loop/<id>` paging endpoint): only a per-visitor source is given the cookies and the signed-in member (`ctx.request.member`); a shared render never carries either.
 
 Both fragment endpoints render from the **composed** tree the visitor was served, never from a raw page. `composedRouteForPath` (`server/publish/composedRoute.ts`) resolves the caller's page URL (`u` for a hole, `pagePath` for a list page) the way the public router does: a page at the slug spliced into its layout chain, else a published entry in its entry templates (seeding `currentEntry` with the entry), else the 404 page. The node is looked up there under the id the page carried: page content under a layout is prefixed by composition (`c0_<id>`), and a layout element that holds the outlet (a show-when box, an element with a `route.query.*` token) is rendered with the page content inside it. A node that is not in the tree of the route the URL names is a 404. The fragment's access rules are the routed page's (or the entry table's) plus those indexed for the path. The infinite-list endpoint seeds its iterations with the same entry stack, so `parentEntry` resolves as it does in the page.
 
-The published `SiteDocument` is stored once per publish in `site_snapshots` and referenced by `data_row_versions.site_snapshot_id`; the `PublishedPageSnapshot` reassembled from that join remains the canonical audit record — all three layers derive from it. At request time it is memoised per publish version (`server/publish/publishedSnapshotCache.ts`, shared by the public router's row resolution, and as `getPublishedSiteForVersion` (site + fingerprint) by the hole and loop endpoints), and `renderPublicResolution` serves a warm Layer B entry *before* any route resolution — a cache hit does zero DB work.
+The published `SiteDocument` is stored once per publish in `site_snapshots` and referenced by `data_row_versions.site_snapshot_id`; the `PublishedPageSnapshot` reassembled from that join remains the canonical audit record — all three layers derive from it. Snapshots no active page version references are pruned in the same publish transaction, so the table holds one site document per distinct active publish. At request time it is memoised per publish version (`server/publish/publishedSnapshotCache.ts`, shared by the public router's row resolution, and as `getPublishedSiteForVersion` (site + fingerprint) by the hole and loop endpoints), and `renderPublicResolution` serves a warm Layer B entry *before* any route resolution — a cache hit does zero DB work.
 
 ---
 

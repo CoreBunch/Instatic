@@ -11,6 +11,7 @@ import { cn } from '@ui/cn'
 import { CloudUploadSolidIcon } from 'pixel-art-icons/icons/cloud-upload-solid'
 import { ChevronRightIcon } from 'pixel-art-icons/icons/chevron-right'
 import { usePublishLineupStats } from '../hooks/useDashboardStats'
+import { WidgetLoadError, WidgetRetry } from './WidgetLoadError'
 import styles from './widgets.module.css'
 
 const BADGE_CLASS = {
@@ -56,7 +57,7 @@ function editorPath(row: PublishLineupRow, canOpenSite: boolean): string {
 }
 
 export function PublishLineupWidget({ span, editing }: DashboardWidgetRendererProps) {
-  const { data: stats, refresh } = usePublishLineupStats()
+  const { data: stats, loading, error, refresh } = usePublishLineupStats()
   const rows = stats?.rows
   const user = useAuthenticatedAdminUser()
   const canOpenSite = canAccessWorkspace(user, 'site')
@@ -89,10 +90,12 @@ export function PublishLineupWidget({ span, editing }: DashboardWidgetRendererPr
       tint="sky"
       span={span}
       editing={editing}
-      loading={!rows}
+      loading={loading}
+      action={<WidgetRetry error={error} editing={editing} onRetry={refresh} />}
     >
+      <WidgetLoadError message={error} />
       {rows?.length === 0 && (
-        <p className={cn(styles.feedTime, styles.feedEmpty)}>No scheduled, published, or draft entries yet.</p>
+        <p className={styles.widgetHint}>No scheduled, published or draft entries yet.</p>
       )}
       {rows && rows.length > 0 && (
         <ul className={styles.lineupList}>
@@ -100,7 +103,7 @@ export function PublishLineupWidget({ span, editing }: DashboardWidgetRendererPr
             const at = Date.parse(row.at ?? '')
             const badge = row.status === 'scheduled' && at <= now ? 'overdue' : row.status
             const path = editorPath(row, canOpenSite)
-            const label = row.path ?? (row.slug || 'Untitled entry')
+            const label = row.path === '/' ? 'Home' : row.path ?? (row.slug || 'Untitled entry')
             const details = (
               <>
                 <span className={styles.lineupName}>

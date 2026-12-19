@@ -1,3 +1,4 @@
+import { EXTENSION_FOR_MIME } from '../../media/fileTypes'
 /**
  * Media library endpoints — capabilities split per-operation.
  *
@@ -64,7 +65,6 @@ import { Type } from '@core/utils/typeboxHelpers'
 import { CMS_API_PREFIX } from './shared'
 import { runRouteTable, type Route, type RouteParams } from './routeTable'
 import {
-  EXTENSION_FOR_MIME,
   MAX_MEDIA_BYTES,
   acceptReplacementMedia,
   acceptUploadedMedia,
@@ -230,7 +230,7 @@ async function handleReplaceMedia(
     uploadedByUserId: user.id,
     oversizedMessage: 'File exceeds the 50 MB hard limit',
     unsupportedMessage: 'Only JPEG, PNG, GIF, WebP, SVG, MP4, WebM, and web font (WOFF, WOFF2, TTF, OTF) files can be uploaded',
-  })
+  }, 'reject')
   if (result instanceof Response) return result
   return jsonResponse({ asset: result })
 }

@@ -40,6 +40,14 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   // only the two fields already rendered on every published page (site
   // name + favicon URL).
   ['setup.ts', 'Public bootstrap + site identity — gates aren\'t applicable.'],
+  // Password reset is for someone who cannot sign in, so it cannot ask for a
+  // session. Its protection is the emailed single-use token, per-address
+  // rate limits, and an answer that never says whether an email has an account.
+  ['passwordReset.ts', 'Unauthenticated by design: emailed token + rate limits are the gate.'],
+  // Accepting an admin invitation is for someone who has no account yet. Its
+  // protection is the single-use token from the invitation link and a per-IP
+  // rate limit. Issuing an invitation (`userInvitations.ts`) is gated.
+  ['userInvitationAccept.ts', 'Unauthenticated by design: invitation token + rate limit are the gate.'],
   // Dispatcher / index — composes the per-resource handlers and runs
   // the CSRF Origin check. Per-handler files apply the actual auth gates.
   ['index.ts', 'Top-level dispatcher; per-handler files own the auth gates.'],
@@ -88,15 +96,17 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   ['plugins/events.ts', 'Parent dispatcher (plugins/index.ts) gates all routes here.'],
   ['plugins/pack.ts', 'Parent dispatcher (plugins/index.ts) gates all routes here.'],
   ['plugins/shared.ts', 'Shared plugin helpers (payload builders, audit envelopes); no handlers.'],
+  ['plugins/storeManifest.ts', 'The transaction that writes a plugin row, called by install.ts; no handlers.'],
   // Data sub-handlers — meta and search use the access helpers (which
   // wrap requireCapability inside data/access.ts); rows.ts and preview.ts
   // do too. The regex doesn't pick up the indirection through helpers,
   // but the gates are present.
   ['data/meta.ts', 'Uses requireDataAccess (access helper that wraps requireCapability).'],
   ['data/search.ts', 'Uses requireDataAccess (access helper that wraps requireCapability).'],
+  ['data/attachments.ts', 'Uses requireDataAccess and resolveRowAccess to enforce data capability, table visibility and row read access.'],
   ['data/rows.ts', 'Uses requireData* helpers from data/access.ts (which call requireCapability).'],
   ['data/preview.ts', 'Uses requireDataAccess helper that wraps requireCapability.'],
-  ['data/schemas.ts', 'TypeBox schema definitions; no handlers.'],
+  ['data/schemas.ts', 'TypeBox schema definitions and publish-date validation; no handlers.'],
   ['data/index.ts', 'Sub-dispatcher; delegates to per-resource handlers that gate.'],
   // Dashboard sub-handlers — the dispatcher at dashboard/index.ts maps each
   // widget segment to its reader + capability and runs the gate before

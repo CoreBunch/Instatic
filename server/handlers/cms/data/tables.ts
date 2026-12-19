@@ -41,7 +41,7 @@ import {
   listDataRows,
 } from '../../../repositories/data'
 import { normalizeDataTableFields } from '@core/data/fields'
-import { slugForTable } from '@core/data/cells'
+import { settleRowSlug } from '@core/data/cells'
 import { slugFromTitle } from '@core/utils/slug'
 import { fetchPublishedDataRowItems } from '@core/loops/sources/dataRows'
 import { parseCellFilter } from '@core/loops/cellFilter'
@@ -64,7 +64,9 @@ import {
 import {
   canManageTable,
   canReadTable,
-  hasContentRowAccess,
+  canSeeTableSchema,
+  seesOnlyOwnRows,
+  loadReadableTable,
   rowVisibilityFor,
 } from '../../../auth/dataAccess'
 import {
@@ -163,11 +165,6 @@ async function recordTableAuditEvent(
  * Mutations stay strict (`data.custom.tables.manage` — creation is always a
  * custom table).
  */
-async function requireAnyRead(req: Request, db: DbClient): Promise<AuthUser | Response> {
-  const tablesRead = await requireDataTablesRead(req, db)
-  if (!(tablesRead instanceof Response)) return tablesRead
-  return requireDataAccess(req, db)
-}
 
 async function handleTablesCollection(
   req: Request,
@@ -179,7 +176,7 @@ async function handleTablesCollection(
   // exist). POST = create a CUSTOM table (`data.custom.tables.manage` + step-up
   // — creating a table changes the public route surface of the site).
   const user = req.method === 'GET'
-    ? await requireAnyRead(req, db)
+    ? await requireDataAccess(req, db)
     : await requireCustomTablesManager(req, db)
   if (user instanceof Response) return user
 
@@ -199,9 +196,7 @@ async function handleTablesCollection(
     // Per-family visibility: a custom-only persona (e.g. "client") never sees
     // the system tables. Content-row callers (loop/template pickers) keep the
     // full list so they can choose any table as a loop source.
-    if (!hasContentRowAccess(user)) {
-      tables = tables.filter((t) => canReadTable(user, t))
-    }
+    tables = tables.filter((t) => canSeeTableSchema(user, t))
 
     if (query) {
       tables = tables.filter(
@@ -257,13 +252,13 @@ async function handleTableItem(
 ): Promise<Response> {
   // GET = schema read (Data workspace OR loop pickers in site editor).
   if (req.method === 'GET') {
-    const user = await requireAnyRead(req, db)
+    const user = await requireDataAccess(req, db)
     if (user instanceof Response) return user
     const table = await getDataTable(db, scope, tableId)
     if (!table) return jsonResponse({ error: 'Table not found' }, { status: 404 })
     // A custom-only persona must not read a system table by id. Content-row
     // callers (loop pickers) may still resolve any table.
-    if (!canReadTable(user, table) && !hasContentRowAccess(user)) {
+    if (!canSeeTableSchema(user, table)) {
       return jsonResponse({ error: 'Table not found' }, { status: 404 })
     }
     return jsonResponse({ table })
@@ -375,13 +370,13 @@ async function handleTableRows(
     : await requireDataAccess(req, db)
   if (user instanceof Response) return user
 
-  const table = await getDataTable(db, scope, tableId)
+  // A broad content.* capability satisfies the floor above, but listing a
+  // table's rows or creating one in it still needs that table family's read
+  // capability (GHSA-x69h for the read; the create needs it just the same).
+  const table = await loadReadableTable(db, scope, tableId, user)
   if (!table) return jsonResponse({ error: 'Table not found' }, { status: 404 })
 
   if (req.method === 'GET') {
-    // A broad content.* capability satisfies requireDataAccess, but reading a
-    // system table's rows still needs data.system.tables.read (GHSA-x69h).
-    if (!canReadTable(user, table)) return jsonResponse({ error: 'Table not found' }, { status: 404 })
     return jsonResponse({ rows: await listDataRows(db, scope, tableId, rowVisibilityFor(user)) })
   }
 
@@ -407,8 +402,14 @@ async function handleTableRows(
       actor: { kind: 'user', userId: user.id },
     })
     // Head settings on a new page need the same right as changing them later.
-    cells = newPageStructuralCells(tableId, cells, userHasCapability(user, 'site.structure.edit'))
-    let slug = slugForTable(table, cells)
+    // The slug is normalised once and stored as that one value in both the
+    // `slug` column and the `slug` cell.
+    const settled = settleRowSlug(
+      table,
+      newPageStructuralCells(tableId, cells, userHasCapability(user, 'site.structure.edit')),
+    )
+    cells = settled.cells
+    let slug = settled.slug
 
     // A slug collision is an ordinary, recoverable authoring conflict, but the
     // unique index raises a driver error that would otherwise surface as an
@@ -462,8 +463,16 @@ async function handleTableLoopPreview(
   const user = await requireDataAccess(req, db)
   if (user instanceof Response) return user
 
-  const table = await getDataTable(db, scope, tableId)
-  if (!table) return jsonResponse({ error: 'Table not found' }, { status: 404 })
+  // The preview returns whole rows, so it rides the row routes' rules: the
+  // table family must be open to the caller, and where the rows are not the
+  // published ones (a `data` table, or drafts on a branch) the caller must be
+  // allowed to see every row, not just its own. The canvas falls back to
+  // sample items when this answers 404.
+  const table = await loadReadableTable(db, scope, tableId, user)
+  const showsUnpublishedRows = table?.kind === 'data' || !isMainScope(scope)
+  if (!table || (showsUnpublishedRows && seesOnlyOwnRows(user))) {
+    return jsonResponse({ error: 'Table not found' }, { status: 404 })
+  }
 
   const url = new URL(req.url)
   const orderBy = url.searchParams.get('orderBy') ?? 'publishedAt'

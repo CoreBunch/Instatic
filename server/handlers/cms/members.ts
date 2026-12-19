@@ -50,7 +50,8 @@ import {
   setMemberSuspended,
   signOutMemberEverywhere,
 } from '../../members/admin'
-import { memberLinkOrigin, memberMailAvailable } from '../../members/mail'
+import { memberMailAvailable } from '../../members/mail'
+import { mailLinkOrigin } from '../../mail/linkOrigin'
 import { createMemberApp, deleteMemberApp, findMemberApp, listMemberApps } from '../../members/apps/store'
 import { isAvailableMemberAppScope, listAvailableMemberAppScopes } from '../../members/apps/scopes'
 import { memberSettingsView } from '../../members/settingsView'
@@ -161,7 +162,7 @@ async function handleInvite(req: Request, db: DbClient): Promise<Response> {
     const stepUp = await requireStepUp(req, db, user)
     if (stepUp) return stepUp
   }
-  const linkOrigin = memberLinkOrigin(req)
+  const linkOrigin = mailLinkOrigin(req)
   if (!linkOrigin) {
     return jsonResponse(
       { error: 'The site does not know its public address, so it cannot make an invitation link. Set PUBLIC_ORIGIN on the server.' },

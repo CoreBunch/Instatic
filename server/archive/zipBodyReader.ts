@@ -28,6 +28,15 @@ export class ZipBodyReader {
     this.reader = reader
   }
 
+  /**
+   * Give the request body back once the archive is done with, read to the end
+   * or not, so the server can let the rest of the upload arrive before it
+   * replies (`discardRequestBody`).
+   */
+  release(): void {
+    this.reader.releaseLock()
+  }
+
   async readLocalHeader(): Promise<LocalHeader | null> {
     const signatureBytes = await this.readExact(4)
     if (!signatureBytes) return null

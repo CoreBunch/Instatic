@@ -123,6 +123,8 @@ Sources are **stateless** — they receive everything they need via the `ctx` ar
 
 Iterates rows in any `data_table`. The user picks the table in the Properties panel, and optionally one condition on a row's own cell — the difference between "the newest three" and "the three marked featured".
 
+**Table id.** `filters.tableId` is the table's logical id; the source addresses the stored row of the branch being rendered itself. An id that holds the branch separator (`:`) names no table and yields no items. An admin render made for a signed-in reader also passes `openTableIds`, the only tables that reader may read rows from; a table outside it yields no items unless it is in `publicTableIds`, whose published rows on main any visitor can open.
+
 **Filtering by a cell.** Three `filters` keys carry the condition: `cellField` (a field id from the selected table), `cellOperator`, and `cellValue`. The operator set is closed — `is`, `isNot`, `isTrue`, `isFalse`, `isSet`, `isEmpty` — and `parseCellFilter` in `src/core/loops/cellFilter.ts` returns `null` for anything absent or half-configured, so a loop mid-edit keeps listing everything rather than silently emptying.
 
 **Sorting by a cell.** `orderBy` also accepts `cell:<fieldId>`, read by `parseCellOrder`. Riding on `orderBy` rather than a separate prop means every caller that already threads it — the publisher, the canvas preview endpoint, imported `data-order-by` attributes — supports cell sorting without further plumbing. Number fields use numeric comparison in both dialects; missing, null and non-number values sort last in either direction. Other scalar fields compare as text, so ISO dates sort chronologically. Field metadata selects the comparison type: authors keep actual numbers in their cells rather than formatting values to influence ordering.
@@ -180,8 +182,17 @@ Projects loop
 ```
 
 The Properties panel offers collection fields from the current entry table:
-multi-media, multi-relation, and multi-select fields. Primitive items are
-available as `currentEntry.value`; object-array members are exposed by key.
+multi-media, multi-relation, multi-select, and repeater fields. Inside a loop
+over a repeater, it offers that repeater's own multi-value sub-fields instead.
+Primitive items are available as `currentEntry.value`; object-array members are
+exposed by key. Repeater items (`{ id, cells }`) expose their cells directly, so
+a block reads as `currentEntry.layout` and a loop nested inside the repeater loop
+can iterate the block's `images`. The whole item stays at `currentEntry.value`
+unless a sub-field is itself named `value`, and the cells stay readable as
+`currentEntry.cells.<subField>`. `id` and `index` always describe the item, so
+sub-fields with those names are read through `cells`. The binding picker does
+not list repeater sub-fields yet: type the token (`{currentEntry.layout}`) by
+hand. The picker's options come from `loopEntryFieldOptions.ts`.
 Media ids are resolved through the publisher's batched media prefetch and
 provide `currentEntry.src`, `url`, `path`, `altText`, `mimeType`, `width`, and
 `height`.
@@ -358,7 +369,7 @@ In the editor, `useLoopPreviewItems` (`src/admin/pages/site/canvas/useLoopPrevie
 
 | Source | Canvas path |
 |---|---|
-| `data.rows` | GETs `/data/tables/:id/loop-preview` — same projection as the publisher, and takes `cellField` / `cellOperator` / `cellValue` plus a `cell:<fieldId>` `orderBy` so the canvas shows the rows the published page will emit. On a site branch the preview reads the branch's draft rows (the branch has nothing published), mirroring `renderBranchPreview`. Falls back to synthetic items from the table's field definitions when no rows exist yet. |
+| `data.rows` | GETs `/data/tables/:id/loop-preview` — same projection as the publisher, and takes `cellField` / `cellOperator` / `cellValue` plus a `cell:<fieldId>` `orderBy` so the canvas shows the rows the published page will emit. On a site branch the preview reads the branch's draft rows (the branch has nothing published), mirroring `renderBranchPreview`. Falls back to synthetic items from the table's field definitions when no rows exist yet. The endpoint answers 404 for a table whose family the caller cannot open, and for raw rows (a `data` table, or drafts on a branch) when the caller is held to their own rows; the canvas then shows sample items. |
 | `site.pages` | Reads pages from the in-memory site document via `selectSitePagesLoopItems`. Applies `filterPagesForLoop` + `pageToLoopItem` imported from `@core/loops` — identical to the publisher path. |
 | `site.media` | Fetches via `listCmsMediaAssets()`, filters by MIME prefix, sorts + slices client-side. |
 | Plugin sources (`kind: 'remote'`) | POSTs `/loop-sources/preview`, which runs the plugin's `preview()` in its sandbox. `useRemoteLoopPreview` reads the shared answer from `remoteLoopPreviews.ts`, which asks once per source, filters and limit, debounces filter edits, never refreshes on a timer, and returns the loop's previous items while a new answer loads. |
@@ -396,6 +407,18 @@ Subscription granularity: the hook never subscribes to the whole `site` document
    optionally, its alt text to **Alt text**.
 6. Publish the site and a Project entry. Each project route renders only that
    project's gallery items, in the field's authored order.
+
+### Build case-study blocks from a repeater
+
+1. Add a Repeater field named `blocks` with a `layout` select and a multi-media
+   `images` sub-field.
+2. On the entry template, insert a Loop with Source **Current entry field** and
+   Field **Blocks**. Give its child container an HTML attribute
+   `data-layout="{currentEntry.layout}"`.
+3. Inside that container, insert a second Loop with Field **Images** and an
+   Image child bound to **Current entry field → Media source**.
+4. Style the grid from `[data-layout]` and `:has()` in a site stylesheet. Each
+   block renders only its own images.
 
 ### Build a loop with the AI agent
 
@@ -467,7 +490,7 @@ export function activate(api) {
 Plugin config:
 
 ```ts
-import { definePlugin, permissions } from '@instatic/plugin-sdk'
+import { definePlugin, permissions } from '@instatic-cms/plugin-sdk'
 
 export default definePlugin({
   id: 'acme.catalog',

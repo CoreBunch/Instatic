@@ -286,20 +286,20 @@ describe('importing table rules', () => {
 
   it('asks for the right to manage each limited table', async () => {
     const bundle = { ...(await currentBundle()), tableAccess: { guides: MEMBERS } }
-    const denied = await authorizeImportedTableAccess(request, t.db, user(['data.import']), bundle)
+    const denied = await authorizeImportedTableAccess(request, t.db, MAIN_SCOPE, user(['data.import']), bundle)
     expect(denied?.status).toBe(403)
-    const system = await authorizeImportedTableAccess(request, t.db, user(['data.import', 'data.custom.tables.manage']), { ...bundle, tableAccess: { posts: MEMBERS } })
+    const system = await authorizeImportedTableAccess(request, t.db, MAIN_SCOPE, user(['data.import', 'data.custom.tables.manage']), { ...bundle, tableAccess: { posts: MEMBERS } })
     expect(system?.status).toBe(403)
   })
 
   it('refuses a tag nobody can be granted, and asks nothing of a bundle without rules', async () => {
     const bundle = await currentBundle()
-    const reserved = await authorizeImportedTableAccess(request, t.db, user(['data.custom.tables.manage']), {
+    const reserved = await authorizeImportedTableAccess(request, t.db, MAIN_SCOPE, user(['data.custom.tables.manage']), {
       ...bundle,
       tableAccess: { guides: { level: 'tags', tags: ['instatic:x'], onDeny: 'login' } },
     })
     expect(reserved?.status).toBe(400)
-    expect(await authorizeImportedTableAccess(request, t.db, user([]), bundle)).toBeNull()
+    expect(await authorizeImportedTableAccess(request, t.db, MAIN_SCOPE, user([]), bundle)).toBeNull()
   })
 })
 
@@ -317,10 +317,10 @@ describe('the import endpoint and a bundle that limits a table', () => {
       const send = (cookie: string) =>
         harness.cms('/admin/api/cms/import?strategy=merge-add', { method: 'POST', cookie, json: bundle })
 
-      const importer = await harness.createRoleUser({ name: 'Importer', slug: 'importer', capabilities: ['data.import'] })
+      const importer = await harness.createRoleUser({ name: 'Importer', slug: 'importer', capabilities: ['data.import', 'data.system.tables.read', 'data.custom.tables.read'] })
       const refused = await send(importer.cookie)
       expect(refused.status).toBe(403)
-      expect(((await refused.json()) as { error: string }).error).toBe('Importing table access rules requires permission to manage those tables')
+      expect(((await refused.json()) as { error: string }).error).toBe('This bundle creates or changes tables, which requires permission to manage them')
 
       const manager = await harness.createRoleUser({
         name: 'Table manager', slug: 'table-manager', capabilities: ['data.import', 'data.custom.tables.manage'],

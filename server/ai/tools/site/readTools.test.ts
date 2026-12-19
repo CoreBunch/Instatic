@@ -41,7 +41,7 @@ describe('site read tools', () => {
     const result = await tool.handler({}, {
       db: harness.db,
       userId: 'owner',
-      capabilities: ['site.read'],
+      capabilities: ['site.read', 'data.system.tables.read', 'data.custom.tables.read'],
       scope: 'site',
       branch: MAIN_SCOPE,
       conversationId: 'test',

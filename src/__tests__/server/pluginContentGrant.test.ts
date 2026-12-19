@@ -210,3 +210,21 @@ describe('what a refusal gives away', () => {
     expect(updated.authorUserId ?? null).toBeNull()
   })
 })
+
+describe('the slug a plugin writes', () => {
+  it('is stored as one value: the slug cell holds what the slug column holds', async () => {
+    const created = (await ask('/create', { table: 'inbox', slug: 'mover-note' })).ok as { id: string; slug: string }
+    expect(created.slug).toBe('mover-note')
+    const afterCreate = await getDataRow(harness.db, MAIN_SCOPE, created.id)
+    expect({ slug: afterCreate!.slug, cell: afterCreate!.cells.slug }).toEqual({ slug: 'mover-note', cell: 'mover-note' })
+
+    // Clearing the cell does not take the entry off its address, so the cell keeps it too.
+    await ask('/update', { table: 'inbox', id: created.id, cells: JSON.stringify({ slug: '' }) })
+    const afterClear = await getDataRow(harness.db, MAIN_SCOPE, created.id)
+    expect({ slug: afterClear!.slug, cell: afterClear!.cells.slug }).toEqual({ slug: 'mover-note', cell: 'mover-note' })
+
+    await ask('/update', { table: 'inbox', id: created.id, cells: JSON.stringify({ slug: 'mover-note-2' }) })
+    const afterRename = await getDataRow(harness.db, MAIN_SCOPE, created.id)
+    expect({ slug: afterRename!.slug, cell: afterRename!.cells.slug }).toEqual({ slug: 'mover-note-2', cell: 'mover-note-2' })
+  })
+})

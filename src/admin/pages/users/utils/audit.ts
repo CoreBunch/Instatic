@@ -84,6 +84,10 @@ export function auditTitle(
       return email ? `Login rate limit hit for ${email}` : 'Login rate limit hit'
     case 'logout':
       return `${event.actorUserId ? (event.actorLabel ?? event.actorUserId) : 'User'} logged out`
+    case 'user.invite':
+      return `${targetUser} was invited`
+    case 'user.invite.accept':
+      return `${targetUser} accepted the invitation`
     case 'user.create':
       return `${targetUser} was created`
     case 'user.update':
@@ -94,6 +98,14 @@ export function auditTitle(
       return `${targetUser} was suspended`
     case 'password.change':
       return `Password changed for ${targetUser}`
+    case 'password.reset.request':
+      return `Password reset link requested for ${targetUser}`
+    case 'password.reset':
+      return `${targetUser} reset their password by email`
+    case 'password.reset.offline':
+      return event.metadata['mfaCleared'] === true
+        ? `Password of ${targetUser} was reset and two-factor sign-in turned off from the server command line`
+        : `Password of ${targetUser} was reset from the server command line`
     case 'role.create':
       return `${role ?? 'Role'} was created`
     case 'role.update':
@@ -122,6 +134,8 @@ export function auditTitle(
       return `Data row ${dataRow} was scheduled`
     case 'data.row.schedule.cancel':
       return `Data row ${dataRow} schedule was canceled`
+    case 'data.row.publishedAt':
+      return `Data row ${dataRow} publish date changed`
     case 'data.row.status':
       return `Data row ${dataRow} status changed`
     case 'data.row.move':

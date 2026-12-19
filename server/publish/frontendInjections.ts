@@ -269,7 +269,7 @@ function renderAsset(asset: FrontendAsset, plugin: InstalledPlugin): ResolvedTag
   if (asset.kind === 'script') {
     const url = isExternalFrontendScriptSrc(asset.src)
       ? declaredExternalScriptUrl(plugin, asset.src)
-      : resolveFrontendAssetUrl(plugin, asset.src)
+      : frontendAssetTagUrl(plugin, asset.src)
     if (!url) return null
     const strategy = asset.strategy ?? 'defer'
     const strategyAttrs = scriptStrategyAttrs(strategy)
@@ -295,7 +295,7 @@ function renderAsset(asset: FrontendAsset, plugin: InstalledPlugin): ResolvedTag
   }
 
   if (asset.kind === 'style') {
-    const url = resolveFrontendAssetUrl(plugin, asset.href)
+    const url = frontendAssetTagUrl(plugin, asset.href)
     if (!url) return null
     const extra = formatAttrs(asset.attrs, STYLESHEET_HOST_OWNED_ATTRS)
     const pluginAttr = ` data-plugin-id="${escapeAttr(plugin.manifest.id)}"`
@@ -466,6 +466,18 @@ export function resolveFrontendAssetUrl(plugin: InstalledPlugin, relativePath: s
   return `${base.replace(/\/+$/g, '')}/${relativePath.replace(/^\/+/g, '')}`
 }
 
+/**
+ * The URL a published tag uses for one of the plugin's own files: its path,
+ * plus `?v=<content version>` when the install recorded one. The version is
+ * what lets the upload route answer with a cacheable response; a plugin
+ * installed before versions were recorded keeps a bare, revalidated URL.
+ */
+function frontendAssetTagUrl(plugin: InstalledPlugin, relativePath: string): string | null {
+  const url = resolveFrontendAssetUrl(plugin, relativePath)
+  const version = plugin.manifest.assetVersions?.[relativePath.replace(/^\/+/g, '')]
+  return url && version ? `${url}?v=${version}` : url
+}
+
 function formatAttrs(
   attrs: Record<string, string> | undefined,
   hostOwnedAttrs: ReadonlySet<string> = NO_HOST_OWNED_ATTRS,
@@ -502,32 +514,34 @@ export function injectFrontendAssets(
 ): string {
   let next = html
 
-  // Splice tags at each anchor in document order.
+  // Splice tags at each anchor in document order. Each `replace` takes a
+  // function, so a `$` inside a tag (`'$' + price`) is inserted as written
+  // rather than read as a replacement pattern.
   if (injections.tags.head.length > 0) {
     const block = injections.tags.head.join('\n')
     // `head` means "as early as possible", which is right below the page's
     // policy: a `<meta>` policy does not govern what comes before it.
     next = insertAfterCspMeta(next, block)
       ?? (next.includes('<head>')
-        ? next.replace('<head>', `<head>\n${block}`)
+        ? next.replace('<head>', () => `<head>\n${block}`)
         : `${block}\n${next}`)
   }
   if (injections.tags['head-end'].length > 0) {
     const block = injections.tags['head-end'].join('\n')
     next = next.includes('</head>')
-      ? next.replace('</head>', `${block}\n</head>`)
+      ? next.replace('</head>', () => `${block}\n</head>`)
       : `${block}\n${next}`
   }
   if (injections.tags['body-start'].length > 0) {
     const block = injections.tags['body-start'].join('\n')
     next = /<body[^>]*>/i.test(next)
-      ? next.replace(/<body([^>]*)>/i, `<body$1>\n${block}`)
+      ? next.replace(/<body([^>]*)>/i, (_match, attrs: string) => `<body${attrs}>\n${block}`)
       : `${block}\n${next}`
   }
   if (injections.tags['body-end'].length > 0) {
     const block = injections.tags['body-end'].join('\n')
     next = next.includes('</body>')
-      ? next.replace('</body>', `${block}\n</body>`)
+      ? next.replace('</body>', () => `${block}\n</body>`)
       : `${next}\n${block}`
   }
 

@@ -43,7 +43,8 @@ import { getDataRowBySlug, listDataTables } from '../repositories/data'
 import { getDraftSiteDocument } from '../repositories/publish'
 import { buildPublishedSiteModuleJsMap, resolveModuleScripts } from './moduleJsBundle'
 import { applyPublishedHtmlPipeline } from './publishedHtmlPipeline'
-import { prefetchLoopData, publishedDataRowToEntryItem } from './loopPrefetch'
+import { draftLoopRowsFor, prefetchLoopData, publishedDataRowToEntryItem } from './loopPrefetch'
+import { loadReadableTable, seesOnlyOwnRows, type DataPrincipal } from '../auth/dataAccess'
 import { LOOP_RUNTIME_VERSION } from './loopRuntime'
 import { prefetchMediaAssets } from './mediaPrefetch'
 import { contentRouteFromPath, publicSlugFromPath } from './publicRouter'
@@ -149,16 +150,28 @@ async function resolvePreview(
 
 /**
  * Bundle the page's runtime scripts, reusing a build whose inputs are
- * unchanged. The build id hashes the site runtime config plus the page, so
- * editing a script on the branch mints a new build on the next view.
+ * unchanged. The build id hashes everything the bundle is made from: the
+ * site runtime config, the page, the dependency lock and manifest, and the
+ * source of every script file (any of them can be imported by an entry
+ * script). Editing a script on the branch mints a new build on the next
+ * view; editing a stylesheet or a doc does not.
  */
-async function buildPreviewRuntime(site: SiteDocument, page: Page) {
+export async function buildPreviewRuntime(site: SiteDocument, page: Page) {
   const runtime = normalizeSiteRuntimeConfig(site.runtime)
   const dependencyCache = Object.keys(runtime.dependencyLock.packages).length > 0
     ? await ensureRuntimeDependencyCache(runtime.dependencyLock)
     : undefined
+  const scriptSources = site.files
+    .filter((file) => file.type === 'script')
+    .map((file) => ({ id: file.id, path: file.path, content: file.content ?? null }))
   const buildId = createHash('sha256')
-    .update(canonicalJson({ runtime: site.runtime, page, lock: dependencyCache?.hash ?? null }))
+    .update(canonicalJson({
+      runtime: site.runtime,
+      page,
+      lock: dependencyCache?.hash ?? null,
+      packageJson: site.packageJson ?? null,
+      scriptSources,
+    }))
     .digest('hex')
     .slice(0, 24)
   const assetBasePath = previewAssetBasePath(buildId)
@@ -203,6 +216,8 @@ export async function renderBranchPreview(
   branchId: string,
   url: URL,
   audience: 'reviewer' | 'signed-out' = 'reviewer',
+  /** The signed-in admin the render is for; absent for a preview link, which shows the whole draft. */
+  reader?: DataPrincipal,
 ): Promise<Response | null> {
   const scope: BranchScope = { branchId }
   const [branch, site] = await Promise.all([getBranch(db, branchId), getDraftSiteDocument(db, scope)])
@@ -222,6 +237,14 @@ export async function renderBranchPreview(
     if (decision !== 'allow') return jsonResponse({ error: 'Member sign-in required for this branch route' }, { status: 403 })
     closed = closedContentFor(index, null)
   }
+  // Draft rows, of the entry and of every table the loops bind, follow what
+  // the reader may open. The entry is a draft row of this branch, so its own
+  // table decides, as it does for the row's data route.
+  if (reader && resolved.entryTableId) {
+    const entryTable = await loadReadableTable(db, scope, resolved.entryTableId, reader)
+    if (!entryTable || seesOnlyOwnRows(reader)) return null
+  }
+  const readerRows = reader ? await draftLoopRowsFor(db, scope, reader) : undefined
   const { runtimeAssets, runtimePackageImportmap } = await buildPreviewRuntime(site, scriptPage)
   // A preview is one uncached render with the request in hand, so
   // request-dependent nodes resolve inline instead of becoming holes that
@@ -238,7 +261,11 @@ export async function renderBranchPreview(
   }
   const loopData = await prefetchLoopData(merged, site, db, url, {
     branchId,
-    closed,
+    ...readerRows,
+    // The members-only pages of the branch's draft and of the published site both stay out.
+    closed: closed && readerRows?.closed
+      ? { tableIds: closed.tableIds, pageSlugs: new Set([...closed.pageSlugs, ...readerRows.closed.pageSlugs]) }
+      : (closed ?? readerRows?.closed),
     requestFor: (source) => sourceRequestFor(source, requestScope),
   })
   const mediaAssets = await prefetchMediaAssets(merged, site, registry, db, { templateContext, loopData })
@@ -262,6 +289,7 @@ export async function renderBranchPreview(
       html: rendered.html,
       pageId: merged.id,
       slug: merged.slug,
+      path: url.pathname,
       siteId: site.id,
       moduleScripts: resolveModuleScripts(rendered.jsModuleIds, moduleJsMap),
     },

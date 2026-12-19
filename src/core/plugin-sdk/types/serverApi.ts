@@ -238,6 +238,7 @@ export interface ServerPluginApi {
       tables: {
         list: () => Promise<ReadonlyArray<ContentTableSummary>>
         get: (slug: string) => Promise<ContentTableSchema | null>
+        /** @experimental May change in any minor release. */
         create: (input: CreateContentTableInput) => Promise<ContentTableSchema>
       }
       table: (slug: string) => {
@@ -256,13 +257,16 @@ export interface ServerPluginApi {
         ) => Promise<ReadonlyArray<ContentEntry>>
         deleteMany: (entryIds: ReadonlyArray<string>) => Promise<{ deleted: number }>
       }
+      /** @experimental May change in any minor release. */
       tree: (entryId: string, fieldId: string) => {
         read: () => Promise<unknown>
         mutate: (operations: ReadonlyArray<ContentTreeOperation>) => Promise<TreeMutateResult>
         replace: (tree: unknown) => Promise<void>
       }
       search: (query: string, limit?: number) => Promise<ReadonlyArray<ContentSearchResult>>
+      /** @experimental May change in any minor release. */
       getPublishedSnapshot: (entryId: string) => Promise<PublishedSnapshot | null>
+      /** @experimental May change in any minor release. */
       republishAll: () => Promise<{ count: number }>
     }
     /**

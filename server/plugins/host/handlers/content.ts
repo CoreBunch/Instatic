@@ -23,7 +23,7 @@
 import type { ApiCallFor } from '../../protocol/apiCallSchema'
 import type { ContentTableSummary, PublishedSnapshot } from '@core/plugin-sdk/contentSchemas'
 import type { DataRow, DataTable } from '@core/data/schemas'
-import type { ContentAccessMode } from '@core/plugin-sdk/contentSchemas'
+import type { ContentAccessMode } from '@core/plugin-sdk'
 import {
   listDataTables,
   listDataTablesWithCounts,
@@ -65,6 +65,7 @@ import {
   tableSummary,
 } from './contentProjection'
 import { replyApiOk } from '../apiReplies'
+import { cellsWithSlug } from '@core/data/cells'
 import type { HostPluginRecord } from '../types'
 import { MAIN_SCOPE } from '../../../branches/scope'
 import { keepPageStructuralCells, newPageStructuralCells } from '../../../writePolicy/pageStructuralCells'
@@ -286,7 +287,7 @@ export async function handleContentEntriesCreate(
   }))
   const slug = input.slug ?? denormalizeSlug(table, cells)
   const created = await namingSlugConflicts(table, slug, () =>
-    createDataRow(db, MAIN_SCOPE, { tableId: table.id, cells, slug }, null, msg.pluginId),
+    createDataRow(db, MAIN_SCOPE, { tableId: table.id, cells: cellsWithSlug(table, cells, slug), slug }, null, msg.pluginId),
   )
   await announceEntryCreated(table, created.id, actor)
   replyApiOk(msg.pluginId, msg.correlationId, entryReply(entry, table, created))
@@ -311,18 +312,18 @@ export async function handleContentEntriesUpdate(
     entryId,
     actor,
   })
-  const changedIds = diffCells(existing.cells, filteredCells)
   // `denormalizeSlug` returns '' for tables without a slug field (or when the
   // slug cell is cleared); fall back to the existing slug so an update never
   // silently blanks the row's public path.
-  const nextSlug = patch.slug ?? denormalizeSlug(table, filteredCells)
-  const updated = await namingSlugConflicts(table, nextSlug || existing.slug, () =>
+  const slug = (patch.slug ?? denormalizeSlug(table, filteredCells)) || existing.slug
+  const changedIds = diffCells(existing.cells, cellsWithSlug(table, filteredCells, slug))
+  const updated = await namingSlugConflicts(table, slug, () =>
     saveDataRowDraft(
       db,
       MAIN_SCOPE,
       entryId,
       // A plugin edits a page's content; the page's access rule and head settings stay as stored.
-      { cells: keepPageStructuralCells(existing, filteredCells), slug: nextSlug || existing.slug },
+      { cells: cellsWithSlug(table, keepPageStructuralCells(existing, filteredCells), slug), slug },
       null,
       msg.pluginId,
     ),
@@ -406,7 +407,7 @@ export async function handleContentEntriesCreateMany(
   const prepared = await Promise.all(inputs.map(async (input) => {
     const cells = newPageStructuralCells(table.id, await applyContentEntryCellsFilter(input.cells, { scope: MAIN_SCOPE, table, entryId: 'new', actor }))
     const slug = input.slug ?? denormalizeSlug(table, cells)
-    return { tableId: table.id, cells, slug }
+    return { tableId: table.id, cells: cellsWithSlug(table, cells, slug), slug }
   }))
   const created = await namingSlugConflicts(table, undefined, () =>
     createDataRowMany(db, MAIN_SCOPE, prepared, null, msg.pluginId),
@@ -444,11 +445,11 @@ export async function handleContentEntriesUpdateMany(
       entryId: id,
       actor,
     })
-    const changedIds = diffCells(existing.cells, filteredCells)
-    const nextSlug = patch.slug ?? denormalizeSlug(table, filteredCells)
+    const slug = (patch.slug ?? denormalizeSlug(table, filteredCells)) || existing.slug
+    const changedIds = diffCells(existing.cells, cellsWithSlug(table, filteredCells, slug))
     prepared.push({
       id,
-      input: { cells: keepPageStructuralCells(existing, filteredCells), slug: nextSlug || existing.slug },
+      input: { cells: cellsWithSlug(table, keepPageStructuralCells(existing, filteredCells), slug), slug },
       changedIds,
     })
   }
@@ -597,7 +598,7 @@ export async function handleContentRepublishAll(
   _entry: HostPluginRecord,
   _db: DbClient,
 ): Promise<void> {
-  // `republishAll` operates on the host's full published-pages set —
+  // `republishAll` operates on the host's directly routable published pages —
   // the per-table access check would over-constrain a callee that only
   // wants to flush the publish pipeline. The kernel-of-correctness
   // remains the `cms.content.publish` permission grant.

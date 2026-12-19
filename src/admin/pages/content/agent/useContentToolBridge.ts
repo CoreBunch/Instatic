@@ -7,7 +7,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
 import { readDisplayTitle } from '@core/data/cells'
-import { normalizeDataTableFields } from '@core/data/fields'
+import { isPostTypeBuiltInFieldId, normalizeDataTableFields } from '@core/data/fields'
 import type { DataField, DataRow, DataTable } from '@core/data/schemas'
 import {
   createCmsDataRow,
@@ -142,6 +142,7 @@ export function useContentToolBridge({
         if (!(await resolveCollection(tableId))) {
           throw new Error(`Collection ${tableId} not found.`)
         }
+        if (fields) await assertCollectionHasFields(workspaceRef.current, tableId, fields)
         const cells = fields ? normalizeEditableFields(fields) : {}
         // Create directly in the requested collection. The manual
         // createUntitledEntry action is intentionally tied to the currently
@@ -163,11 +164,11 @@ export function useContentToolBridge({
         if (!row) throw new Error(`Document ${documentId} not found.`)
         await ws.deleteEntry(row)
       },
-      async setDocumentStatus({ documentId, status, scheduledAt }) {
+      async setDocumentStatus({ documentId, status, scheduledAt, publishedAt }) {
         const ws = workspaceRef.current
         const row = ws.entries.find((entry) => entry.id === documentId)
         if (!row) throw new Error(`Document ${documentId} not found.`)
-        await applyStatus(ws, row, status, scheduledAt)
+        await applyStatus(ws, row, status, { scheduledAt, publishedAt })
       },
       async setDocumentField({ documentId, fieldId, value }) {
         await saveDocumentFields(
@@ -216,6 +217,8 @@ async function saveDocumentFields(
     )
   }
 
+  await assertCollectionHasFields(ws, row.tableId, fields)
+
   // Validate the editable surface before persisting. Saving directly from the
   // row avoids React state batching: calling setters and then a closure-based
   // save in the same tick would otherwise write the previous field values.
@@ -226,6 +229,41 @@ async function saveDocumentFields(
   })
   ws.updateSelectedEntry(saved)
   draft.applySelectedEntry(saved)
+}
+
+/**
+ * Refuse a write that names a field the collection does not have.
+ *
+ * Cells are stored by key, so an unknown field id would be saved as a cell
+ * nothing reads: the tool would answer `ok` for a write no editor or page ever
+ * shows. The post-type built-ins stay writable whether or not the collection
+ * lists them: the bridge and the publisher read them by id.
+ *
+ * The roster is cached at mount, so a field added since then is looked up
+ * once more on a fresh roster before the write is refused.
+ */
+async function assertCollectionHasFields(
+  ws: ContentToolWorkspaceSurface,
+  tableId: string,
+  fields: Record<string, unknown>,
+): Promise<void> {
+  const unknownIn = (table: DataTable | undefined): string[] => {
+    const known = new Set(normalizeDataTableFields(table?.fields ?? []).map((field) => field.id))
+    return Object.keys(fields).filter((id) => !known.has(id) && !isPostTypeBuiltInFieldId(id))
+  }
+  const find = (tables: DataTable[]) => tables.find((candidate) => candidate.id === tableId)
+
+  if (unknownIn(find(ws.collections)).length === 0) return
+  const table = find(await ws.refreshCollections())
+  const unknown = unknownIn(table)
+  if (unknown.length === 0) return
+
+  const fieldIds = normalizeDataTableFields(table?.fields ?? []).map((field) => field.id)
+  throw new Error(
+    `Collection ${tableId} has no field(s): ${unknown.join(', ')}. `
+    + `Its fields are: ${fieldIds.length > 0 ? fieldIds.join(', ') : '(none)'}. `
+    + 'Nothing was written. Call content_get_collection_schema for the field ids and value shapes.',
+  )
 }
 
 function normalizeEditableFields(fields: Record<string, unknown>): Record<string, unknown> {
@@ -313,15 +351,15 @@ async function applyStatus(
   ws: ContentToolWorkspaceSurface,
   row: DataRow,
   status: 'draft' | 'unpublished' | 'published' | 'scheduled',
-  scheduledAt?: string,
+  dates: { scheduledAt?: string; publishedAt?: string },
 ): Promise<void> {
   if (status === 'scheduled') {
-    if (!scheduledAt) throw new Error('scheduledAt is required for scheduled publishing.')
-    ws.applyEntryUpdate(await scheduleCmsDataRowPublish(row.id, scheduledAt))
+    if (!dates.scheduledAt) throw new Error('scheduledAt is required for scheduled publishing.')
+    ws.applyEntryUpdate(await scheduleCmsDataRowPublish(row.id, dates.scheduledAt))
     return
   }
   if (status === 'published') {
-    ws.applyEntryUpdate(await publishCmsDataRow(row.id))
+    ws.applyEntryUpdate(await publishCmsDataRow(row.id, { publishedAt: dates.publishedAt }))
     return
   }
   await ws.updateEntryStatus(row, status)

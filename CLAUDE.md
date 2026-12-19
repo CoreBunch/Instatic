@@ -77,13 +77,15 @@ Source of truth for layout details: [`docs/architecture.md`](docs/architecture.m
 
 **This project has live, self-hosted installations with real user data.** That has direct consequences for how Claude must approach changes in this repo.
 
-**For code** (TypeScript APIs, function signatures, types, modules, plugin SDK): there are no backward-compatibility obligations. Refactor freely, rename boldly, delete dead code, fix bad abstractions — the aggressive stance throughout this section applies in full.
+**For code** (TypeScript APIs, function signatures, types, modules): there are no backward-compatibility obligations. Refactor freely, rename boldly, delete dead code, fix bad abstractions — the aggressive stance throughout this section applies in full.
 
 **Database schema is the exception.** Live installations run the migration runner on every pull. A destructive schema change breaks those installations permanently. Every schema change ships as an additive, non-destructive migration. See "Database, schema, and stored data" below.
 
+**The Stable tier of the plugin SDK is the second exception.** Plugins on live sites are built against it, so it changes by addition only. See "Plugin SDK: Stable is a promise, Experimental is not" below.
+
 ### No backward compatibility. Ever.
 
-There is nothing to be backward compatible with — **for code.** TypeScript APIs, function signatures, types, and module shapes can change freely. **Database schema is the explicit exception: see "Database, schema, and stored data" below.**
+There is nothing to be backward compatible with — **for code.** TypeScript APIs, function signatures, types, and module shapes can change freely. **Database schema and the Stable tier of the plugin SDK are the explicit exceptions: see "Database, schema, and stored data" and "Plugin SDK: Stable is a promise, Experimental is not" below.**
 
 - **Do not preserve old function signatures, schemas, types, or APIs out of compatibility concern.** If a cleaner shape exists, change it everywhere and delete the old one.
 - **Do not add deprecation shims.** Don't keep a `legacyFoo()` that forwards to `foo()`. Just rename it and update callers.
@@ -120,12 +122,15 @@ What you must not do:
 - **Never make a change that requires dropping or recreating the database.** No `DROP TABLE`, no `DROP COLUMN` (unless the column was added in the same unreleased branch and no installation has run that migration yet), no table rebuilds. Use additive `ADD COLUMN` (nullable or with a constant `DEFAULT`), backfill with `UPDATE`, and defer destructive cleanup to a future migration only when the transition is complete.
 - **If stored JSON shapes (page trees, plugin manifests, settings) need to change,** change the reader/writer code to handle the new shape and update everything that reads/writes them. A data-migration `UPDATE` in a new migration is the right tool for bulk shape changes on existing rows.
 
-### Plugin SDK and public-looking surfaces
+### Plugin SDK: Stable is a promise, Experimental is not
 
-The plugin SDK, runtime, and manifest format *look* like a public contract but carry no backward-compatibility guarantee yet — no third-party plugins have been published against them.
+The plugin surface is split into two tiers by `PLUGIN_SURFACE` in `src/core/plugin-sdk/surface.ts`. Details: [`docs/features/plugin-system.md`](docs/features/plugin-system.md) → "Stability tiers".
 
-- If the SDK shape is wrong, change it. Update `examples/plugins/template/` and [`docs/features/plugin-system.md`](docs/features/plugin-system.md) in the same change.
-- The `apiVersion` field is not yet a stability promise. Don't invent legacy adapters for older `apiVersion` values.
+- **The Stable tier is a compatibility promise from 1.0, the second exception to "no backward compatibility" beside the database.** Stable entries change by addition only inside a major version. Removing, renaming or narrowing one (or demoting it to Experimental) is a breaking change for plugin authors, and `src/__tests__/plugin-sdk/pluginSurface.test.ts` blocks it against the committed `surface.stable.json`. Do not "fix" that failure by re-recording the snapshot: add the new form beside the old one.
+- **Experimental may still change freely.** If its shape is wrong, change it, and update `examples/plugins/template/` and the plugin docs in the same change. Don't invent legacy adapters for it.
+- **Every new permission, `api` member, filter, manifest field or SDK export gets a tier** (`tsc` or the gate fails without one). Default to Experimental and tag the declaration `@experimental`; mark something Stable only when its shape is one to keep, then run `bun run sdk:surface`.
+- **Types the Stable tier hands to plugins are SDK-owned.** Don't type a Stable call with an internal editor or engine type; define the shape in `src/core/plugin-sdk/` and make the host fit it.
+- **The three `@instatic/*` keys in the import map (`index.html`) stay.** Plugin zips installed on live sites import `@instatic/plugin-sdk`, `@instatic/host-ui` and `@instatic/host-hooks` from their editor bundles. They are stored artefacts, like the database: never remove those keys. Gated by `plugin-import-map-names.test.ts`.
 
 ### Default disposition on every change
 
@@ -335,7 +340,7 @@ The bar is: **your work is clean.**
 ## TL;DR
 
 1. Live installations exist with real user data. Refactor **code** freely — no compat shims needed. **DB schema is the exception: every change ships as an additive, non-destructive migration; never rewrite a committed migration or require a DB drop.**
-2. Never preserve backward compatibility in code, never leave band-aids, never duplicate "old vs new" code paths.
+2. Never preserve backward compatibility in code, never leave band-aids, never duplicate "old vs new" code paths. **The one code exception is the Stable tier of the plugin SDK (`PLUGIN_SURFACE`): additive changes only; Experimental stays free to change.**
 3. If the architecture would be cleaner with a multi-file refactor — do the refactor, in this change.
 4. Every untyped boundary goes through TypeBox. `as Foo` at a JSON boundary is a bug. `zod` is banned repo-wide — AI drivers pass TypeBox schemas straight to providers as JSON Schema.
 5. UI uses shared primitives from `src/ui/`, design tokens from `src/styles/globals.css`, CSS Modules only. The React Compiler is on — no manual `useMemo`/`useCallback`/`memo` (see "React Compiler and memoization" for the three exceptions).

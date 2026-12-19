@@ -23,9 +23,16 @@ import { loopSourceRegistry } from '@core/loops/registry'
 import { firstImagePathFromMarkdown } from '@core/markdown/renderMarkdown'
 import { normalizeRouteBase } from '@core/templates/templateMatching'
 import { publicDataUserFromParts } from '@core/data/publicDataUser'
-import type { DataField, DataRowCells, PublishedDataRow } from '@core/data/schemas'
+import type { DataField, DataRowCells, DataTable, PublishedDataRow } from '@core/data/schemas'
 import { collectMediaIds, resolveLoopDirection, resolveMediaIdsToPaths, resolvedMediaOverlay, type LoopDirection } from '@core/loops'
 import type { DbClient } from '../db/client'
+import { canReadTable, canSeeEveryDraftRow, seesOnlyOwnRows, type DataPrincipal } from '../auth/dataAccess'
+import { isMainScope, MAIN_SCOPE, type BranchScope } from '../branches/scope'
+import { listDataTables } from '../repositories/data/tables'
+import { closedContentFor, getAccessIndex } from './accessGate'
+import { getPublishVersion } from './publishState'
+import { getLatestPublishedSiteSnapshot } from '../repositories/publish'
+import { resolveTemplateChain } from '@core/templates'
 import { walkRenderTree } from './renderTreeWalk'
 
 /**
@@ -251,6 +258,8 @@ async function resolveOneLoop(
     branchId?: string
     drafts?: boolean
     closed?: ClosedContent
+    openTableIds?: ReadonlySet<string>
+    publicTableIds?: ReadonlySet<string>
   },
 ): Promise<ResolvedLoopData> {
   const props = readLoopProps(node)
@@ -281,6 +290,8 @@ async function resolveOneLoop(
     branchId: ctx.branchId,
     drafts: ctx.drafts,
     closed: ctx.closed,
+    openTableIds: ctx.openTableIds,
+    publicTableIds: ctx.publicTableIds,
   }
 
   try {
@@ -307,6 +318,66 @@ async function resolveOneLoop(
  * params drive infinite-loading slices. When absent (e.g. SSR for
  * editor preview) every loop renders page 1.
  */
+/** What `draftLoopRowsFor` decides, as options for `prefetchLoopData`. */
+export interface ReaderLoopRows {
+  branchId: string
+  drafts: boolean
+  openTableIds?: ReadonlySet<string>
+  publicTableIds?: ReadonlySet<string>
+  closed?: ClosedContent
+}
+
+/**
+ * Which rows an admin render may feed its loops for one signed-in reader. A
+ * page's loops can bind any table, so the render shows that reader what the
+ * Data workspace would, plus what any visitor can open:
+ *
+ *   - a reader reads the rendered branch, drafts included, from the tables
+ *     it can open;
+ *   - one held to its own rows (`seesOnlyOwnRows`) reads what is published, which lives on main, from the
+ *     tables it can open. A `data` table has no published rows, so it stays
+ *     shut for this reader;
+ *   - published rows a visitor can reach by their own address (pages, and
+ *     entries of a post type the published site has an entry template for)
+ *     go to every reader as they would to a visitor, except from a table or
+ *     page the site limits to members.
+ *
+ * The tables are listed as what is open, from the branch the rows come from,
+ * so a trashed table or one that exists on another branch only stays shut.
+ * Main's own drafts are read only where the render compares drafts
+ * (`mainDrafts`, the merge review); elsewhere main shows what is published.
+ */
+export async function draftLoopRowsFor(
+  db: DbClient,
+  scope: BranchScope,
+  reader: DataPrincipal,
+  mainDrafts = false,
+): Promise<ReaderLoopRows> {
+  const everyRow = !seesOnlyOwnRows(reader)
+  const readScope = everyRow ? scope : MAIN_SCOPE
+  const drafts = everyRow && (mainDrafts || !isMainScope(scope))
+  if (canSeeEveryDraftRow(reader)) return { branchId: readScope.branchId, drafts }
+
+  const mainTables = await listDataTables(db, MAIN_SCOPE)
+  const readTables = isMainScope(readScope) ? mainTables : await listDataTables(db, readScope)
+  const open = readTables.filter((table) => canReadTable(reader, table) && (everyRow || table.kind !== 'data'))
+  const membersOnly = closedContentFor(await getAccessIndex(db, getPublishVersion()), null)
+  // Public means a visitor can reach it on the published site: a page, or
+  // an entry of a post type the published site has an entry template for.
+  const published = await getLatestPublishedSiteSnapshot(db)
+  const reachable = (table: DataTable): boolean => published !== null && (table.kind === 'page'
+    || (table.kind === 'postType' && resolveTemplateChain(published.site, { kind: 'entry', tableSlug: table.slug }).length > 0))
+  const visitorTables = mainTables.filter((table) => reachable(table) && !membersOnly.tableIds.has(table.id))
+  return {
+    branchId: readScope.branchId,
+    drafts,
+    openTableIds: new Set(open.map((table) => table.id)),
+    publicTableIds: new Set(visitorTables.map((table) => table.id)),
+    // Pages read as a visitor leave out the pages limited to members.
+    ...(canReadTable(reader, { system: true }) ? {} : { closed: { tableIds: new Set<string>(), pageSlugs: membersOnly.pageSlugs } }),
+  }
+}
+
 export async function prefetchLoopData(
   page: Page,
   site: SiteDocument,
@@ -322,6 +393,9 @@ export async function prefetchLoopData(
     drafts?: boolean
     /** What the visitor may not open; set on every public render. */
     closed?: ClosedContent
+    /** The only tables a signed-in reader's render may read; see `draftLoopRowsFor`. */
+    openTableIds?: ReadonlySet<string>
+    publicTableIds?: ReadonlySet<string>
   },
 ): Promise<LoopDataMap> {
   const nodes = collectLoopNodes(page, site, options?.rootNodeId)
@@ -345,6 +419,8 @@ export async function prefetchLoopData(
         branchId: options?.branchId,
         drafts: options?.drafts,
         closed: options?.closed,
+        openTableIds: options?.openTableIds,
+        publicTableIds: options?.publicTableIds,
       })
       return [node.id, data] as [string, ResolvedLoopData]
     }),

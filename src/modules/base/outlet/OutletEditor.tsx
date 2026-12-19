@@ -24,6 +24,7 @@ import { useEditorStore, selectActivePage } from '@site/store/store'
 import { isTemplatePage } from '@core/templates'
 import type { BaseNode } from '@core/page-tree'
 import { resolveHtmlTag } from '@core/htmlAttributes'
+import { useCanvasHtmlAttributes } from '@modules/base/shared/useCanvasHtmlAttributes'
 import { ReadOnlyNodeTree } from '@modules/base/utils/ReadOnlyNodeTree'
 import { CanvasModulePlaceholder } from '@ui/components/CanvasModulePlaceholder'
 import { TextPlusIcon } from 'pixel-art-icons/icons/text-plus'
@@ -35,6 +36,7 @@ export const OutletEditor: React.FC<ModuleComponentProps<OutletStoredProps>> = (
   nodeWrapperProps,
 }) => {
   const tag = resolveHtmlTag(props.tag, props.customTag)
+  const htmlAttrs = useCanvasHtmlAttributes(props.htmlAttributes)
 
   const styleRules = useEditorStore((s) => s.site?.styleRules ?? null)
   // The page an `everywhere` template's outlet hosts — the first non-template
@@ -58,6 +60,7 @@ export const OutletEditor: React.FC<ModuleComponentProps<OutletStoredProps>> = (
   if (html) {
     return React.createElement(tag, {
       ...nodeWrapperProps,
+      ...htmlAttrs,
       className: mcClassName || undefined,
       'data-instatic-content-region': '',
       dangerouslySetInnerHTML: { __html: html },
@@ -80,6 +83,7 @@ export const OutletEditor: React.FC<ModuleComponentProps<OutletStoredProps>> = (
     tag,
     {
       ...nodeWrapperProps,
+      ...htmlAttrs,
       className: mcClassName || undefined,
       'data-instatic-content-region': '',
     },
