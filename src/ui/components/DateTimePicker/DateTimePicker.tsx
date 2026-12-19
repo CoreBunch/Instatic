@@ -6,7 +6,7 @@
  * future surface that needs a custom datetime picker (date filters,
  * scheduling reports, etc.).
  *
- * Layout: a fixed two-pane card.
+ * The calendar and time controls share a row until the panel needs to stack.
  *
  *   ┌────────────────────────┬──────────┐
  *   │   < May 2026 >         │   Time   │

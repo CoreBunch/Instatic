@@ -21,7 +21,7 @@ import { sessionCookie } from '../handlers/cms/session'
 import { requestAuditContext } from '../handlers/cms/shared'
 import { getSetupStatus } from '../repositories/setup'
 import { getMasterKeyFingerprint } from '../secrets/masterKey'
-import { SERVER_VERSION } from '../version'
+import { INSTATIC_VERSION } from '@core/version'
 import { safeParseValue, type Static, type TSchema } from '@core/utils/typeboxHelpers'
 import { MANAGER_API_PREFIX, MANAGER_API_VERSION, MANAGER_NAMESPACE, managerLayoutProblem } from './config'
 import { inspectStagedDatabase, revokeStagedSessions, sqlitePathOf, vacuumInto } from './database'
@@ -328,7 +328,7 @@ async function handleInfo(ctx: Context): Promise<Response> {
   const transfer = await loadTransfer(ctx.managerDir)
   return jsonResponse({
     apiVersion: MANAGER_API_VERSION,
-    version: SERVER_VERSION,
+    version: INSTATIC_VERSION,
     database: { kind: ctx.dbPath ? 'sqlite' : 'postgres', sizeBytes: await databaseSize(ctx) },
     migrations: migrations.rows.map((row) => row.id),
     uploads: {
@@ -358,7 +358,7 @@ function schemaNewer(sourceVersion: string | null, unknownMigrations: string[]):
   return managerError(
     409,
     'schema-newer',
-    `That database${source} is newer than this server (${SERVER_VERSION}). Upgrade this server first.`,
+    `That database${source} is newer than this server (${INSTATIC_VERSION}). Upgrade this server first.`,
     { unknownMigrations },
   )
 }
@@ -536,7 +536,8 @@ async function readChunk(req: Request): Promise<Uint8Array | null> {
     if (done) break
     total += value.byteLength
     if (total > TRANSFER_CHUNK_BYTES) {
-      await reader.cancel()
+      // Released, not cancelled: the refusal waits for the rest to arrive.
+      reader.releaseLock()
       return null
     }
     parts.push(value)

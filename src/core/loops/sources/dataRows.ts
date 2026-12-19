@@ -616,9 +616,15 @@ export const DataRowsSource: LoopEntitySource = {
     // A table's access rule covers all of its rows: a visitor who may not
     // open its entries does not get them listed either.
     if (ctx.closed?.tableIds.has(logicalTableId)) return { items: [], totalItems: 0 }
+    const asVisitor = ctx.openTableIds !== undefined && !ctx.openTableIds.has(logicalTableId)
+    if (asVisitor && !ctx.publicTableIds?.has(logicalTableId)) return { items: [], totalItems: 0 }
+    // A logical id never holds the branch separator. One that does would
+    // name another branch's table directly, past the branch being rendered
+    // and past the closed list above.
+    if (logicalTableId.includes(':')) return { items: [], totalItems: 0 }
     const query = {
-      tableId: logicalTableId ? physicalId(ctx.branchId ?? MAIN_BRANCH_ID, logicalTableId) : '',
-      drafts: ctx.drafts ?? (ctx.branchId ?? MAIN_BRANCH_ID) !== MAIN_BRANCH_ID,
+      tableId: logicalTableId ? physicalId(asVisitor ? MAIN_BRANCH_ID : (ctx.branchId ?? MAIN_BRANCH_ID), logicalTableId) : '',
+      drafts: !asVisitor && (ctx.drafts ?? (ctx.branchId ?? MAIN_BRANCH_ID) !== MAIN_BRANCH_ID),
       orderBy: ctx.orderBy,
       direction: ctx.direction,
       cellFilter: parseCellFilter(ctx.filters),

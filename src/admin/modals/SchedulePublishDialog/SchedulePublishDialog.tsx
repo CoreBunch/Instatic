@@ -126,7 +126,6 @@ export function SchedulePublishDialog({
       onClose={onClose}
       title={isAlreadyScheduled ? `Reschedule this ${entityLabel}` : `Schedule this ${entityLabel}`}
       eyebrow="Publish later"
-      size="lg"
       // The picker has its own internal Cancel / Confirm buttons + an
       // optional "Cancel schedule" action for already-scheduled rows.
       // We don't render a separate Dialog footer to avoid two button

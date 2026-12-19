@@ -22,6 +22,7 @@ export {
   publishCmsDataRow,
   saveCmsDataRowDraft,
   scheduleCmsDataRowPublish,
+  setCmsDataRowPublishedAt,
   updateCmsDataRowAuthor,
   updateCmsDataRowStatus,
   updateCmsDataRowTable,
@@ -63,6 +64,7 @@ export {
 export {
   createCmsRole,
   createCmsUser,
+  inviteCmsUser,
   deleteCmsRole,
   deleteCmsUser,
   listCmsAuditEvents,

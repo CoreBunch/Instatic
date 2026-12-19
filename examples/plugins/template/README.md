@@ -1,6 +1,6 @@
 # Template Plugin
 
-Minimal raw-zip starter plugin for Instatic. Use this when you want to inspect the runtime `plugin.json` shape directly; new TypeScript-authored plugins should usually start with `bun instatic-plugin init`.
+Minimal raw-zip starter plugin for Instatic. Use this when you want to inspect the runtime `plugin.json` shape directly; new TypeScript-authored plugins should usually start with `instatic-plugin init`.
 
 ## Quick start
 
@@ -10,6 +10,8 @@ cp -r examples/plugins/template my-plugin
 
 # 2. Edit plugin.json
 #    Change id, name, description, author, and the permissions your plugin needs.
+#    Optionally add "minHostVersion": "1.3.0" (plain major.minor.patch): the
+#    oldest Instatic release the plugin runs on. Older sites refuse to install it.
 
 # 3. Edit editor/index.js and server/index.js
 #    Implement your activate() / deactivate() logic.
@@ -245,10 +247,14 @@ await api.cms.media.upsert({
 
 The path is package-relative. Plugins cannot read arbitrary host filesystem paths through this API.
 
+## Sending a member a sign-in email
+
+With `members.write` and `mail.send`, a plugin can call `api.cms.members.sendSignInLink(memberId, reference)`. Use a stable reference, such as the ID of an enrollment in a course. If the plugin retries the call for the same enrollment and member, the original link stays valid. Instatic sends the email directly to the member.
+
 ## Further reading
 
 - [Plugin system docs](../../../docs/features/plugin-system.md)
 
 For optional signed package updates, see the signed plugin updates section in [the plugin system guide](../../../docs/features/plugin-system.md).
 
-Use `showInSiteDock: true` on a direct editor command to open an overlay from the Site dock. The [fragment API](../../../docs/features/plugin-system.md#inserting-site-fragments-and-applying-themes-editorfragments) supports dropping content at a position in the live canvas.
+Use `showInSiteDock: true` on a direct editor command to open an overlay from the Site dock. The button runs the same command as Spotlight and leaves the active sidebar panel in place. The [fragment API](../../../docs/features/plugin-system.md#inserting-site-fragments-and-applying-themes-editorfragments) supports dropping content at a position in the live canvas.

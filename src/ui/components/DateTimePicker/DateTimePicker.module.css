@@ -9,7 +9,7 @@
 .root {
     display: flex;
     flex-direction: column;
-    width: 380px;
+    container-type: inline-size;
     background: var(--bg-surface);
     border: 1px solid var(--overlay-10);
     border-radius: var(--panel-radius);
@@ -23,7 +23,7 @@
 
 .split {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 110px;
+    grid-template-columns: minmax(0, 1fr) max-content;
     gap: 0;
     padding: var(--space-l);
     border-bottom: 1px solid var(--divider);
@@ -222,4 +222,43 @@
     display: flex;
     gap: var(--space-xs);
     flex-shrink: 0;
+}
+
+/* Preserve the day targets and the full local timestamp on narrow panels. */
+@container (width < 360px) {
+    .split,
+    .footer {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-s);
+    }
+
+    .calendar {
+        padding-right: 0;
+        border-right: 0;
+    }
+
+    .timeColumn {
+        flex-direction: row;
+        justify-content: space-between;
+        padding: var(--space-s) 0 0;
+        border-top: 1px solid var(--divider);
+    }
+
+    .timeLabel {
+        align-self: center;
+    }
+
+    .timeHelp,
+    .timeSpinners {
+        margin-top: 0;
+    }
+
+    .timeHelp {
+        max-width: 7em;
+        text-wrap: balance;
+    }
+
+    .footerActions {
+        justify-content: flex-end;
+    }
 }

@@ -18,7 +18,7 @@ The editor exposes form primitives in the module picker.
 
 Primitives are the source of truth. A label is a `base.label` node, an input is a `base.input` node, and a submit button is a `base.submit` node. There is no hidden field-builder shape inside `base.form`; authors compose ordinary nodes, and every node remains directly editable after insertion.
 
-Every form part except `base.form-message` also carries an `htmlAttributes` bag (the Properties panel's Attributes view) for native attributes the module does not model, such as `inputmode`, `step`, `aria-describedby` and `data-*` hooks. The module emits its own attributes first and the bag after them, so a duplicate name never overrides a module-owned value (the browser keeps the first). HTML import fills the bag (see [html-import.md](html-import.md)).
+Every form part, `base.form-message` included, also carries an `htmlAttributes` bag (the Properties panel's Attributes view) for native attributes the module does not model, such as `inputmode`, `step`, `aria-describedby` and `data-*` hooks. The module emits its own attributes first and the bag after them, so a duplicate name never overrides a module-owned value (the browser keeps the first). HTML import fills the bag (see [html-import.md](html-import.md)).
 
 `base.form` has three modes:
 
@@ -34,7 +34,7 @@ The target table is a live-loaded select backed by the CMS tables API. Only non-
 
 The `Form ID` property is a machine identifier, not the author-facing table or form name. Authors use clean ids such as `contact`, `contact-2`, and `newsletter` instead of long node ids. The editor normalizes typed spaces to identifier-safe separators, and the publisher/snapshot path normalizes the same way so form messages, external submit buttons, public tokens, and submission handlers all agree on one id.
 
-For a selected control inside a CMS-native form, the setup block exposes a field picker for compatible fields in the form's target table. Selecting a field patches the node's `fieldId`, `name`, `id`, input/control type, required state, and compatible validation defaults in one edit.
+For a selected non-file control inside a CMS-native form, the setup block exposes a field picker for compatible fields in the form's target table. Selecting a field patches the node's `fieldId`, `name`, `id`, input/control type, required state, and compatible validation defaults in one edit.
 
 The design canvas treats authored form controls as non-interactive editor content. Inputs, textareas, selects, and buttons render as real semantic elements, but pointer/focus activation is suppressed in canvas mode so browser autofill, native select menus, and typing do not appear while designing. Clicking the element still selects the corresponding canvas node. Live preview and published pages keep normal browser form behavior.
 
@@ -73,6 +73,38 @@ The submit handler reloads the latest published site snapshot, derives the form 
 
 Validation lives in `src/core/forms/validation.ts`. It rejects unknown fields, enforces required fields, coerces table field types, applies email/url/number/select checks, applies control min/max/pattern constraints, and caps payload size. A `select` or `multiSelect` submission may carry an option's `value` (what `base.option` nodes inserted from the table hold) or its `id`; the stored cell is always the option id.
 
+## Private file attachments
+
+A CMS file input uses its unique `name` and optional `required` / `multiple` properties. It does not bind to a table column: uploaded files belong to the submission row. Authors see this distinction and the limits in the form setup panel. Ordinary text inputs still bind to table fields.
+
+The runtime submits selected `File` bytes in multipart parts named `file.<name>`, with validated JSON metadata in `payload`. Forms without files retain JSON transport. A successful response means the row and all attachment bytes committed in one database transaction; invalid files or fields create neither. Failure keeps the selection so visitors can correct it and retry.
+
+Accepted formats are PDF, UTF-8 text, PNG, JPEG, GIF, and WebP. The server checks contents against the filename extension, ignoring browser-reported MIME. Limits are 10 MiB per file, 20 MiB total, and five files per submission. These are server limits; the file chooser's `accept` attribute is only guidance. The runtime sets it to the supported extensions unless the author gave the input its own `accept` attribute, which is kept so a form can narrow the chooser (for example to PDF only). Unpublished, duplicate, or unknown input names, missing required files, and filenames/IDs sent instead of bytes are rejected.
+
+Uploads come from anonymous visitors and are stored in the database, so two further limits bound what a form can be made to store:
+
+- **Per address:** five submissions that carry files per ten minutes (`publicFormUploadPerIpRateLimit`), counted before the body is read, on top of the general submission limits. Further uploads get `429`; submissions without files are not affected. Behind a reverse proxy that is not listed in `TRUSTED_PROXY_CIDRS`, every visitor shares the proxy's address and therefore one allowance.
+- **In total:** all stored form uploads together may take 1 GiB. A submission whose files would pass that is refused with `507` and stores nothing, while submissions without files keep working. The server logs `[forms] upload refused` each time. `INSTATIC_FORM_UPLOAD_STORAGE_MB` changes the limit, and `0` turns form uploads off. Deleting submission rows frees the space.
+
+**Staff are told before visitors are turned away.** The attachment list of a submission (`GET /admin/api/cms/data/rows/:id/attachments`) carries `storage: { usedBytes, limitBytes, uploadsEnabled }` (`formUploadStorageUsage` in `server/forms/attachments.ts`, `FormUploadStorageSchema` in `@core/data/attachments`) whenever the row has files, under the same row read check as the files themselves. `FormUploadStorageNotice` shows it above the files under **Private attachments**: a warning from 80 percent used (`FORM_UPLOAD_STORAGE_WARN_RATIO`), and a danger notice once the store is full, saying uploads are being refused and that deleting submissions or raising `INSTATIC_FORM_UPLOAD_STORAGE_MB` fixes it. The levels come from `formUploadStorageLevel`. Nothing is shown while there is room, or when the limit is `0`. A row without files carries no `storage` and shows no notice.
+
+**Owners are emailed too** (`server/forms/storageAlert.ts`). After a submission with files is stored, or refused for lack of room, `noteFormUploadStorage` runs after the response:
+
+- **Nearly full** (`forms.upload_storage_near`): the stored upload took storage to 80 percent or more.
+- **Full** (`forms.upload_storage_full`): a visitor's file was refused. This is sent on the first refusal, even when a smaller file would still fit.
+
+Both go to every active owner and are ordinary mail templates (group **Forms**), so their wording can be edited under Email. Each is sent once per crossing: the one-row table `form_upload_storage_alert` (migration `052`) holds the last level owners were told about, and a restart does not repeat it. The level is cleared when an upload is stored while less than 80 percent is taken, which is how deleted submissions or a raised limit are noticed. Nothing is sent or remembered while outgoing email is not set up, so the first upload after it is set up sends what is due. A limit of `0` sends nothing.
+
+Staff open the submission in the Data workspace and download files under **Private attachments**. Both metadata and bytes follow the row: whoever can read the row can read its files. Being able to open the table's family opens its rows (so a role with table read only, such as Client, can open submissions and their files), and a role held to its own rows sees only those. `GET /admin/api/cms/data/rows/:id/attachments` lists metadata (and form upload storage use, see above); appending `/:attachmentId` downloads an authorized attachment with `Content-Disposition: attachment`, `application/octet-stream`, `nosniff`, and `private, no-store`. Files never enter the Media Library or public uploads directory.
+
+Immutable bytes live in `data_attachments`; `data_row_attachments` links them to branch-scoped rows. Branch copies share binaries and merges carry the reference set. Unlinked bytes remain with the logical row to support merge undo; deleting the last physical row copy removes its binaries. Soft deletion denies downloads and preserves undo data. Migration `050_private_row_attachments` adds the tables on both database dialects without modifying existing content.
+
+ZIP exports apply the same table and row read predicates as direct downloads, then include the selected, authorized rows' attachment metadata and raw bytes under `attachments/`, even when public media is excluded. Restore validates file bytes and row ownership before applying them in the row import transaction. Partial imports keep only selected rows' files; merge-add does not replace skipped rows' files. Attachment IDs are immutable: importing different bytes under an ID held by another branch is rejected, preserving that branch's data.
+
+Exports snapshot one attachment at a time into request-owned temporary files outside public uploads (owner-only directory and file permissions); ZIP streaming removes them on completion, cancellation, or error. Size estimates read metadata only. Archive restores keep staged paths and validate/persist one file at a time, rather than retaining all attachment bytes in memory.
+
+Private storage is an application access boundary, not encryption at rest or malware scanning. Database files, WALs, and downloaded backups contain the original bytes and must be protected by the operator. Type checks identify allowed formats; they do not certify a PDF or image as harmless. Public upload limits and IP throttles bound individual submissions, not total retained storage.
+
 ## Security
 
 The endpoint is public by necessity, so it is layered:
@@ -80,7 +112,7 @@ The endpoint is public by necessity, so it is layered:
 - Same-origin `Origin` and Fetch Metadata checks reject ordinary cross-site browser posts.
 - Published-page tokens are HMAC-signed by the server and stamped into each rendered CMS form. The challenge endpoint rejects requests without the token.
 - Challenges are short-lived, single-use, and bound to `pageId` + `formId`. The minimum-submit-time check is measured from challenge issue time, so the runtime prefetches challenges on form attach rather than on click.
-- Challenge requests are capped at 8 KiB, submission requests at 1 MiB, before JSON validation or persistence work. Oversized payloads return `413`.
+- Challenge requests are capped at 8 KiB and JSON submissions at 1 MiB. Multipart requests have a streaming cap of 21 MiB plus 64 KiB of framing overhead, with separate per-file and aggregate limits. The IP rate limit runs before the upload body is read. Oversized payloads return `413`.
 - Challenge issuance is rate-limited per IP and per IP/form pair, and the in-memory challenge store is capped to evict oldest entries under sustained pressure.
 - The server trusts the published page snapshot, not client-declared fields or target tables.
 - Honeypot and minimum-submit-time checks run before validation.

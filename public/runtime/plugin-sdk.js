@@ -2,7 +2,7 @@
 // Loaded at runtime by plugin bundles via the import map in index.html.
 // Fallow cannot see this static-asset path; the file is live in production.
 /**
- * Plugin-runtime shim for `@instatic/plugin-sdk`.
+ * Plugin-runtime shim for `@instatic-cms/plugin-sdk`.
  *
  * Plugins import the runtime helpers + builders from this package. Most
  * of the SDK is type-only (manifest types, render-context types) — those

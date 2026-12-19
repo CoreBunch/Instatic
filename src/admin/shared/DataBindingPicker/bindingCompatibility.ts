@@ -9,6 +9,7 @@
 
 import type { PropertyControl } from '@core/module-engine'
 import type { DataFieldType, DataMetaField } from '@core/data/schemas'
+import type { LoopSourceField } from '@core/loops/types'
 
 /**
  * The discriminated `type` field from the `PropertyControl` union.
@@ -41,8 +42,10 @@ export const BINDING_COMPATIBILITY: Record<PropertyControlKind, readonly DataFie
   // text accepts every scalar type that can be meaningfully rendered as a string.
   // multiSelect binds as a comma-joined list of selected option labels.
   // relation binds as the related row's primary-field display label.
-  text:     ['text', 'longText', 'richText', 'url', 'email', 'select', 'multiSelect', 'relation', 'number', 'boolean', 'date', 'dateTime'],
-  textarea: ['text', 'longText', 'richText'],
+  // richText is absent from both plain-text kinds: its markdown or HTML source
+  // would be published as literal characters (see `RICH_TEXT_IN_PLAIN_TEXT_REASON`).
+  text:     ['text', 'longText', 'url', 'email', 'select', 'multiSelect', 'relation', 'number', 'boolean', 'date', 'dateTime'],
+  textarea: ['text', 'longText'],
   richtext: ['richText', 'longText', 'text'],
   // svg holds raw inline-SVG markup — edited in the code editor, never wired
   // to a data field.
@@ -77,6 +80,84 @@ export function isFieldBindable(controlKind: PropertyControlKind, field: DataMet
     if (controlKind === 'media') return true
   }
   return true
+}
+
+/**
+ * Whether a loop-source or system-source field can feed a control. These
+ * fields carry a `format` rather than a data field type.
+ */
+export function loopFieldMatchesControl(
+  field: LoopSourceField,
+  controlKind: PropertyControlKind,
+): boolean {
+  switch (controlKind) {
+    case 'image':
+    case 'media':
+      return field.format === 'media'
+    case 'richtext':
+      return field.format === 'html'
+    case 'text':
+    case 'textarea':
+      return field.format !== 'media' && field.format !== 'html'
+    case 'url':
+      return field.format === 'url' || field.format === 'media'
+    default:
+      return false
+  }
+}
+
+/**
+ * What the picker does with one field for one control:
+ *
+ * - `offered`: a clickable row.
+ * - `unavailable`: a disabled row that states `reason`. Reserved for fields an
+ *   author would reasonably look for here, so the row can say where the field
+ *   does work instead of leaving them searching.
+ * - `hidden`: no row. The field has nothing to do with this control (a number
+ *   for an image, a media file for a text).
+ */
+export type BindingEligibility =
+  | { status: 'offered' }
+  | { status: 'unavailable'; reason: string }
+  | { status: 'hidden' }
+
+/**
+ * Shown on a rich text field under a plain-text control. A plain-text prop is
+ * published as text, so the field's markdown or HTML source would appear as
+ * literal characters (`**bold**`, `[link](url)`).
+ */
+export const RICH_TEXT_IN_PLAIN_TEXT_REASON =
+  'Rich text shows as raw markdown in a plain text field. Use a Content Outlet to render the entry body.'
+
+function isPlainTextControl(controlKind: PropertyControlKind): boolean {
+  return controlKind === 'text' || controlKind === 'textarea'
+}
+
+const OFFERED: BindingEligibility = { status: 'offered' }
+const HIDDEN: BindingEligibility = { status: 'hidden' }
+const RICH_TEXT_UNAVAILABLE: BindingEligibility = {
+  status: 'unavailable',
+  reason: RICH_TEXT_IN_PLAIN_TEXT_REASON,
+}
+
+/** Picker eligibility of a data-table field for a control. */
+export function metaFieldEligibility(
+  controlKind: PropertyControlKind,
+  field: DataMetaField,
+): BindingEligibility {
+  if (isFieldBindable(controlKind, field)) return OFFERED
+  if (field.type === 'richText' && isPlainTextControl(controlKind)) return RICH_TEXT_UNAVAILABLE
+  return HIDDEN
+}
+
+/** Picker eligibility of a loop-source or system-source field for a control. */
+export function loopFieldEligibility(
+  controlKind: PropertyControlKind,
+  field: LoopSourceField,
+): BindingEligibility {
+  if (loopFieldMatchesControl(field, controlKind)) return OFFERED
+  if (field.format === 'html' && isPlainTextControl(controlKind)) return RICH_TEXT_UNAVAILABLE
+  return HIDDEN
 }
 
 /**

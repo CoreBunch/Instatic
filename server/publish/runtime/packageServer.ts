@@ -20,7 +20,7 @@
  *
  * Cache validity
  * ──────────────
- * Each cache dir has a `.instatic-install-complete` sentinel written after
+ * Each cache dir has a `.instatic-install-checked` sentinel written after
  * `bun install` succeeds. We refuse to serve when the sentinel is missing —
  * a stale or partial install must complete before responses go out.
  *
@@ -41,6 +41,7 @@
  * can keep responses indefinitely.
  */
 import { existsSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import { resolve as resolvePath } from 'node:path'
 import { isPathWithin } from '../../util/pathWithin'
 import { nodeModulesDirForHash, sentinelPathForHash } from './dependencyCache'
@@ -106,7 +107,20 @@ export type RestoreRuntimeCache = (hash: string) => Promise<boolean>
  */
 async function installedFile(hash: string, absPath: string): Promise<Bun.BunFile | null> {
   if (!existsSync(sentinelPathForHash(hash))) return null
-  const file = Bun.file(absPath)
+  // `resolveCacheFilePath` compared the paths as written. A link inside
+  // `node_modules/` can still point anywhere on the server, so the file that
+  // would actually be read has to sit inside the entry's real folder too.
+  let realRoot: string
+  let realFile: string
+  try {
+    realRoot = await realpath(nodeModulesDirForHash(hash))
+    realFile = await realpath(absPath)
+  } catch (_err) {
+    // Missing file or cache entry: nothing to serve.
+    return null
+  }
+  if (!isPathWithin(realRoot, realFile)) return null
+  const file = Bun.file(realFile)
   return (await file.exists()) ? file : null
 }
 

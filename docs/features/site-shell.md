@@ -142,7 +142,7 @@ type SiteSettings = {
 
 `emitRootFontSize` is optional with no fallback, and absent means off: sites saved before the field existed never had the rule and their pages were tuned to the larger rendering, so they keep rendering byte for byte as before. The Core preset (`buildCoreFrameworkSettings`) sets it to `true`, so a framework created through onboarding or **Manage framework** gets it. `mergeCoreFrameworkSettings` keeps an existing framework's preferences, and when it has none it adopts the preset's with `emitRootFontSize: false`. Site settings → Publishing → **Set the root font size** toggles it per site.
 
-The Colors / Framework Scale / Typography panels write to these sub-trees. All values are emitted into the published `framework.css` by `buildSiteFrameworkCss(site)` via `buildFrameworkPlan(settings)`, which returns the merged `:root` variable block and the locked utility classes from a single ordered traversal per family. (`generateFrameworkRootCss` / `generateFrameworkUtilityClasses` remain for single-output callers such as the canvas preview and the editor's class reconciler.)
+The Colors / Framework Scale / Typography panels write to these sub-trees. All values are emitted into the published `framework.css` by `buildSiteFrameworkCss(site)` via `buildFrameworkPlan(settings)`, which returns the merged `:root` variable block and the locked utility classes from a single ordered traversal per family. (`generateFrameworkRootCss` / `generateFrameworkUtilityClasses` remain for single-output callers such as the canvas preview and the editor's class reconciler.) The canvas has no `framework.css`: the utility classes a page uses reach it through the class registry, where the reconciler keeps them, and `treeShakeStyleRulesBySignature` keeps the used ones (the publisher's `treeShakeStyleRules` leaves them out, since `framework.css` already carries them). `generateCanvasClassCSS` emits them right after the framework root CSS and before the site's own classes, the same order as `framework.css` before `style.css`.
 
 `fonts` is the installed font library and font-token contract (`src/core/fonts/`). `fonts.items` is the installed self-hosted font asset library (Google downloads and custom media-backed font files). `fonts.tokens` is the editable builder-facing contract: each token owns a stable CSS variable such as `font-heading`, an optional assigned `FontEntry` id, and a fallback stack. The publisher emits those as `:root { --font-heading: "Family", sans-serif; }`; editor controls should prefer `font-family: var(--font-heading)` over raw family names when the design should follow future font swaps.
 
@@ -600,6 +600,11 @@ continuing against stale derived JSON. Normal shutdown and final-client
 release flush synchronously. A hard process/host crash can still lose the
 bounded debounce window (at most ~800 ms with the default).
 
+Direct SQL writes are the one writer the reset seam cannot see. After changing
+editor-owned data with the app stopped, an operator removes the affected stored
+documents with `bun run collab:reset` so the next session reseeds from the
+rows: see [Resetting editor documents after offline SQL changes](../reference/database-dialects.md#resetting-editor-documents-after-offline-sql-changes).
+
 **Wire** (`server/collab/socket.ts` + `@core/collab/protocol`): binary
 frames `docId | frameType | payload` multiplex every doc over ONE WebSocket
 at `/admin/api/cms/site-socket` (y-protocols sync + awareness + reset).
@@ -629,7 +634,7 @@ local fork. Every frame carries the doc's lineage (`generation`, minted
 when the relay seeds a doc): a write from a dead lineage is reset as
 `stale`, and the client provider holds local updates back until the first
 inbound frame names the lineage, then sends them as one update — so a row
-created and placed inside the bind round trip is never refused. Two more socket-level defenses: per-frame payload caps (64 KB
+created and placed inside the bind round trip is never refused. A doc id names its table by kind (`page:` is a row of `pages`), so a doc named after a row that lives in another table is neither seeded from that row nor written over it, trashed or not. A row id in a doc id never holds the `:` separator. Two more socket-level defenses: per-frame payload caps (64 KB
 awareness / 4 MB sync, plus the transport `maxPayloadLength`) drop oversized
 frames before any decode work, and every awareness frame is decoded and
 checked against the session — a state whose identity (id, name, avatar,

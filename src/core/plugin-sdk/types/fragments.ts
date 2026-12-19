@@ -1,11 +1,135 @@
-import type {
-  FragmentInsertPlacement,
-  FragmentInsertReport,
-  FragmentMedia,
-  ThemeApplyReport,
-} from '@core/fragments'
+// ---------------------------------------------------------------------------
+// What an insert or a theme reports back
+//
+// These shapes are the SDK's own. The engine in `@core/fragments` produces
+// values that fit them: `tsc` checks that where the host returns an outcome
+// (`pluginFragmentsHost.ts`). Nothing here imports the engine, so the
+// published declarations do not reach into it.
+// ---------------------------------------------------------------------------
 
-export type { FragmentInsertPlacement, FragmentInsertReport, FragmentMedia, ThemeApplyReport }
+/**
+ * Where an editor places a section or component relative to its selection:
+ * - `after-selection`: the next sibling of the selected element (the end of
+ *   the document when nothing or the root is selected);
+ * - `inside-selection`: inside the selected container, like a paste (a leaf
+ *   target gets it as its next sibling);
+ * - `end`: the end of the document, whatever is selected.
+ * A page fragment ignores it and adds its own page.
+ */
+export type FragmentInsertPlacement = 'after-selection' | 'inside-selection' | 'end'
+
+/** One media item a fragment or theme carries, as handed to `readMediaBytes`. */
+export interface FragmentMedia {
+  /** The media id in the source site. */
+  id: string
+  /** SHA-256 of the bytes, lowercase hex. Absent when the fragment was made without the bytes. */
+  key?: string
+  /** The exact reference string the fragment content uses (`/uploads/…`). */
+  path: string
+  filename: string
+  mimeType: string
+  sizeBytes?: number
+  width?: number
+  height?: number
+  alt?: string
+  /** Where the bytes come from: a path inside the package zip, or a URL. */
+  src: string
+}
+
+/** Which of the site's two scales a step or group belongs to. */
+export type FragmentScaleFamily = 'typography' | 'spacing'
+
+/**
+ * A note an insert or a theme raises without stopping. `code` is a short
+ * machine-readable name; new codes are added over time, so treat it as an
+ * open set and show `message`.
+ */
+export interface FragmentWarning {
+  code: string
+  message: string
+  /** The name, id or path the note is about, for grouping in a report. */
+  subject?: string
+}
+
+/**
+ * A style rule outside the fragment that styled it through a class on one of
+ * its ancestors in the source site. The fragment does not carry it.
+ */
+export interface FragmentOutsideDependency {
+  selector: string
+  /** The ancestor-only class names the selector depends on. */
+  classes: string[]
+}
+
+/** What an insert adds to the site, and what it reuses. */
+export interface FragmentInsertReport {
+  kind: 'section' | 'page' | 'component'
+  /** The page a page fragment adds, with its final (possibly suffixed) slug. */
+  page?: { title: string; slug: string }
+  /** Nodes placed in the document (component trees not counted). */
+  nodes: number
+  /** `filled`: added colours whose value was taken from one of the site's own (`colorSources`). */
+  colors: { added: string[]; kept: string[]; filled: { slug: string; from: string }[] }
+  fonts: { tokensAdded: string[]; tokensKept: string[]; familiesAdded: string[]; familiesKept: string[] }
+  steps: { added: { family: FragmentScaleFamily; convention: string; step: string }[] }
+  customProperties: { added: string[]; kept: string[] }
+  rules: { added: string[]; reused: string[]; ambientAdded: string[]; ambientKept: string[] }
+  conditions: { added: string[] }
+  components: { added: string[]; reused: string[] }
+  tables: { created: string[]; reused: string[]; fieldsAdded: string[]; rows: number }
+  media: { total: number; uploaded: number; reused: number }
+  links: { remapped: string[]; unresolved: string[] }
+  outsideDependencies: FragmentOutsideDependency[]
+  warnings: FragmentWarning[]
+}
+
+/** A colour's values, as a theme report shows them. */
+export interface ThemeColorValues {
+  lightValue: string
+  darkValue: string
+  darkModeEnabled: boolean
+}
+
+/** A scale group's sizing, as a theme report shows it. Sizes in px; `baseStep` is the step label at the base index. */
+export interface ThemeScaleSizing {
+  minSize: number
+  maxSize: number
+  minRatio: number
+  maxRatio: number
+  steps: string
+  baseStep: string
+}
+
+/** What applying a theme changes, with before and after values. */
+export interface ThemeApplyReport {
+  colors: {
+    changed: { slug: string; before: ThemeColorValues; after: ThemeColorValues }[]
+    added: { slug: string; after: ThemeColorValues }[]
+    kept: string[]
+  }
+  fonts: {
+    /** Family names; null for a token with no family (fallback stack only). */
+    tokensRebound: { variable: string; before: string | null; after: string | null }[]
+    tokensAdded: { variable: string; family: string | null }[]
+    tokensKept: string[]
+    familiesToInstall: string[]
+    /** Theme families the site already has (same name), reused as they are. */
+    familiesReused: string[]
+  }
+  scales: {
+    changed: { family: FragmentScaleFamily; convention: string; before: ThemeScaleSizing; after: ThemeScaleSizing }[]
+    added: { family: FragmentScaleFamily; convention: string; after: ThemeScaleSizing }[]
+    kept: { family: FragmentScaleFamily; convention: string }[]
+  }
+  customProperties: {
+    changed: { name: string; before: string; after: string }[]
+    added: { name: string; value: string }[]
+    kept: string[]
+  }
+  /** `total` from the plan; `uploaded` and `reused` once committed. */
+  media: { total: number; uploaded: number; reused: number }
+  warnings: FragmentWarning[]
+}
 
 // ---------------------------------------------------------------------------
 // api.editor.fragments: insert a site fragment into the open document
@@ -73,7 +197,11 @@ export type FragmentPlanOutcome =
   | { ok: true; report: FragmentInsertReport }
   | { ok: false; message: string }
 
-/** Saved destination styles available before a fragment has been inserted. */
+/**
+ * Saved destination styles available before a fragment has been inserted.
+ *
+ * @experimental May change in any minor release.
+ */
 export interface FragmentPreviewStyles {
   /** Publisher reset, fonts, framework tokens, and the site's shared style rules. */
   css: string
@@ -81,6 +209,7 @@ export interface FragmentPreviewStyles {
   rules: ReadonlyArray<{ kind: 'class' | 'ambient'; name: string; selector: string }>
 }
 
+/** @experimental May change in any minor release. */
 export type FragmentPreviewStylesListener = (styles: FragmentPreviewStyles | null) => void
 
 // ---------------------------------------------------------------------------
@@ -126,6 +255,7 @@ export type ThemePlanOutcome =
   | { ok: true; report: ThemeApplyReport }
   | { ok: false; message: string }
 
+/** @experimental May change in any minor release. */
 export interface FragmentCanvasDrop {
   preview: { left: number; top: number; width: number; height: number; position: 'before' | 'after' | 'inside' }
   /** Uses the document and position captured at hit testing. */
@@ -133,11 +263,17 @@ export interface FragmentCanvasDrop {
 }
 
 export interface EditorFragmentsApi {
-  /** Hit test an editor viewport point using the canvas insertion rules. */
+  /**
+   * Hit test an editor viewport point using the canvas insertion rules.
+   *
+   * @experimental May change in any minor release.
+   */
   canvasDropAt: (clientX: number, clientY: number) => FragmentCanvasDrop | null
   /**
    * Observe the destination's saved styles for a preview. Emits null when the
    * site editor is unavailable. Call the returned function to unsubscribe.
+   *
+   * @experimental May change in any minor release.
    */
   watchPreviewStyles: (onChange: FragmentPreviewStylesListener) => () => void
   /**
