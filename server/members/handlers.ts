@@ -55,7 +55,8 @@ import { handleMemberOAuthRequest } from './apps/handler'
 import { exportMemberDataWithPlugins } from '../plugins/host/memberExport'
 import { MEMBER_OAUTH_PATH_PREFIX } from './apps/protocol'
 import { memberLimits } from './limits'
-import { memberLinkOrigin, memberMailAvailable } from './mail'
+import { memberMailAvailable } from './mail'
+import { mailLinkOrigin } from '../mail/linkOrigin'
 import { toCurrentMember } from './repository'
 import {
   changePassword,
@@ -292,7 +293,7 @@ async function buildContext(db: DbClient, req: Request): Promise<MemberActionCon
     db,
     ipAddress: clientIp(req),
     userAgent: req.headers.get('user-agent'),
-    linkOrigin: memberLinkOrigin(req),
+    linkOrigin: mailLinkOrigin(req),
     mailAvailable: await memberMailAvailable(db, req),
   }
 }

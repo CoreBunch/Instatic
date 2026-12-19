@@ -1,6 +1,6 @@
 # Contributing To Instatic
 
-Thanks for helping improve Instatic. The project is pre-1.0, self-hosted, and intentionally moving quickly, so contributions should favor clean architecture over compatibility shims.
+Thanks for helping improve Instatic. The project is self-hosted and has live installations, so contributions should favor clean architecture inside the codebase while keeping what users and plugin authors rely on stable.
 
 ## Start Here
 
@@ -21,6 +21,8 @@ bun run dev
 The default local database is SQLite at `.tmp/dev.db`. Postgres mode is selected by setting `DATABASE_URL`.
 
 `bun run dev` runs `bun install --frozen-lockfile` before starting the servers, so after a `git pull` it is the only command you need.
+
+It uses ports 3001 (server) and 5173 (editor). When those are taken, for example by a stack from another worktree, it takes the next free ones and prints the editor URL to open. Each stack gets its own sign-in, so stacks on different ports do not sign each other out. A second `bun run dev` on a database another stack is already using is refused, because the two would overwrite each other's edits. Set `PORT` or `VITE_PORT` to pin a port; a pinned port that is busy stops the script.
 
 Useful checks:
 
@@ -48,7 +50,9 @@ docker compose -f compose.prod.yml -f compose.sqlite.yml -f compose.build.yml co
 
 ## Project Conventions
 
-Instatic is pre-release. Do not add deprecation shims or backwards-compatibility wrappers for old internal APIs. If a shape is wrong, update the source of truth and all callers in the same change.
+Internal code carries no compatibility promise. Do not add deprecation shims or backwards-compatibility wrappers for old internal APIs. If a shape is wrong, update the source of truth and all callers in the same change.
+
+Three things are promises to people outside the codebase and must not break within a major version: the database schema (additive migrations only), the parts of the plugin SDK marked stable, and stored content.
 
 Important rules live in:
 

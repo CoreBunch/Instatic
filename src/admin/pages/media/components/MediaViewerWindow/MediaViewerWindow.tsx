@@ -44,7 +44,7 @@ import { useDebouncedSave } from '../../hooks/useDebouncedSave'
 import { TagEditor } from '../TagEditor/TagEditor'
 import { ReplaceFileDialog } from '../ReplaceFileDialog/ReplaceFileDialog'
 import { ViewerBody } from '../viewers/ViewerBody'
-import { formatBytes } from '@admin/lib/formatBytes'
+import { formatBytes } from '@core/utils/formatBytes'
 import styles from './MediaViewerWindow.module.css'
 
 /**

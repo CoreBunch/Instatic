@@ -20,7 +20,6 @@ import { useAuthenticatedAdminUser } from '@admin/sessionContext'
 import { mergeBranch, refreshBranches, switchBranch, undoBranchMerge, useActiveBranchId, useBranchStore } from '@admin/state/branchStore'
 import { StepUpCancelledMessage, useStepUp } from '@admin/shared/StepUp'
 import { DeleteBranchDialog } from '@admin/shared/BranchSwitcher/DeleteBranchDialog'
-import { useConfirmAction } from '@admin/shared/dialogs/ConfirmDeleteDialog'
 import { UserAvatar } from '@admin/shared/UserAvatar/UserAvatar'
 import { Button } from '@ui/components/Button'
 import { FilterBar } from '@ui/components/FilterBar'
@@ -28,6 +27,7 @@ import { Skeleton } from '@ui/components/Skeleton'
 import { TagPill } from '@ui/components/TagPill'
 import { dismissToast, pushToast } from '@ui/components/Toast'
 import { CheckIcon } from 'pixel-art-icons/icons/check'
+import { MergeBranchDialog } from './MergeBranchDialog'
 import { ReviewChangeCard } from './ReviewChangeCard'
 import { ReviewFooter } from './ReviewFooter'
 import { ReviewNoteDialog } from './ReviewNoteDialog'
@@ -142,13 +142,12 @@ function Review({ branch, onReturnToMain }: ReviewProps) {
   // Dropping the branch is for whoever may delete it: a manager, or its creator.
   const canDrop = canActOnBranch(user, branch)
   const { runStepUp } = useStepUp()
-  const confirmAction = useConfirmAction()
   const data = useBranchReview(branchId)
   const [filter, setFilter] = useState<ReviewFilter>('all')
   const [resolutions, setResolutions] = useState<Record<string, MergeResolution>>({})
   // Off by default: a merge that deletes the branch cannot be undone.
   const [deleteAfter, setDeleteAfter] = useState(false)
-  const [dialog, setDialog] = useState<'request' | 'decline' | 'drop' | null>(null)
+  const [dialog, setDialog] = useState<'request' | 'decline' | 'drop' | 'merge' | null>(null)
   const [busy, setBusy] = useState(false)
 
   const me: ReviewUserLabel = {
@@ -194,8 +193,6 @@ function Review({ branch, onReturnToMain }: ReviewProps) {
     )
   }
 
-  // Narrowed copies for the closures below (TS drops the narrowing inside them).
-  const loadedPlan = plan
   const request = review.request
   const open = request?.status === 'open'
   const stale = open && request.contentHash !== review.contentHash
@@ -230,21 +227,8 @@ function Review({ branch, onReturnToMain }: ReviewProps) {
     }
   }
 
-  function merge(): void {
-    if (unresolved.length > 0 || loadedPlan.changes.length === 0) return
-    const count = loadedPlan.changes.length
-    const lands = `${count} change${count === 1 ? ' lands' : 's land'}`
-    confirmAction({
-      title: `Merge ${branchName} into main?`,
-      description: deleteAfter
-        ? `${lands} in main's draft and the branch is deleted, so this cannot be undone. Nothing is published.`
-        : `${lands} in main's draft. The success notification offers Undo while main stays as merged.`,
-      confirmLabel: 'Merge into main',
-      commit: () => { void runMerge() },
-    })
-  }
-
   async function runMerge(): Promise<void> {
+    setDialog(null)
     await withBusy('merge the branch', async () => {
       const result = await runStepUp(() => mergeBranch(branchId, 'merge', { resolutions, deleteBranch: deleteAfter }))
       const count = result.plan.changes.length
@@ -559,7 +543,7 @@ function Review({ branch, onReturnToMain }: ReviewProps) {
               userId={user.id}
               deleteAfter={deleteAfter}
               onDeleteAfterChange={setDeleteAfter}
-              onMerge={merge}
+              onMerge={() => setDialog('merge')}
               onUndo={() => {
                 void withBusy('undo the merge', async () => {
                   await undoMerge()
@@ -574,6 +558,15 @@ function Review({ branch, onReturnToMain }: ReviewProps) {
             />
           </div>
 
+          {dialog === 'merge' && canManage && plan.changes.length > 0 && unresolved.length === 0 && (
+            <MergeBranchDialog
+              branchName={branchName}
+              changes={plan.changes}
+              deleteAfter={deleteAfter}
+              onCancel={() => setDialog(null)}
+              onConfirm={() => { void runMerge() }}
+            />
+          )}
           {dialog === 'drop' && <DeleteBranchDialog branch={branch} onClose={() => setDialog(null)} />}
           {dialog === 'request' && (
             <ReviewNoteDialog

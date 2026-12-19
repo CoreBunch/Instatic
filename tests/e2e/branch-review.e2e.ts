@@ -303,7 +303,7 @@ test('the owner resolves the conflict and merges with a step-up', async ({ page 
   await page.getByTestId('review-delete-toggle').click()
   await page.getByTestId('review-merge').click()
   // Merging asks first, then steps up.
-  await page.getByRole('button', { name: 'Merge into main' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Merge and delete branch' }).click()
   await completeStepUp(page, OWNER.password)
   await expect(page.getByText(/Merged Launch review into main/)).toBeVisible({ timeout: 20_000 })
   await expect(page).toHaveURL(/\/admin\/site/)

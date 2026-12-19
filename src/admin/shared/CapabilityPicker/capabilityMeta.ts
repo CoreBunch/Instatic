@@ -159,7 +159,7 @@ export const CAPABILITY_META: Record<CoreCapability, CapabilityMeta> = {
   // ---------------------------------------------------------------------
   'data.custom.tables.read': {
     label: 'Browse custom tables',
-    description: 'Open the Data workspace; browse user-created (custom) tables and their field schemas. Does not reveal the internal system tables.',
+    description: 'Open the Data workspace; browse user-created (custom) tables, their fields and their entries, without editing. A role limited to its own entries still reads only those. Does not reveal the internal system tables.',
   },
   'data.custom.tables.manage': {
     label: 'Manage custom tables',
@@ -167,7 +167,7 @@ export const CAPABILITY_META: Record<CoreCapability, CapabilityMeta> = {
   },
   'data.system.tables.read': {
     label: 'Browse system tables',
-    description: 'See and open the four built-in system tables (Posts, Pages, Components, Layouts) in the Data workspace.',
+    description: 'See and open the four built-in system tables (Posts, Pages, Components, Layouts) in the Data workspace and read their entries, drafts included, without editing. A role limited to its own entries still reads only those.',
   },
   'data.system.tables.manage': {
     label: 'Manage system-table custom fields',

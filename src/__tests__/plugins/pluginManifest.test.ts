@@ -5,6 +5,13 @@ import {
   pluginAdminPageRoute,
   validatePluginRecordData,
 } from '@core/plugins/manifest'
+import {
+  definePlugin,
+  PluginManifestFileSchema,
+  PluginManifestSchema,
+  type DefinePluginConfig,
+  type PluginManifest,
+} from '@core/plugin-sdk'
 
 describe('plugin manifest validation', () => {
   it('accepts a declarative admin-page plugin manifest', () => {
@@ -741,5 +748,138 @@ describe('plugin manifest — frontend.origins', () => {
       expect(() => parsePluginManifest(withResource({ id: 'events', title: 'Events', uniqueField: 'notes', fields })))
         .toThrow(/must be a "text" field; "notes" is "longtext"/)
     })
+  })
+})
+
+// The manifest has one definition: the schema. The parser returns the value it
+// validated and `definePlugin` spreads its config, so neither can lose a field
+// the schema declares. These tests fail when a field is added to the schema
+// and the fixture below is not extended, which is the point: the fixture has
+// to exercise every field.
+describe('one manifest schema, no field lost on the way', () => {
+  const declared: DefinePluginConfig = {
+    id: 'acme.full',
+    name: 'Full',
+    version: '1.2.3',
+    apiVersion: 1,
+    minHostVersion: '0.0.1',
+    description: 'Every field the schema declares.',
+    author: { name: 'Acme', email: 'dev@acme.test', url: 'https://acme.test' },
+    license: 'MIT',
+    updatePublicKey: `${'A'.repeat(43)}=`,
+    homepage: 'https://acme.test',
+    repository: 'https://acme.test/repo',
+    keywords: ['full'],
+    icon: 'icon.svg',
+    permissions: [
+      'admin.navigation', 'editor.code', 'network.outbound', 'cms.content.read',
+      'members.read', 'frontend.assets', 'mail.send', 'cms.storage',
+    ],
+    networkAllowedHosts: ['api.acme.test', '*.acme.test'],
+    contentAccess: [{ table: 'posts', modes: ['read'] }],
+    appScopes: [{ name: 'read', description: 'See your purchases' }],
+    memberDataExport: true,
+    frontend: {
+      assets: [{ kind: 'script', src: 'https://js.acme.test/x.js', strategy: 'defer' }],
+      origins: { scripts: ['js.acme.test'] },
+    },
+    mail: {
+      templates: [{
+        key: 'welcome',
+        label: 'Welcome',
+        description: 'Sent on signup.',
+        variables: [{ name: 'name', label: 'Name', sample: 'Ada' }],
+        subject: 'Hi {name}',
+        body: 'Hello {name}',
+      }],
+    },
+    resources: [{
+      id: 'subs',
+      title: 'Subscribers',
+      fields: [{ id: 'email', label: 'Email', type: 'text', required: true }],
+      uniqueField: 'email',
+    }],
+    adminPages: [
+      { id: 'subs', title: 'Subscribers', content: { kind: 'resource', heading: 'Subscribers', resource: 'subs' } },
+      { id: 'app', title: 'App', content: { kind: 'app', heading: 'App', entry: 'admin/app.js' } },
+    ],
+    settings: [{ id: 'key', type: 'text', label: 'Key', secret: true }],
+  }
+
+  /** `plugin.json` as a build writes it, then as the host stores it after install. */
+  const file = {
+    ...definePlugin(declared).manifest,
+    entrypoints: { server: 'server/index.js', editor: 'editor/index.js', modules: 'modules/index.js' },
+    pack: { path: 'pack/site.json' },
+    permissions: [...declared.permissions, 'modules.register'],
+  }
+  const installed = {
+    ...file,
+    grantedPermissions: ['admin.navigation', 'network.outbound'],
+    assetBasePath: '/uploads/plugins/acme.full/1.2.3',
+    assetVersions: { 'frontend/app.js': '0123456789ab' },
+  }
+
+  it('the fixture exercises every field of both schemas', () => {
+    expect(Object.keys(file).sort()).toEqual(Object.keys(PluginManifestFileSchema.properties).sort())
+    expect(Object.keys(installed).sort()).toEqual(Object.keys(PluginManifestSchema.properties).sort())
+  })
+
+  it('definePlugin carries every declared field into the manifest', () => {
+    const { manifest } = definePlugin(declared)
+    for (const key of Object.keys(declared) as Array<keyof DefinePluginConfig & keyof typeof manifest>) {
+      expect(manifest[key]).toEqual(declared[key])
+    }
+  })
+
+  it('definePlugin leaves out what the config leaves undefined and fills the three defaults', () => {
+    const { manifest, modules, pack } = definePlugin({
+      id: 'acme.bare',
+      name: 'Bare',
+      version: '1.0.0',
+      permissions: [],
+      description: undefined,
+      keywords: undefined,
+    })
+    expect(manifest).toStrictEqual({
+      id: 'acme.bare',
+      name: 'Bare',
+      version: '1.0.0',
+      permissions: [],
+      apiVersion: 1,
+      resources: [],
+      adminPages: [],
+    })
+    expect(modules).toEqual([])
+    expect(pack).toBeNull()
+  })
+
+  it('parsePluginManifest returns every field of an installed manifest unchanged', () => {
+    const parsed = parsePluginManifest(installed)
+    for (const key of Object.keys(PluginManifestSchema.properties) as Array<keyof PluginManifest>) {
+      if (key === 'adminPages') continue
+      expect(parsed[key]).toEqual(installed[key] as PluginManifest[typeof key])
+    }
+    // Admin pages come back as declared, plus the route the host derives.
+    expect(parsed.adminPages).toEqual(file.adminPages.map((page) => ({
+      ...page,
+      route: `/admin/plugins/acme.full/${page.id}`,
+    })))
+    // The allowlist a gated fetch is checked against: once lost by a
+    // field-by-field copy, which turned every outbound call into a refusal.
+    expect(parsed.networkAllowedHosts).toEqual(['api.acme.test', '*.acme.test'])
+  })
+
+  it('parsePluginManifest leaves its input untouched and omits absent optional fields', () => {
+    const input = { id: 'acme.bare', name: 'Bare', version: '1.0.0', apiVersion: 1 }
+    const snapshot = structuredClone(input)
+    const parsed = parsePluginManifest(input)
+    expect(input).toStrictEqual(snapshot)
+    expect(parsed).toStrictEqual({ ...input, permissions: [], resources: [], adminPages: [] })
+  })
+
+  it('parsePluginManifest still drops a key the schema does not know', () => {
+    const parsed = parsePluginManifest({ ...installed, notAManifestField: true })
+    expect(parsed).not.toHaveProperty('notAManifestField')
   })
 })

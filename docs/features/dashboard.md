@@ -9,12 +9,15 @@ The Dashboard is the **canonical implementation** of the borderless-tile-card pa
 ## TL;DR
 
 - Page entrypoint: `src/admin/pages/dashboard/DashboardPage.tsx`.
-- Grid: `DashboardGrid` — 12 columns × 70px row track. `auto-flow: dense` lets widgets backfill earlier gaps.
+- Grid: `DashboardGrid`, 12 columns × 70px row track. Every cell has an explicit column and row; the grid has no auto-flow, so gaps the user leaves stay.
 - Widget registry: `dashboardWidgetRegistry` singleton in `src/core/dashboard/registry.ts`. First-party widgets register on mount; plugins with `dashboard.widgets.register` contribute more.
 - Widgets are draggable (move) and resizable (column / row span). Drop targets and resize previews use `--accent-3` for the dashed indicator.
-- Customize mode: dashed outline + bottom-docked `<BlockLibrary>` of unused widgets. Toggled by a top-toolbar button.
-- Layout persists per-user via `useDashboardLayout` (server-side `user_preferences`).
+- Customize mode: dashed outline + bottom-docked `<BlockLibrary>` of unused widgets. Toggled by the "Customize" button above the grid.
+- Layout persists per-user via `useDashboardLayout(canShow)` (server-side `user_preferences`). The default layout is built per viewer by `buildDefaultItems(canShow)`.
+- `canSeeDashboardWidget(user, id)` in `src/admin/pages/dashboard/widgets/index.ts` hides a first-party tile, on the grid and in the block library, when the user lacks the capability its data needs.
 - Most widgets load from `/admin/api/cms/dashboard/<domain>` via `handleDashboardRoutes`. Publishing status and AI usage reuse the publish status and AI audit endpoints.
+- Every data hook in `hooks/useDashboardStats.ts` returns `{ data, loading, error, refresh }`. A failed read shows `WidgetLoadError` and a Retry header action, not a skeleton.
+- The page header carries the greeting and one action, "Open site editor", shown only to users who can open the Site workspace.
 
 ---
 
@@ -35,10 +38,10 @@ src/admin/pages/dashboard/
 │   ├── LiquidProgressRing.tsx   — animated liquid-filled ring (onboarding completion)
 │   └── LiquidProgressRing.module.css
 ├── hooks/
-│   ├── useDashboardLayout.ts    — layout state (positions / sizes) + DnD + resize math
+│   ├── useDashboardLayout.ts    — layout state (positions / sizes), default layout, snap + collision math
 │   ├── useDashboardStats.ts     — per-widget CMS dashboard endpoint hooks
 │   ├── useDashboardWidgets.ts   — subscribes to the live widget registry
-│   └── useOnboardingState.ts    — onboarding checklist state
+│   └── useOnboardingState.ts    — onboarding step facts + canRunOnboarding()
 └── widgets/                     — first-party widgets (each is a DashboardWidgetDefinition)
     ├── ActivityWidget.tsx
     ├── AiUsageWidget.tsx
@@ -50,8 +53,9 @@ src/admin/pages/dashboard/
     ├── PublishLineupWidget.tsx
     ├── PublishingStatusWidget.tsx
     ├── StorageWidget.tsx
+    ├── WidgetLoadError.tsx      — shared failed-read message + WidgetRetry()
     ├── widgets.module.css       — widget-shared CSS
-    └── index.ts                 — registerFirstPartyDashboardWidgets()
+    └── index.ts                 — registerFirstPartyDashboardWidgets(), canSeeDashboardWidget()
 
 src/core/dashboard/
 ├── types.ts                     — DashboardWidgetDefinition, DashboardWidgetSize, ...
@@ -66,13 +70,13 @@ src/core/dashboard/
 `DashboardGrid` is a 12-column CSS grid with a fixed row height. Each widget cell:
 
 - `--col`, `--row` — explicit grid placement (persisted)
-- `--span: <N>` — column span (3, 4, 6, 8, 12)
-- `--rows: <N>` — row span (height in row tracks)
+- `--span: <N>`: column span, any integer from `MIN_COLS` (3) to `MAX_COLS` (12)
+- `--rows: <N>`: row span, any integer from `MIN_ROWS` (2) to `MAX_ROWS` (8)
 
 ```css
 .gridLayout {
   --row-h: 70px;
-  --gap:   1px;                         /* 16px in customize mode */
+  --gap:   var(--space-px);             /* var(--space-2xl) in customize mode */
   display:               grid;
   grid-template-columns: repeat(12, 1fr);
   grid-auto-rows:        var(--row-h);
@@ -85,11 +89,21 @@ src/core/dashboard/
 }
 ```
 
+The grid sets no `grid-auto-flow`. Each cell renders at the `col` / `row` stored in its `DashboardItem`, so widgets stay where they are placed and empty cells between them are kept.
+
+### Loading and missing widgets
+
+`DashboardPage` passes `gridDefinitions` to the grid. While `useDashboardLayout` is still loading the saved layout, `gridDefinitions` is an empty map, so every slot renders a skeleton and no widget mounts or fetches until the saved layout is known.
+
+A layout entry whose widget is not registered keeps its slot as a skeleton, because plugin widgets register after mount. After `WIDGET_REGISTRATION_GRACE_MS` (8 s) a slot that still has no definition is hidden. It is filtered out of `visibleItems` only; the entry stays in the saved layout and the tile returns when its plugin registers the widget again. Entries the viewer may not see (`canSeeDashboardWidget`) are filtered out the same way.
+
 ### Customize mode
 
-Customize mode widens the gap from 1px → 16px, animated via `transition: gap 220ms cubic-bezier(0.4, 0, 0.2, 1)`. The grid also gets a dashed sky-tinted outline (`--accent-3` at low alpha) as the affordance.
+Customize mode widens the gap from `--space-px` to `--space-2xl`, animated via `transition: gap 220ms cubic-bezier(0.4, 0, 0.2, 1)`. The grid also gets a dashed sky-tinted outline (`--accent-3` at low alpha) as the affordance.
 
 The transition works because CSS Grid's `gap` is natively animatable in shipping browsers; the columns are `1fr` so they auto-resize as the gap interpolates, and the cards reflow smoothly.
+
+The floating customize bar (`FloatingActionBar` in `DashboardPage.tsx`) holds "Add block", "Reset layout" (`resetLayout()`), "Show setup guide" (`restoreOnboarding()`, shown only when the viewer passes `canRunOnboarding` and has dismissed the panel), and "Done".
 
 ### 1px gap pattern
 
@@ -107,7 +121,7 @@ Each widget is a `DashboardWidgetDefinition`:
 interface DashboardWidgetDefinition {
   id:           string                          // 'storage', 'pages', 'activity', ...
   ownerId:      string                          // 'core' for first-party widgets
-  name:         string                          // 'Storage usage', 'Pages', ...
+  name:         string                          // 'Storage', 'Pages', ...
   description:  string
   icon:         PixelArtIconComponent
   defaultSize:  DashboardWidgetSize             // initial column span
@@ -124,26 +138,41 @@ interface DashboardWidgetDefinition {
 | 8     | two-thirds |
 | 12    | full    |
 
+`DashboardWidgetSize` limits `defaultSize` only. Once a widget is on the grid, the resize handles set its span to any integer from 3 to 12.
+
 `tint` maps to `mint` / `lilac` / `sky` / `peach`, which `Widget` turns into `--accent-1` through `--accent-4` for the title dot and chart accents. First-party widgets import pixel-art icon components directly. Plugin widgets use the SDK's `iconName` string, which the host resolves through `src/admin/pages/dashboard/widgetIcons.ts` before registering the same host definition.
 
 ### First-party widgets
 
-| id         | Registry span | Seeded layout | Tint  | Shows |
-|------------|---------------|---------------|-------|-------|
-| `storage`  | 6             | 12 × 4        | sky   | Total disk usage plus media/plugin/database breakdown |
-| `pages`    | 3             | 3 × 3         | lilac | Published, draft, scheduled, and trailing-week page counts |
-| `posts`    | 3             | 3 × 3         | peach | Total posts, category count, scheduled count, and 28-day bars |
-| `media`    | 3             | 3 × 3         | peach | File count, total bytes, and latest thumbnails |
-| `status`   | 3             | 3 × 3         | mint  | Publishing status, last publication, and unpublished site changes |
-| `activity` | 4             | 6 × 5         | peach | Recent audit-backed admin activity; endpoint requires `audit.read` |
-| `publish`  | 4             | 6 × 5         | sky   | Scheduled, recently published, and draft content rows |
-| `plugins`  | 4             | 6 × 5         | mint  | Installed plugin counts and lifecycle-state rows |
-| `domain`   | 3             | 6 × 3         | sky   | Configured public host, port, and HTTPS configuration |
-| `ai-usage` | 3             | Library only  | lilac | This-month AI spend, chats, top scope, and daily spend sparkline |
+| id         | Name              | Registry span | Default layout (all visible) | Tint  | Needs capability | Shows |
+|------------|-------------------|---------------|------------------------------|-------|------------------|-------|
+| `pages`    | Pages             | 3             | 3 × 3                        | lilac | none             | Published count, trailing-week delta, draft and scheduled counts |
+| `posts`    | Posts             | 3             | 3 × 3                        | peach | none             | Total posts, category count, and 28-day bars |
+| `media`    | Media             | 3             | 3 × 3                        | peach | `media.read`     | File count, total bytes, and latest thumbnails |
+| `status`   | Publishing status | 3             | 3 × 3                        | mint  | `site.read`      | Publishing status, last publication, and unpublished site changes |
+| `publish`  | Publish lineup    | 4             | 6 × 4                        | sky   | none             | Scheduled, recently published, and draft content rows |
+| `activity` | Activity          | 4             | 6 × 4                        | peach | `audit.read`     | Recent audit-backed admin activity |
+| `storage`  | Storage           | 6             | 4 × 3                        | sky   | `storage.elect`  | Total disk usage plus image/video/document/plugin/database breakdown |
+| `plugins`  | Plugins           | 4             | 4 × 3                        | mint  | `plugins.read`   | One row per installed plugin with its state: Active, Off, or Error |
+| `domain`   | Domain            | 3             | 4 × 3                        | sky   | none             | Configured public origin without its scheme, and whether it is HTTPS |
+| `ai-usage` | AI usage          | 3             | Library only                 | lilac | `ai.audit.read`  | This-month AI spend, chats, top scope, and daily spend sparkline |
 
-`Registry span` is the widget's `defaultSize`, used when the user drops it from the Block Library. `Seeded layout` is the fresh-user grid in `useDashboardLayout.ts`; `ai-usage` is first-party but intentionally starts in the Block Library instead of the default grid.
+`Registry span` is the widget's `defaultSize`, used when the user adds it from the Block Library. `Default layout` is columns × rows from `DEFAULT_BANDS` in `useDashboardLayout.ts` for a viewer who can see every widget; see "Default layout" for how the bands adapt. `ai-usage` is first-party but starts in the Block Library, not on the default grid.
+
+`Needs capability` is `WIDGET_CAPABILITY` in `src/admin/pages/dashboard/widgets/index.ts`, in addition to `dashboard.read`. It mirrors the server gates (`DASHBOARD_READERS`, the publish status endpoint, the AI audit endpoint). `canSeeDashboardWidget(user, id)` returns false when the user lacks the listed capability. `DashboardPage` applies it to the registry list (which feeds the grid and the Block Library), to the saved layout entries, and to the default layout, so a user is never shown a permission message where a tile should be. Plugin widgets have no entry and are always visible.
 
 Each widget renderer composes the shared `<Widget>` primitive and receives only `{ span, editing }` from the grid. Data-backed widgets fetch through their own hook (`usePagesStats`, `useStorageStats`, `usePublishLineupStats`, ...), not through one aggregate dashboard request.
+
+### Widget states
+
+| State   | What the tile shows |
+|---------|---------------------|
+| Loading | `<Widget loading>` skeleton body while the hook's `loading` is true |
+| Failed  | `<WidgetLoadError message={error} />` in the body and `WidgetRetry(error, editing, refresh)` as the header action. Both come from `widgets/WidgetLoadError.tsx`. The Retry button is hidden in customize mode |
+| Empty   | One muted sentence using `.widgetHint` (or `.widgetFootHint` when it sits under a stat) from `widgets.module.css` |
+| Loaded  | The widget's content, gated on `data` being present |
+
+Empty-state copy: Media shows the file count and "Nothing uploaded yet."; Plugins shows "No plugins installed yet."; Activity and Publish lineup show a one-line hint. Lists in Activity and Publish lineup start at the top of the tile.
 
 ### Plugin-contributed widgets
 
@@ -175,7 +204,7 @@ library tile (library:<id>)      → add widget at drop cell, remove from librar
 
 A translucent ghost (`.dropPreview`) tracks the proposed drop cell. Positioned absolutely (not as a grid item) so its `top`/`left`/`width`/`height` can transition smoothly across cells. CSS Grid's `grid-column-start` isn't transitionable in all browsers; pixel coordinates are the cross-browser path.
 
-The ghost is only shown when the destination is valid — if the proposed cell overlaps an existing widget, `dropTarget` is `null` and the ghost hides. The ghost disappearing IS the signal that the drop will be rejected.
+`resolveDropTarget` in `DashboardPage.tsx` computes the target for both the preview and the drop. When the snapped cell overlaps an existing widget, it scans down the same column to the first row where the widget fits, and the ghost shows there. `dropTarget` is `null`, and the ghost hidden, only when the pointer is not over the grid.
 
 ### Resize handles
 
@@ -193,28 +222,45 @@ Edge handles resize column span (left / right) or row span (top / bottom). The c
 └─────────────────────────┘
 ```
 
-Resize math snaps to integer column / row deltas in `useDashboardLayout.ts`. The JS reads the same `GRID_ROW_HEIGHT` / `GRID_GAP` constants the CSS uses, so resize previews land on a pixel-accurate cell boundary.
+Resize snaps to integer column / row deltas and clamps to `MIN_COLS`..`MAX_COLS` (3 to 12) and `MIN_ROWS`..`MAX_ROWS` (2 to 8). Any widget that then overlaps the resized one is pushed down (`resolveCollisions` in `useDashboardLayout.ts`). The row height comes from `GRID_ROW_HEIGHT` (70, mirrored by `--row-h` in the CSS). The gap is read from the rendered grid with `readDashboardGridGap(grid)`; `EDITING_GRID_GAP` (16) is the fallback when the grid cannot be measured.
 
 ---
 
 ## Layout persistence
 
-`useDashboardLayout(...)` is the source of truth for widget positions, sizes, and order.
+`useDashboardLayout(canShow)` in `src/admin/pages/dashboard/hooks/useDashboardLayout.ts` is the source of truth for widget positions and sizes, the onboarding-dismissed flag, and the Block Library height. `canShow` is a `(widgetId: string) => boolean` predicate; `DashboardPage` passes `canSeeDashboardWidget` bound to the current user.
 
-| Action            | What it writes                                          |
-|-------------------|---------------------------------------------------------|
-| Move widget       | `{ widgetId, col, row }`                                |
-| Resize widget     | `{ widgetId, span, rows }`                              |
-| Add from library  | Append `DashboardItem` to the user's layout            |
-| Remove widget     | Remove from layout; widget returns to library          |
+| Method                                  | Effect on the layout |
+|-----------------------------------------|----------------------|
+| `moveWidget(id, col, row)`              | Sets `col` / `row`. Rejected when the destination overlaps another widget |
+| `resize(id, size)` / `resizeRows(id, rows)` | Sets the column or row span, then pushes overlapping widgets down |
+| `addWidget(id, size, rows?, col?, row?)` | Appends a `DashboardItem`. Without a cell it lands below every existing widget |
+| `removeWidget(id)`                      | Removes the item; the widget returns to the library |
+| `resetLayout()`                         | Replaces `items` with `buildDefaultItems(canShow)` |
+| `dismissOnboarding()` / `restoreOnboarding()` | Sets `onboardingDismissed` |
+| `setLibraryHeight(px)`                  | Sets the clamped Block Library height |
 
 The layout is persisted server-side in the `user_preferences` table under key `dashboard-layout`. The endpoint is `PUT /admin/api/cms/me/preferences/dashboard-layout` (handled by `handleUserPreferencesRoutes`).
 
 This is **per-user, not per-site** — every user has their own dashboard arrangement.
 
+Load and save:
+
+1. On mount the hook holds the default layout and fetches the preference. `isLoading` is true until the fetch settles. A stored preference replaces the default; a missing one or a failed read keeps it.
+2. Every layout change after the load schedules a debounced save (`SAVE_DEBOUNCE_MS`, 600 ms). Nothing is saved before the load settles.
+3. On unmount a change still waiting on the debounce is saved immediately.
+
 ### Default layout
 
-New users start with a default layout (first-party widgets pre-positioned). `useDashboardLayout(...)` renders `DEFAULT_LAYOUT` immediately and swaps in the saved `dashboard-layout` preference only when one exists.
+`buildDefaultItems(canShow)` builds the default from `DEFAULT_BANDS`:
+
+| Band | Rows | Widgets |
+|------|------|---------|
+| 1    | 3    | `pages`, `posts`, `media`, `status` |
+| 2    | 4    | `publish`, `activity` |
+| 3    | 3    | `storage`, `plugins`, `domain` |
+
+Each band is one horizontal strip. Widgets for which `canShow` returns false are dropped, the remaining widgets in the band share the 12 columns equally (`MAX_COLS / count`), and a band with no visible widget is skipped so the next band moves up. A viewer without `audit.read` gets `publish` at 12 columns in band 2. Keep every band at 1, 2, 3, or 4 widgets so the division stays whole.
 
 ---
 
@@ -233,13 +279,13 @@ The dashboard fans out into **per-domain** endpoints under `/admin/api/cms/dashb
 | `/dashboard/activity`       | `useRecentActivityStats` | `dashboard.read` + `audit.read` | `{ rows: [{ id, action, actor, targetCode, targetText, createdAt }] }` |
 | `/dashboard/domain`         | `useDomainStats`         | `dashboard.read` | `{ publicOrigin: string \| null }` |
 
-Every endpoint requires `dashboard.read`. Media, plugins, activity, and storage also require their domain capability; a rejected request returns 403. The Storage tile displays a permission message after a 403 instead of staying in its loading state. Storage uses `storage.elect`, the permission for inspecting and choosing installation storage adapters.
+Every endpoint requires `dashboard.read`. Media, plugins, activity, and storage also require their domain capability; a rejected request returns 403. The client hides those tiles from users without the capability (`canSeeDashboardWidget`), so the 403 is the server-side backstop. `useStorageStats` maps a 403 to the error "You don’t have permission to view storage usage." Storage uses `storage.elect`, the permission for inspecting and choosing installation storage adapters.
 
-The Domain endpoint returns `configuredPublicOrigin()` from `server/auth/security.ts`. This is the first normalized public origin from `PUBLIC_ORIGIN` or platform auto-detection. When it is unset, `publicOrigin` is `null` and the widget shows setup guidance. The widget shows the hostname and any non-default port. “HTTPS configured” describes the URL scheme. The widget shows an error with a retry action when the request fails.
+The Domain endpoint returns `configuredPublicOrigin()` from `server/auth/security.ts`. This is the first normalized public origin from `PUBLIC_ORIGIN` or platform auto-detection. When it is unset, `publicOrigin` is `null` and the widget shows setup guidance. Otherwise the widget shows the origin without its scheme, and “HTTPS configured” when the scheme is `https`.
 
 Pages, posts, and publish lineup use the table-family and row-read policy in `server/auth/dataAccess.ts`. The SQL scope in `server/repositories/dashboard/content.ts` excludes unreadable table families, other authors' rows for own-only roles, deleted rows/tables, and non-main branches **before** counts, histograms, sorting, or limits. Author ownership takes precedence over creator fallback. A dashboard-only user receives empty content statistics and lineup; category counts include only readable post-type tables. `site.read` alone grants no row access. Regression coverage: `src/__tests__/server/dashboardAccess.test.ts`.
 
-Publish lineup shows the canonical path for each routable row. The homepage is `/`. Published rows use the active version’s slug. Scheduled and draft rows use their draft slug. Templates and rows without a public route show the entry slug and “No public path.” Each row opens its stable row ID on main in Site, Content, or Data. Pages and components open in Data for viewers without Site access. An open tile refreshes scheduled rows at their deadline and at least once a minute while schedules remain. A row still scheduled after its deadline shows “Overdue.”
+Publish lineup shows the canonical path for each routable row. The homepage path is `/`, which the widget labels “Home”. Published rows use the active version’s slug. Scheduled and draft rows use their draft slug. Templates and rows without a public route show the entry slug and “No public path.” Each row opens its stable row ID on main in Site, Content, or Data. Pages and components open in Data for viewers without Site access. An open tile refreshes scheduled rows at their deadline and at least once a minute while schedules remain. A row still scheduled after its deadline shows “Overdue.”
 
 Widgets that reuse existing endpoints:
 
@@ -265,23 +311,39 @@ Endpoints that don't bin timestamps receive the `?tz=` param but ignore it. The 
 
 There is **no quota** — self-hosted Instatic never imposes an artificial disk cap, so the widget shows real usage and stretches its breakdown bar to fill the full width.
 
-Each CMS hook fetches on mount through `useAsyncResource` + `apiRequest`, validates the response with TypeBox, sends the viewer's `tz` query, aborts on unmount, and leaves the widget in its skeleton/empty state on failure. There is no shared dashboard aggregate request and the header `RangeTabs` state does not change first-party endpoint queries today; first-party widget scopes are fixed per hook (`this week`, 28 days, this month, etc.).
+### Hook contract
+
+Each CMS hook in `src/admin/pages/dashboard/hooks/useDashboardStats.ts` fetches on mount through `useAsyncResource` + `apiRequest` (`fetchDashboardEndpoint`), validates the response with TypeBox, sends the viewer's `tz` query, and aborts on unmount. Every hook returns `{ data, loading, error, refresh }`:
+
+- `data` is `null` until a read succeeds.
+- `error` is a display string. It is the thrown error's message (for an `ApiError`, the server's `{ error }` envelope) or, when that is empty, the hook's fallback (“Couldn’t load pages.”, “Couldn’t load recent activity.”, ...).
+- `refresh()` runs the read again; the Retry header action calls it.
+
+There is no shared dashboard aggregate request and no dashboard-wide date range. Widget scopes are fixed per hook (this week, 28 days, this month).
 
 ---
 
 ## Onboarding panel
 
-`OnboardingPanel` is a first-run checklist shown at the top of the dashboard:
+`OnboardingPanel` (`src/admin/pages/dashboard/components/OnboardingPanel.tsx`) is a setup checklist shown above the grid. The steps are `ONBOARDING_STEP_IDS` in `src/admin/pages/dashboard/hooks/useOnboardingState.ts`, in this order:
 
-- [ ] Set site identity
-- [ ] Choose Core Framework import
-- [ ] Edit the Home page
-- [ ] Install a plugin
-- [ ] Invite your team
+| Step id     | Title                            | Done when | Button action |
+|-------------|----------------------------------|-----------|---------------|
+| `framework` | Choose your styling base         | `site.settings.framework` is set | Opens `FrameworkManagerDialog` |
+| `homePage`  | Build and publish your home page | The dashboard `pages` stats report at least one published page | `/admin/site` |
+| `email`     | Set up email                     | The mail overview reports `mode === 'send'` | `/admin/email` |
+| `team`      | Invite your team                 | The users list has more than one user | `/admin/users?invite` (opens the invite dialog) |
+| `plugin`    | Install a plugin                 | At least one plugin is installed | `/admin/plugins` |
 
-State lives in `useOnboardingState(...)`. It reads the current site, the dashboard `pages` stats, installed plugins, and users concurrently, then maps them through the pure `deriveOnboardingFacts` (unit-tested without the network). Setup seeds one empty, unpublished Home page, so "Edit the Home page" reads `active` until the `pages` stats report at least one published page, then `done`; publishing is the signal because it is what puts the site on the frontend, and it completes for a one-page site. Framework import defaults to `active` until the user picks a framework mode.
+`useOnboardingState(enabled)` returns `{ facts, refresh }`. `facts` is `OnboardingFacts`: one boolean per step id plus `loading`. The hook reads the site, the `pages` stats, the mail overview, the users list, and the plugin list concurrently in one `Promise.allSettled`, then maps them through the pure `deriveOnboardingFacts`. A read that fails leaves its step not done. With `enabled` false nothing is fetched.
 
-The panel is dismissible per-user and persisted with the dashboard layout preference (`dashboard-layout`). `useDashboardLayout.restoreOnboarding()` flips the same preference flag back to visible.
+Who sees it: `canRunOnboarding(user)` requires `site.structure.edit`, `mail.manage`, `users.manage`, and `plugins.install`, so the guide never points at a workspace the user cannot open. `DashboardPage` shows the panel when all of these hold: `canRunOnboarding(user)`, the layout preference has loaded, `layout.onboardingDismissed` is false, and `facts.loading` is false. Waiting for both reads keeps the panel from flashing at a user who dismissed it.
+
+Step states in the panel are `done`, `next`, and `todo`. The first step that is not done is `next` and is the only one with a primary button; later open steps use a secondary button and done steps a ghost button. Every step's button stays usable, so steps can be taken in any order.
+
+The header card also carries two outbound buttons, "Star on GitHub" and "Explore Instatic Pro" (`GITHUB_URL`, `PRO_URL` in `OnboardingPanel.tsx`). They are not steps and never count toward progress. When every step is done the heading reads "You're all set".
+
+Dismissal is per-user and saved in the `dashboard-layout` preference (`dismissOnboarding()`). "Show setup guide" in the customize bar calls `restoreOnboarding()`, which clears the same flag.
 
 ---
 
@@ -337,17 +399,21 @@ export function registerFirstPartyDashboardWidgets() {
 }
 ```
 
-That's it. Users see it in the BlockLibrary; dragging it onto the grid persists the layout.
+Users see it in the BlockLibrary; dragging it onto the grid persists the layout.
+
+If the widget reads data, follow the pattern in `PagesWidget.tsx`: take `{ data, loading, error, refresh }` from the hook, pass `loading` and `action={WidgetRetry(error, editing, refresh)}` to `<Widget>`, render `<WidgetLoadError message={error} />`, and gate the content on `data`. If its endpoint needs a capability beyond `dashboard.read`, add the widget id to `WIDGET_CAPABILITY` in `widgets/index.ts`. To put it on the default grid, add its id to a band in `DEFAULT_BANDS`.
 
 ### Register a plugin widget
 
 Plugins with `dashboard.widgets.register` permission register widgets from their admin-window entrypoint via `api.dashboard.widgets.register(...)`. The widget's `component` runs in the **admin React app** (not the QuickJS sandbox). Plugin server code runs sandboxed; plugin dashboard widgets do not.
 
-Every dashboard render location supplies the widget's plugin context, including the grid, Customize mode, and the Block Library preview. Host hooks imported from `@instatic/host-hooks` therefore resolve the registering plugin just as they do in panels, app pages, and canvas overlays.
+Every dashboard render location supplies the widget's plugin context, including the grid, Customize mode, and the Block Library preview. Host hooks imported from `@instatic-cms/plugin-sdk/host-hooks` therefore resolve the registering plugin just as they do in panels, app pages, and canvas overlays.
 
 ### Gate widget data on capability
 
-Dashboard widget definitions do not carry a `requires` field. Gate sensitive data at the endpoint that feeds the widget:
+Dashboard widget definitions do not carry a `requires` field. Gate in two places.
+
+Server, in `server/handlers/cms/dashboard/index.ts`:
 
 ```ts
 const DASHBOARD_READERS = {
@@ -355,19 +421,20 @@ const DASHBOARD_READERS = {
 }
 ```
 
-`handleDashboardRoutes` calls `requireCapability` before invoking the reader. The widget hook treats a failed request as a non-fatal empty/skeleton state, so users without that capability do not receive the protected payload.
+`handleDashboardRoutes` calls `requireCapability(req, db, 'dashboard.read')`, then checks the endpoint's own capability with `userHasCapability(user, endpoint.capability)` and returns 403 `{ error: 'Forbidden' }` when it is missing. The reader runs only after both pass.
 
-### Add a new size to the grid
+Client, in `src/admin/pages/dashboard/widgets/index.ts`: add the same capability to `WIDGET_CAPABILITY` so `canSeeDashboardWidget` hides the tile from users who would get that 403.
 
-Sizes are constrained to `3 | 4 | 6 | 8 | 12` (factors of 12). Add a new value:
+### Add a new default size
+
+`defaultSize` is constrained to `3 | 4 | 6 | 8 | 12`. Add a new value:
 
 1. Update `DashboardWidgetSize` in `src/core/dashboard/types.ts`.
 2. Update the BlockLibrary's preview tile (each library tile shows its `defaultSize`).
-3. Update the grid math in `useDashboardLayout.ts` if the new size needs special handling (it usually doesn't — CSS Grid handles it).
 
-### Fall back to default layout
+### Reset to the default layout
 
-The hook has no in-page reset control. It starts from `DEFAULT_LAYOUT` on every mount, then replaces that optimistic layout with the stored `dashboard-layout` preference if the preference exists. Clearing that user preference is what makes the next mount stay on the seeded default layout.
+"Reset layout" in the customize bar calls `resetLayout()`, which replaces the grid items with `buildDefaultItems(canShow)` for the current viewer and saves through the normal debounce. It leaves `onboardingDismissed` and the library height unchanged.
 
 ---
 
@@ -378,10 +445,13 @@ The hook has no in-page reset control. It starts from `DEFAULT_LAYOUT` on every 
 | Recreating the borderless-tile-card look manually                  | `<Widget tint="...">`                                    |
 | Using `--bg-body` (pure black) as a widget body fill             | `--bg-surface-2` — the gap reveals the parent       |
 | Hovering changes a border instead of a tone                        | Background tone lift (`-surface-2` → `-3`)               |
-| Inventing a new size (e.g. 5 columns)                              | Stay with the factor-of-12 grid sizes                    |
+| Inventing a new `defaultSize` (e.g. 5 columns)                     | Stay with `3 \| 4 \| 6 \| 8 \| 12`                        |
+| A widget that stays in its skeleton when its read fails            | `<WidgetLoadError>` + `WidgetRetry` from `widgets/WidgetLoadError.tsx` |
+| Showing a permission message inside a first-party tile             | Add the capability to `WIDGET_CAPABILITY` so the tile is hidden |
+| Deleting a layout entry because its widget is not registered       | Filter it from `visibleItems`; the saved entry stays for when the plugin returns |
 | Dispatching dashboard data through the editor store                | Use the per-widget hooks in `useDashboardStats.ts` — the dashboard is self-contained |
 | Adding pages-specific UI to a widget                               | Widgets are for read-only KPIs / activity. Use a workspace for editing. |
-| Hardcoding a widget's position outside the default layout           | Add it to `DEFAULT_LAYOUT` in `useDashboardLayout`; users can move it. |
+| Hardcoding a widget's position outside the default layout           | Add its id to a band in `DEFAULT_BANDS` in `useDashboardLayout.ts`; users can move it. |
 | Reading `useEditorStore` from inside a widget                      | The dashboard is in the admin shell, not the editor — the editor store isn't mounted here. |
 
 ---
@@ -396,11 +466,13 @@ The hook has no in-page reset control. It starts from `DEFAULT_LAYOUT` on every 
 - Source-of-truth files:
   - `src/admin/pages/dashboard/DashboardPage.tsx` — page entrypoint
   - `src/admin/pages/dashboard/components/DashboardGrid.tsx` / `.module.css` — canonical grid implementation
-  - `src/admin/pages/dashboard/widgets/index.ts` — first-party registration
+  - `src/admin/pages/dashboard/widgets/index.ts`: first-party registration, `WIDGET_CAPABILITY`, `canSeeDashboardWidget`
+  - `src/admin/pages/dashboard/widgets/WidgetLoadError.tsx`: shared failed-read state
   - `src/core/dashboard/registry.ts` — registry singleton
   - `src/core/dashboard/types.ts` — `DashboardWidgetDefinition`
-  - `src/admin/pages/dashboard/hooks/useDashboardLayout.ts` — layout state + DnD
+  - `src/admin/pages/dashboard/hooks/useDashboardLayout.ts`: layout state, `DEFAULT_BANDS`, `buildDefaultItems`
   - `src/admin/pages/dashboard/hooks/useDashboardStats.ts` — stats fetch
+  - `src/admin/pages/dashboard/hooks/useOnboardingState.ts`: `ONBOARDING_STEP_IDS`, `canRunOnboarding`, `deriveOnboardingFacts`
   - `server/handlers/cms/dashboard/index.ts` — `/admin/api/cms/dashboard` route handler + endpoint registry
   - `server/handlers/cms/dashboard/types.ts` — every response shape + `DashboardRequestContext`
   - `server/repositories/dashboard/posts.ts` — Posts widget reader (timezone-aware histogram)

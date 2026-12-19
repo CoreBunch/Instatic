@@ -27,7 +27,7 @@ import { buildRouteFrame } from '@core/templates/contextFrames'
 import { publishPage } from '@core/publisher'
 import { buildSiteCssBundle } from '../../../publish/siteCssBundle'
 import { buildPublishedSiteModuleJsMap, resolveModuleScripts } from '../../../publish/moduleJsBundle'
-import { prefetchLoopData, publishedDataRowToEntryItem } from '../../../publish/loopPrefetch'
+import { draftLoopRowsFor, prefetchLoopData, publishedDataRowToEntryItem } from '../../../publish/loopPrefetch'
 import { LOOP_RUNTIME_VERSION } from '../../../publish/loopRuntime'
 import { prefetchMediaAssets } from '../../../publish/mediaPrefetch'
 import { registry } from '@core/module-engine'
@@ -118,9 +118,10 @@ export async function handleRowPreview(
     entryStack: [await publishedDataRowToEntryItem(db, draftPublishedRow, table.fields)],
     route: buildRouteFrame(syntheticUrl.toString()),
   }
-  const loopData = await prefetchLoopData(merged, snapshot.site, db, undefined, {
-    branchId: scope.branchId,
-  })
+  // The template's loops can bind any table, so they follow what this caller
+  // may open: published rows on main, and off main the branch's draft rows
+  // for a caller who may see every one of them.
+  const loopData = await prefetchLoopData(merged, snapshot.site, db, undefined, await draftLoopRowsFor(db, scope, user))
   const mediaAssets = await prefetchMediaAssets(merged, snapshot.site, registry, db, {
     templateContext,
     loopData,
@@ -147,6 +148,7 @@ export async function handleRowPreview(
       html: published.html,
       pageId: merged.id,
       slug: merged.slug,
+      path: syntheticUrl.pathname,
       siteId: snapshot.site.id,
       moduleScripts: resolveModuleScripts(published.jsModuleIds, moduleJsMap),
     },

@@ -100,4 +100,49 @@ describe('composeTemplateChain', () => {
     const ids = Object.keys(merged.nodes)
     expect(new Set(ids).size).toBe(ids.length) // all unique
   })
+
+  describe('a styled outlet', () => {
+    const styledLayout = (outlet: Record<string, unknown>): Page => {
+      const l = layout()
+      l.nodes.L_outlet = { ...l.nodes.L_outlet, props: { tag: 'section', customTag: '' }, ...outlet } as never
+      return l
+    }
+
+    it('stays as its tag around the page when it has a class', () => {
+      const merged = composeTemplateChain([styledLayout({ classIds: ['content'] })], { kind: 'page', page: aboutPage() })
+      const root = merged.nodes[merged.rootNodeId]
+      expect(root.children).toEqual(['L_header', 'L_outlet', 'L_footer'])
+      const wrapper = merged.nodes.L_outlet
+      expect(wrapper.moduleId).toBe('base.container')
+      expect(wrapper.props).toEqual({ tag: 'section', customTag: '', htmlAttributes: {} })
+      expect(wrapper.classIds).toEqual(['content'])
+      expect(wrapper.children).toEqual(['c0_A_heading'])
+      expect(merged.nodes.c0_A_heading.parentId).toBe('L_outlet')
+    })
+
+    it('stays when it has only an inline style or only an attribute', () => {
+      const styled = composeTemplateChain([styledLayout({ inlineStyles: { maxWidth: '60rem' } })], { kind: 'page', page: aboutPage() })
+      expect(styled.nodes.L_outlet.inlineStyles).toEqual({ maxWidth: '60rem' })
+      const attributed = composeTemplateChain(
+        [styledLayout({ props: { tag: 'main', customTag: '', htmlAttributes: { id: 'content' } } })],
+        { kind: 'page', page: aboutPage() },
+      )
+      expect(attributed.nodes.L_outlet.props).toEqual({ tag: 'main', customTag: '', htmlAttributes: { id: 'content' } })
+    })
+
+    it('is still replaced when only its tag was changed', () => {
+      const merged = composeTemplateChain([styledLayout({})], { kind: 'page', page: aboutPage() })
+      expect(merged.nodes.L_outlet).toBeUndefined()
+    })
+
+    it('wraps an inner entry template too', () => {
+      const inner = layout()
+      inner.id = 'inner'
+      inner.template = { enabled: true, target: { kind: 'postTypes', tableSlugs: ['posts'] }, priority: 0 }
+      const merged = composeTemplateChain([styledLayout({ classIds: ['content'] }), inner], { kind: 'entry' })
+      expect(merged.nodes.L_outlet.moduleId).toBe('base.container')
+      expect(merged.nodes.L_outlet.children).toEqual(['t0_L_header', 't0_L_outlet', 't0_L_footer'])
+      expect(merged.nodes.t0_L_outlet.moduleId).toBe('base.outlet')
+    })
+  })
 })

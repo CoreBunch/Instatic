@@ -1,3 +1,4 @@
+import { prepareBundleAttachments, restoreBundleAttachments, type AttachmentSource } from '../../repositories/bundleAttachments'
 /** Transactional site-bundle application shared by JSON and ZIP imports. */
 import type { DbClient } from '../../db/client'
 import type { ImportStrategy, SiteBundle } from '@core/data/bundleSchema'
@@ -57,6 +58,7 @@ export interface ApplySiteBundleInput {
   /** The bundle's data. Media bytes, when present, are not read here. */
   bundle: SiteBundle
   runtimeFiles?: ReadonlyMap<string, Uint8Array>
+  attachmentFiles?: ReadonlyMap<string, AttachmentSource>
   uploadsDir?: string
   strategy: ImportStrategy
   /**
@@ -180,7 +182,9 @@ function rowImportInput(row: DataRow, cells: DataRow['cells'], publication: RowP
   return {
     id: row.id,
     tableId: row.tableId,
-    cells,
+    // The slug column is the address the row is served at. An archive whose
+    // slug cell says otherwise is imported with the cell brought into step.
+    cells: typeof cells.slug === 'string' && cells.slug !== row.slug ? { ...cells, slug: row.slug } : cells,
     slug: row.slug,
     ...publication,
     createdAt: row.createdAt,
@@ -243,6 +247,7 @@ async function applySiteBundleLocked(
   input: ApplySiteBundleInput,
 ): Promise<AppliedSiteBundle> {
   const { bundle, strategy } = input
+  const attachments = await prepareBundleAttachments(bundle.attachments ?? [], new Set(bundle.rows.map((row) => row.id)), input.attachmentFiles ?? new Map())
   let tablesAffected = 0
   let rowsInserted = 0
   let rowsReplaced = 0
@@ -258,6 +263,7 @@ async function applySiteBundleLocked(
   let guardPublication = (publication: BundlePublication): BundlePublication => publication
   const transaction = (operation: (tx: DbClient) => Promise<void>) => db.transaction(async (tx) => {
     await operation(tx)
+    await restoreBundleAttachments(tx, scope, importedRowIds, attachments)
     if (isMainScope(scope) && bundle.publication) {
       await restoreBundlePublication(tx, guardPublication(bundle.publication), importedRowIds, input.runtimeFiles ?? new Map())
     }

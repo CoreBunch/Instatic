@@ -291,6 +291,8 @@ Conventions:
 
 `readValidatedBody` is the canonical body parser: it parses JSON and validates the shape against a TypeBox schema in one step, so handlers receive a fully typed value or return `badRequest` immediately.
 
+**A reply never overtakes an upload.** `server/index.ts` passes every reply through `settleUnreadUpload(req, db)` (`server/unreadUpload.ts`), which reads whatever is left of the request body and drops it (`discardRequestBody`) before the reply goes out. A reply sent while the browser is still uploading never reaches it over HTTP/3 behind a reverse proxy (the request stays open with no response), which is every refusal decided before the body was read: not signed in, step-up required, missing capability, too large. HTTP/1.1 and HTTP/2 deliver the early reply, so the fault only shows on installs served over HTTP/3. Handlers need do nothing, with one rule: a handler that takes `req.body.getReader()` itself and stops early releases the lock (`reader.releaseLock()`, or `ZipBodyReader.release()`) instead of cancelling the stream, so the rest can be read. Nothing is buffered. A caller with a live session has the upload read to its end (bounded by `maxRequestBodySize`); anyone else's is read up to `ANONYMOUS_UNREAD_UPLOAD_LIMIT` (64 MiB) and then cancelled, so an anonymous request cannot make the server read a gigabyte. Either way the wait ends when no data arrives for 30 seconds.
+
 ### Binary helpers (`server/binary.ts`)
 
 `server/binary.ts` provides two helpers for safely handing `Uint8Array` bytes to `Response` bodies and worker `postMessage` transfers:
@@ -316,7 +318,7 @@ Use `binaryResponse` whenever a route handler returns binary content (runtime as
 | `sessions.ts`     | Session lookup, MFA gate, step-up timer                                    |
 | `authz.ts`        | `requireAuthenticatedUser`, `requireCapability`, `requireAnyCapability`    |
 | `capabilities.ts` | `CoreCapability` enum and per-capability membership rules                  |
-| `dataAccess.ts`   | Table-family and row-ownership rules for data rows (`canReadTable`, `canReadDataRow`, `resolveRowAccess`, `rowVisibilityFor`), shared by the HTTP data handlers, the AI read tools, and the MCP relay |
+| `dataAccess.ts`   | Table-family and row-ownership rules for data rows (`canReadTable`, `canSeeTableSchema`, `loadReadableTable`, `canReadDataRow`, `resolveRowAccess`, `rowVisibilityFor`), shared by the HTTP data handlers, bundle export and import, the AI read tools, and the MCP relay. A floor capability such as `content.create`, `data.export` or `data.rows.move` never says which table family a caller may open; every path that loads a table or row decides that here. Gated by `data-table-family-boundary.test.ts` |
 | `lockout.ts`      | Failed-login lockout policy                                                |
 | `mfa.ts`          | TOTP enrollment, verification                                              |
 | `rateLimit.ts`    | Sliding-window rate limiters (sign-in, MFA, members)                       |
@@ -393,6 +395,7 @@ All SQL lives in `server/repositories/`. Each file owns one resource:
 | `data/`                    | `data_tables` + `data_rows` (the universal store) |
 | `fonts.ts`                 | Font assets                                       |
 | `loginAttempts.ts`         | Failed-login records for lockout                  |
+| `passwordResets.ts`        | Admin password reset tokens                       |
 | `media.ts`                 | Media assets                                      |
 | `mediaFolders.ts`          | Folder tree for media                             |
 | `mediaMigration.ts`        | Migration of media between storage adapters      |
@@ -555,7 +558,7 @@ Server-side publishing helpers live in `server/publish/`:
 | `renderCache.ts`                  | Layer B. Bounded LRU keyed by `(urlPath, canonicalQuery)`, entries versioned. Single-flight on cache miss. `bumpPublishVersion()` invalidates lazily; version captured at render start so mid-flight publishes discard without caching stale HTML. |
 | `holeRuntime.ts`                  | Layer C client-side runtime (~1.1 KB). Exports `runInstaticHoleRuntime` (TS source), `HOLE_RUNTIME_JS` (IIFE-serialized for browser delivery) and `HOLE_RUNTIME_VERSION` (its content hash, the `?v=` on the runtime's script tag). |
 | `loopRuntime.ts`                  | Infinite-loop client runtime. Exports `LOOP_RUNTIME_JS` and `LOOP_RUNTIME_VERSION` (its content hash, the `?v=` on the runtime's script tag). |
-| `assetVersion.ts`                 | `assetContentVersion(body)` (the `?v=` content hash) and `serveVersionedScript`, the response rule shared by `/_instatic/module-js/<id>.js`, `/_instatic/hole-runtime.js` and `/_instatic/assets/loop-runtime.js`: `public, max-age=3600` only when `?v=` names the body served, `no-cache` otherwise, with `ETag: "<contentHash>"` on both and `304 Not Modified` when `If-None-Match` names it. |
+| `assetVersion.ts`                 | `assetContentVersion(body)` (the `?v=` content hash) and `serveVersionedScript`, the response rule shared by `/_instatic/module-js/<id>.js`, `/_instatic/hole-runtime.js` and `/_instatic/assets/loop-runtime.js`: `public, max-age=3600` only when `?v=` names the body served, `no-cache` otherwise, with `ETag: "<contentHash>"` on both and `304 Not Modified` when `If-None-Match` names it. `uploadedAssetCacheControl` applies the same rule to a plugin's own frontend files under `/uploads/plugins/`, checking `?v=` against the file on disk. |
 | `publishSite.ts`                  | Full-site publish orchestrator (`publishDraftSite`): phase-1 builds, the short `persistSitePublish` transaction, Layer A bake + slot swap, Layer B bump. |
 | `publishRow.ts`                   | Per-row publish orchestrator (`publishDataRow`) + `retractDataRowArtefacts`: page rows use the site pipeline with published shared resources and just the selected draft; other rows use an in-place artefact update and Layer B bump. Both also drop the baked pages that loop over the row's table. |
 | `loopArtefacts.ts`                | `removeArtefactsLoopingOverTable`: removes from the active slot every baked route whose render tree loops over a table, so listings follow row changes without a site publish. |

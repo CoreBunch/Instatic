@@ -9,7 +9,7 @@
  */
 import { copyFile, mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { SERVER_VERSION } from '../version'
+import { INSTATIC_VERSION } from '@core/version'
 import type { FileHashCache } from './fsUtil'
 import { restoreStagingPath, snapshotsDir } from './paths'
 
@@ -73,10 +73,10 @@ export async function createSnapshot(
   await mkdir(dir, { recursive: true })
   // Two snapshots inside the same second would collide on the name.
   let unixSeconds = Math.floor(Date.now() / 1000)
-  let id = `${SERVER_VERSION}-${unixSeconds}.db`
+  let id = `${INSTATIC_VERSION}-${unixSeconds}.db`
   while (await stat(join(dir, id)).catch(() => null)) {
     unixSeconds += 1
-    id = `${SERVER_VERSION}-${unixSeconds}.db`
+    id = `${INSTATIC_VERSION}-${unixSeconds}.db`
   }
   await writeCopy(join(dir, id))
   const entry = await describe(managerDir, id, hashes)

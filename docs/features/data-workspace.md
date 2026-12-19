@@ -63,6 +63,8 @@ NewTableDialog.tsx
 
 `DataInspector.tsx` renders `RowDetail` when a row is selected or `TableSettings` when no row is selected. Both views are inside the same panel; the switch is driven by a `row: DataRow | null` prop.
 
+`RowDetail` edits through `useDataRowDraft`: an edit is saved after a short pause and when the field loses focus. The server may store something other than what was typed (a slug is normalised, so `Bad Slug!!` is stored as `bad-slug`; a plugin filter may rewrite a cell). Once the field loses focus, or the row is closed, the form shows the stored cells. It does not replace the text during the pause save, while the user may still be typing.
+
 ```tsx
 // DataInspector.tsx (simplified)
 {row !== null ? (

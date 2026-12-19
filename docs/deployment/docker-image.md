@@ -36,10 +36,19 @@ GHCR is the canonical image registry:
 
 ```sh
 docker pull ghcr.io/corebunch/instatic:latest
-docker pull ghcr.io/corebunch/instatic:0.0.24
+docker pull ghcr.io/corebunch/instatic:1.0.0
 ```
 
-The v0.0.20 published image is built for `linux/amd64`. Use it on Railway and x86_64 VPS/container hosts. ARM64 hosts should build from source for now, or wait for the native arm64 release job before pulling GHCR images directly.
+Images are published for `linux/amd64` and `linux/arm64` under one tag, so Docker pulls the right one for the host: x86_64 servers, Apple Silicon, AWS Graviton, Ampere, and a 64-bit Raspberry Pi OS all use the same image name. Releases before `1.0.0` are `linux/amd64` only; on an arm64 host pull `1.0.0` or newer, or build from source. 32-bit ARM is not published.
+
+Tags move as follows:
+
+| Tag | Follows |
+|---|---|
+| `:1.2.3` | Exactly that release. Never moves. |
+| `:1.2` | The newest patch release of that minor. |
+| `:1` | The newest release of that major. Published from `1.0.0` on; there is no `:0`. |
+| `:latest` | The newest release. |
 
 ## Run With SQLite
 
@@ -92,7 +101,7 @@ Replace `instatic:local` with `ghcr.io/corebunch/instatic:<tag>` when deploying 
 Create an app service from Docker image source:
 
 ```txt
-ghcr.io/corebunch/instatic:0.0.24
+ghcr.io/corebunch/instatic:1.0.0
 ```
 
 Attach a Railway volume at `/app/storage`, set the health check path to `/health`, and set app variables:

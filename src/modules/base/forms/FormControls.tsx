@@ -17,6 +17,7 @@ type LabelProps = Record<string, unknown> & {
 }
 
 type InputProps = Record<string, unknown> & {
+  multiple: boolean
   inputType: string
   name: string
   id: string
@@ -78,6 +79,7 @@ type FormMessageProps = Record<string, unknown> & {
   formId: string
   kind: 'status' | 'success' | 'error'
   text: string
+  htmlAttributes?: unknown
   editorPreviewState?: FormPreviewState
   editorPreviewSuccessMessage?: string
 }
@@ -123,7 +125,8 @@ export function InputEditor({ mcClassName, nodeWrapperProps, props }: ModuleComp
       name={props.name}
       id={props.id || undefined}
       placeholder={props.placeholder || undefined}
-      defaultValue={props.value || undefined}
+      defaultValue={props.inputType === 'file' ? undefined : props.value || undefined}
+      multiple={props.inputType === 'file' && props.multiple}
       required={props.required}
       disabled={props.disabled}
       readOnly={props.readOnly}
@@ -243,6 +246,7 @@ export function FormMessageEditor({ mcClassName, nodeWrapperProps, props }: Modu
     : props.text
   return (
     <div
+      {...useCanvasHtmlAttributes(props.htmlAttributes)}
       {...nodeWrapperProps}
       className={mcClassName}
       data-instatic-form-message={props.kind}

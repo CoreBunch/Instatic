@@ -12,8 +12,9 @@
  * scheme is.
  *
  * Allowlists:
- *   isValidUrl()       — exactly the schemes `isSafeUrl()` keeps (http, https,
- *                        mailto, tel, sms), read from that one list
+ *   isValidUrl()       — exactly what `isSafeUrl()` keeps: http, https, mailto,
+ *                        tel, sms, and every relative form (`/about`, `#top`,
+ *                        `?page=2`, `/blog/{currentEntry.slug}`)
  *   isValidImageUrl()  — https, http, data:image/* (inline base64 images)
  */
 
@@ -41,21 +42,28 @@ function parses(v: string): boolean {
   }
 }
 
+/** A `{currentEntry.slug}`-style data token; it stands for text filled in at publish. */
+const DATA_TOKEN = /\{[^{}]*\}/g
+
 /**
  * Returns true if `v` is a safe general-purpose URL for storing in site
  * props (e.g. a link href, a button href).
  *
- * Allows:  every scheme the publisher keeps (`isSafeUrl()`): https:, http:,
- *          mailto:, tel:, sms:
- * Rejects: javascript:, data:, ftp:, blob:, custom schemes, schemeless values,
- *          and malformed absolute URLs (`http://`, `https://exa mple.com`)
+ * Allows:  everything the publisher keeps (`isSafeUrl()`): https:, http:,
+ *          mailto:, tel:, sms:, and relative forms: `/about`, `#top`,
+ *          `?page=2`, `../x`, `//cdn.example/x`. Data tokens may appear
+ *          anywhere (`/blog/{currentEntry.slug}`, `{currentEntry.website}`).
+ * Rejects: javascript:, data:, ftp:, blob:, custom schemes, malformed absolute
+ *          URLs (`http://`, `https://exa mple.com`), and schemeless values
+ *          containing whitespace (prose typed into a link field).
  *
  * The scheme decision is delegated to `isSafeUrl()` so the field can never
  * reject a link the publisher would render, or accept one it would strip.
  */
 export function isValidUrl(v: string): boolean {
   if (!v) return true
-  if (urlScheme(v) === null || !isSafeUrl(v)) return false
+  if (!isSafeUrl(v)) return false
+  if (urlScheme(v) === null) return !/\s/.test(v.replace(DATA_TOKEN, ''))
   return parses(v)
 }
 

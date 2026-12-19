@@ -34,7 +34,7 @@ src/admin/pages/media/
 │   ├── UploadQueueWindow/              — floating upload progress
 │   ├── BulkEditWindow/                 — floating multi-select editor
 │   ├── TagEditor/                      — tag-management UI
-│   ├── ReplaceFileDialog/              — replace binary keeping same id / URL
+│   ├── ReplaceFileDialog/              — replace binary keeping same id / URL (same file type only)
 │   ├── MediaPickerModal/               — modal-style picker (used from other workspaces)
 │   ├── MediaPickerField/               — embedded picker control
 │   ├── MediaFolderPanel/               — folder list panel
@@ -50,7 +50,7 @@ src/admin/pages/media/
 └── utils/
     ├── filters.ts                      — type/date/folder filter predicates
     ├── folderTree.ts                   — folder utilities: tree build, descent check, child listing
-│   (byte formatting lives in `src/admin/lib/formatBytes.ts`, shared with the Dependencies panel)
+│   (byte formatting lives in `src/core/utils/formatBytes.ts`, shared with the Dependencies panel and the form upload storage email)
     ├── mediaDnd.ts                     — drop-legality rules: canMoveFolderTo, canAcceptDrop, commitDropPayload, MediaDndTarget
     ├── mediaDragDrop.ts                — TypeBox-validated drag/drop payload helpers
     ├── smartFolders.ts                 — smart folder IDs, type guard, per-ID predicates
@@ -264,6 +264,16 @@ Uploads initiated outside the Media page use the same pipeline. In particular, t
 
 The multipart body carries the `file` part and, optionally, an `altText` text part: Site Import sends the authored `<img alt>` so the record is created with it (`createMediaAsset` writes `alt_text`), instead of leaving every imported image blank for the user to back-fill. Every other upload omits it and the record starts empty.
 
+### Replace file
+
+`POST /admin/api/cms/media/:id/replace` runs `acceptReplacementMedia` (`server/handlers/cms/mediaUpload.ts`). Pages and site styles store an image's URL, not its asset id, so the asset must keep its `public_path` or every reference breaks.
+
+- The new bytes go to a fresh staging path first. If that write fails, its cleanup only removes the staging path and the original is untouched.
+- When the type is unchanged, the adapter that wrote the original also wrote the new bytes, and it implements the optional `move`, the staged file is moved over the original path. The local-disk adapter does this with one `rename`, so readers never see a partial file. A failed move removes the staged file and answers 500 with the original unchanged.
+- Variant names derive from the stored path, so a kept URL also keeps the variant URLs at every width both ladders share. Previous variants the new ladder did not overwrite are deleted.
+- The Media screen passes `'reject'`: a different file type answers 415, because the URL ends in the file's extension. `ReplaceFileDialog` limits the picker to the asset's MIME type and disables Replace with the reason when the browser reports another type. Plugin ingestion passes `'new-url'`, since it references assets by id and a remote image may change format; the asset then gets a new URL.
+- Plugin-backed storage adapters cannot implement `move` over the QuickJS bridge yet, so an asset stored on one gets a new URL when replaced.
+
 Plugins enter this same pipeline through `api.cms.media.upsert(...)`. Only source metadata crosses QuickJS. For a `remote` source, the Bun host performs a bounded, SSRF-guarded download. For a `pluginAsset` source, it reads a package-relative file beneath the plugin's canonical installed asset root and rejects traversal or symlink escapes. Both branches call the ordinary create or replace path, so storage-adapter election, MIME sniffing, intrinsic dimensions, BlurHash, and responsive variants stay identical to an admin upload. The provenance row determines whether the call creates, replaces, or returns the existing asset unchanged.
 
 ```text
@@ -302,7 +312,7 @@ media_assets row created, variants_json populated for raster sources
 
 SVG uploads are sanitized and stored as originals only. GIF uploads also stay original-only so animation is preserved; the responsive WebP ladder is generated for JPEG, PNG, WebP, and AVIF uploads.
 
-The ladder encodes one WebP per target width (64 / 320 / 640 / 1024 / 1600 / 2048) **below** the source's intrinsic width — never upscaled — plus one rung **at** the intrinsic width. That top rung exists so `srcset` can be built from variants alone: the original file (often a multi-MB PNG) never appears as a srcset candidate, because a high-DPI display asking for more pixels than the largest sub-intrinsic rung would otherwise select it (`sizes="1280px"` on a 2x screen requests 2560 device px). `buildMediaSrcset` (publisher) and `buildVariantSrcset` (admin surfaces) both enforce the variants-only rule at render time. The `sizes` attribute has no user knob: the publisher's `resolveAutoSizes` (`src/core/publisher/sizesResolver.ts`) derives it from the layout it generates the CSS for — pixel caps, `%`/`vw` widths, px paddings, and grid column tracks all compose into exact CSS math per viewport tier (e.g. `(max-width: 375px) 100vw, min(33.33vw - 16px, 410.67px)`); constructs it can't model (flex rows, auto-fit grids) degrade to the container width, which only ever over-fetches, never blurs. Lazy images prefix the `auto` keyword so Chromium-based browsers select by the actual rendered width.
+The ladder encodes one WebP per target width (64 / 320 / 640 / 1024 / 1600 / 2048) **below** the source's intrinsic width — never upscaled — plus one rung **at** the intrinsic width. That top rung exists so `srcset` can be built from variants alone: the original file (often a multi-MB PNG) never appears as a srcset candidate, because a high-DPI display asking for more pixels than the largest sub-intrinsic rung would otherwise select it (`sizes="1280px"` on a 2x screen requests 2560 device px). `buildMediaSrcset` (publisher) and `buildVariantSrcset` (admin surfaces) both enforce the variants-only rule at render time. The `sizes` attribute has no user knob: the publisher's `resolveAutoSizes` (`src/core/publisher/sizesResolver.ts`) derives it from the layout it generates the CSS for — pixel caps, `%`/`vw` widths, px paddings, and grid column tracks all compose into exact CSS math per viewport tier (e.g. `(max-width: 375px) 100vw, min(33.33vw - 16px, 410.67px)`); constructs it can't model (flex rows, auto-fit grids) degrade to the container width, which only ever over-fetches, never blurs. Lazy images prefix the `auto` keyword so Chromium-based browsers select by the actual rendered width. The editor canvas does not use `sizes`: `ImageEditor` measures the image, loads the one variant that fits (`pickVariant`), and offers it as a single `srcset` candidate whose density is `variant width / canvas viewport width`. That keeps the natural width at one viewport, what the `100vw` fallback gives an image with `width: auto`, without the canvas downloading the top rung for a card thumbnail.
 
 Ladder edge rules: the intrinsic rung is clamped so neither output dimension exceeds WebP's hard 16383px cap (a 900×17000 screenshot gets a clamped top rung instead of a failed job); images smaller than every target width get **no variants** and publish as plain pixel-exact `src` (small icons are never force-re-encoded to lossy WebP). The Tier-3 delegate path emits **declared widths only** — the host never synthesizes an intrinsic-width URL the delegate's allowlist might reject; the largest declared sub-intrinsic width is that ladder's ceiling.
 

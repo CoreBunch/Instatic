@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Locator, type Page, type Response } from '@playwright/test'
 import {
   ANONYMOUS_STATE,
   PUBLIC_BASE_URL,
@@ -319,11 +319,17 @@ test.describe('media', () => {
     await login(page)
     await page.goto('/admin/media')
 
+    const uploaded = page.waitForResponse((response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/admin/api/cms/media' &&
+      response.ok(),
+    )
     await uploadFile(page, {
       name: filename,
       mimeType: 'image/png',
       buffer: PNG_1X1,
     })
+    const originalUrl = ((await (await uploaded).json()) as { asset: { publicPath: string } }).asset.publicPath
 
     const assetButton = page.getByRole('button', { name: `Open ${filename}` })
     await expect(assetButton).toBeVisible()
@@ -336,14 +342,24 @@ test.describe('media', () => {
 
     const replaceDialog = page.getByRole('dialog', { name: 'Replace file' })
     await expect(replaceDialog).toBeVisible()
+    // A different type would change the URL's extension, so the dialog refuses it up front.
+    await replaceDialog
+      .locator('input[type="file"]')
+      .setInputFiles({ name: `replacement-${suffix}.jpg`, mimeType: 'image/jpeg', buffer: PNG_1X1 })
+    await expect(replaceDialog.getByRole('alert')).toContainText('Choose one of type image/png')
+    await expect(replaceDialog.getByRole('button', { name: 'Replace file' })).toBeDisabled()
+    await page.screenshot({ path: '.tmp/evidence/replace-wrong-type.png' })
+
     await replaceDialog
       .locator('input[type="file"]')
       .setInputFiles({ name: replacementFilename, mimeType: 'image/png', buffer: PNG_1X1 })
     await expect(replaceDialog.getByRole('status')).toContainText(replacementFilename)
-    await Promise.all([
+    const [replaced] = await Promise.all([
       waitForMediaReplace(page),
       replaceDialog.getByRole('button', { name: 'Replace file' }).click(),
     ])
+    // Pages store the URL, so a replace must keep it (#685).
+    expect(((await replaced.json()) as { asset: { publicPath: string } }).asset.publicPath).toBe(originalUrl)
     await expect(replaceDialog).toBeHidden()
     const replacedViewer = page.getByRole('dialog', { name: `Viewer: ${replacementFilename}` })
     await expect(replacedViewer).toContainText('Replaced')
@@ -728,8 +744,8 @@ async function closeUploadQueueIfOpen(page: Page): Promise<void> {
   }
 }
 
-async function waitForMediaReplace(page: Page): Promise<void> {
-  await page.waitForResponse((response) =>
+async function waitForMediaReplace(page: Page): Promise<Response> {
+  return page.waitForResponse((response) =>
     response.request().method() === 'POST' &&
     response.url().includes('/admin/api/cms/media/') &&
     response.url().endsWith('/replace') &&

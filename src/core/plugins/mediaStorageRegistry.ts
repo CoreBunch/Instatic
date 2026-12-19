@@ -125,6 +125,12 @@ function buildLocalDiskAdapter(options: LocalDiskAdapterOptions): MediaStorageAd
       const { join } = await import('node:path')
       await rm(join(options.uploadsDir, storagePath), { force: true })
     },
+    move: async ({ from, to }) => {
+      const { rename } = await import('node:fs/promises')
+      const { join } = await import('node:path')
+      // Both paths live under uploadsDir, so rename replaces the target atomically.
+      await rename(join(options.uploadsDir, from), join(options.uploadsDir, to))
+    },
     verify: async (): Promise<MediaStorageVerifyResult> => {
       const { stat } = await import('node:fs/promises')
       try {

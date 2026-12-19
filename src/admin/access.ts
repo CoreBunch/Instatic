@@ -107,10 +107,6 @@ function canAccessContent(user: CmsCurrentUser | null): boolean {
   return hasAnyCapability(user, CONTENT_ACCESS_CAPABILITIES)
 }
 
-export function canAccessDataRows(user: CmsCurrentUser | null): boolean {
-  return canAccessContent(user)
-}
-
 export function canCreateContent(user: CmsCurrentUser | null): boolean {
   return hasCapability(user, 'content.create')
 }

@@ -1,7 +1,7 @@
 {
   "name": "instatic",
   "private": true,
-  "version": "0.0.24",
+  "version": "1.0.0",
   "engines": {
     "bun": ">=1.4.0 <1.5.0"
   },
@@ -27,6 +27,8 @@
     "demo:members": "bun run scripts/members-demo.ts",
     "demo:member-app": "bun run scripts/member-app-demo.ts",
     "db:drop": "bun run scripts/db-drop.ts",
+    "collab:reset": "bun run server/collab/reset.ts",
+    "user:reset-password": "bun run server/auth/resetPasswordCommand.ts",
     "start": "bun run scripts/start.ts",
     "docker:up": "docker compose -f compose.prod.yml -f compose.build.yml up --build",
     "release:bundle": "bun run scripts/build-release-bundle.ts",
@@ -46,6 +48,8 @@
     "bootstrap:sync": "bun run scripts/sync-plugin-bootstrap.ts",
     "bootstrap:check": "bun run scripts/sync-plugin-bootstrap.ts --check",
     "instatic-plugin": "bun run src/core/plugin-sdk/cli/index.ts",
+    "sdk:pack": "bun run scripts/build-plugin-sdk-package.ts",
+    "sdk:surface": "bun run scripts/sync-plugin-surface.ts",
     "bench": "bun run scripts/bench/index.ts",
     "bench:bundle": "bun run scripts/bench/index.ts --only=bundle",
     "bench:publisher": "bun run scripts/bench/index.ts --only=publisher",
@@ -82,7 +86,6 @@
     "@tiptap/extension-table-cell": "^3",
     "@tiptap/extension-table-header": "^3",
     "@tiptap/extension-table-row": "^3",
-    "@tiptap/extension-text-align": "^3",
     "@tiptap/extensions": "^3",
     "@tiptap/pm": "^3",
     "@tiptap/react": "^3",

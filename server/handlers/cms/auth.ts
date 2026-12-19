@@ -65,24 +65,9 @@ import { findMatchingRecoveryCodeHash } from '../../auth/mfa'
 import { totpSecretErrorResponse, verifyEncryptedTotpCode } from '../../auth/totpSecrets'
 import { jsonResponse, readValidatedBody, setCookieHeader } from '../../http'
 import { Type } from '@core/utils/typeboxHelpers'
-import { CMS_API_PREFIX, requestAuditContext } from './shared'
+import { CMS_API_PREFIX, rateLimitedResponse, requestAuditContext } from './shared'
 import { clearSessionCookie, getDummyPasswordHash, sessionCookie } from './session'
 import { runRouteTable, type Route } from './routeTable'
-
-/**
- * Helper: build a 429 response with a `Retry-After` header. Centralises the
- * `Math.ceil(ms / 1000)` rounding so we don't sprinkle that arithmetic in
- * every rate-limit branch.
- */
-function rateLimitedResponse(message: string, retryAfterMs: number): Response {
-  return jsonResponse(
-    { error: message },
-    {
-      status: 429,
-      headers: { 'Retry-After': String(Math.ceil(retryAfterMs / 1000)) },
-    },
-  )
-}
 
 function accountLockedResponse(retryAfterMs: number): Response {
   return jsonResponse(
