@@ -972,16 +972,20 @@ describe('inline style="" → node.inlineStyles', () => {
     expect(Object.keys(node.inlineStyles ?? {}).length).toBeGreaterThan(0)
   })
 
-  it('preserves shorthand+var() declarations byte-faithfully', () => {
+  it('expands shorthand+var() declarations into canonical longhands without mangling', () => {
     // CSSOM views of substitution declarations are lossy and engine-divergent;
     // the harvest re-encodes them as marker custom properties before parsing
-    // (see @core/css-substitution).
+    // and expands editor-modeled shorthands cleanly on decode (see @core/css-substitution).
     const node = single(`<div style="border: 1px solid var(--rule); color: var(--ink); padding: 4px">x</div>`)
-    expect(node.inlineStyles?.border).toBe('1px solid var(--rule)')
+    expect(node.inlineStyles?.border).toBeUndefined()
+    expect(node.inlineStyles?.borderTopWidth).toBe('1px')
+    expect(node.inlineStyles?.borderTopStyle).toBe('solid')
+    expect(node.inlineStyles?.borderTopColor).toBe('var(--rule)')
+    expect(node.inlineStyles?.borderLeftWidth).toBe('1px')
+    expect(node.inlineStyles?.borderLeftStyle).toBe('solid')
+    expect(node.inlineStyles?.borderLeftColor).toBe('var(--rule)')
     expect(node.inlineStyles?.color).toBe('var(--ink)')
     expect(node.inlineStyles?.paddingTop).toBe('4px')
-    // No mangled longhand artifacts carrying the bare var() text.
-    expect(node.inlineStyles?.borderLeftWidth).toBeUndefined()
   })
 
   it('leaves nodes without inline styles free of inlineStyles', () => {

@@ -34,7 +34,13 @@ describe('cssToStyleRules — substitution declarations survive verbatim', () =>
       }
     `)
     const section = rules.find((rule) => rule.selector === '.inner-page-wrap section')!
-    expect(section.styles.padding).toBe('70px max(24px, calc((100% - 1120px)/2))')
+    expect(section.styles.padding).toBeUndefined()
+    expect(section.styles).toMatchObject({
+      paddingTop: '70px',
+      paddingRight: 'max(24px, calc((100% - 1120px)/2))',
+      paddingBottom: '70px',
+      paddingLeft: 'max(24px, calc((100% - 1120px)/2))',
+    })
     expect(rules.find((rule) => rule.selector === '.wrapper')!.styles.width)
       .toBe('min(100% - 48px, 1160px)')
     expect(Object.values(section.contextStyles ?? {})[0]).toMatchObject({
@@ -56,14 +62,26 @@ describe('cssToStyleRules — substitution declarations survive verbatim', () =>
     `)
 
     const bySel = Object.fromEntries(rules.map((r) => [r.selector, r.styles]))
-    expect(bySel.section.padding).toBe('clamp(4rem, 8vw, 9rem) 0')
+    expect(bySel.section.padding).toBeUndefined()
+    expect(bySel.section).toMatchObject({
+      paddingTop: 'clamp(4rem, 8vw, 9rem)',
+      paddingRight: '0',
+      paddingBottom: 'clamp(4rem, 8vw, 9rem)',
+      paddingLeft: '0',
+    })
     expect(bySel['.section-header'].marginBottom).toBe('clamp(3rem, 5vw, 5rem)')
-    expect(bySel['.track-card'].padding).toBe('clamp(2rem, 4vw, 3.5rem)')
+    expect(bySel['.track-card'].padding).toBeUndefined()
+    expect(bySel['.track-card']).toMatchObject({
+      paddingTop: 'clamp(2rem, 4vw, 3.5rem)',
+      paddingRight: 'clamp(2rem, 4vw, 3.5rem)',
+      paddingBottom: 'clamp(2rem, 4vw, 3.5rem)',
+      paddingLeft: 'clamp(2rem, 4vw, 3.5rem)',
+    })
     expect(bySel.h2.fontSize).toBe('clamp(2.5rem, 5vw, 5rem)')
     expect(warnings).toHaveLength(0)
   })
 
-  it('preserves shorthand+var declarations byte-faithfully', () => {
+  it('expands editor-modeled shorthand+var declarations into canonical longhands without mangling', () => {
     const { rules, warnings } = cssToStyleRules(`
       .plan { padding: 40px; border-left: 1px solid var(--rule); }
       .plans { border: 1px solid var(--rule); }
@@ -72,10 +90,29 @@ describe('cssToStyleRules — substitution declarations survive verbatim', () =>
     `)
 
     const bySel = Object.fromEntries(rules.map((r) => [r.selector, r.styles]))
-    expect(bySel['.plan'].borderLeft).toBe('1px solid var(--rule)')
+    expect(bySel['.plan'].borderLeft).toBeUndefined()
+    expect(bySel['.plan']).toMatchObject({
+      borderLeftWidth: '1px',
+      borderLeftStyle: 'solid',
+      borderLeftColor: 'var(--rule)',
+    })
     // The non-var shorthand still expands through the engine as usual.
     expect(bySel['.plan'].paddingTop).toBe('40px')
-    expect(bySel['.plans'].border).toBe('1px solid var(--rule)')
+    expect(bySel['.plans'].border).toBeUndefined()
+    expect(bySel['.plans']).toMatchObject({
+      borderTopWidth: '1px',
+      borderTopStyle: 'solid',
+      borderTopColor: 'var(--rule)',
+      borderRightWidth: '1px',
+      borderRightStyle: 'solid',
+      borderRightColor: 'var(--rule)',
+      borderBottomWidth: '1px',
+      borderBottomStyle: 'solid',
+      borderBottomColor: 'var(--rule)',
+      borderLeftWidth: '1px',
+      borderLeftStyle: 'solid',
+      borderLeftColor: 'var(--rule)',
+    })
     expect(bySel['html, body'].background).toBe('var(--bg)')
     expect(bySel['.btn'].transition).toBe('background 140ms var(--easing)')
     expect(bySel['.btn'].gap).toBe('var(--g)')
@@ -84,7 +121,7 @@ describe('cssToStyleRules — substitution declarations survive verbatim', () =>
     // No engine-mangled longhand artifacts (`borderLeftWidth: var(--rule)`).
     for (const styles of Object.values(bySel)) {
       for (const [prop, value] of Object.entries(styles)) {
-        if (prop.startsWith('border') && prop !== 'border' && prop !== 'borderLeft') {
+        if (prop.endsWith('Width') || prop.endsWith('Style')) {
           expect(String(value)).not.toContain('var(')
         }
       }
@@ -111,7 +148,66 @@ describe('cssToStyleRules — substitution declarations survive verbatim', () =>
     const plan = rules.find((r) => r.selector === '.plan')!
     const contexts = Object.values(plan.contextStyles ?? {})
     expect(contexts).toHaveLength(1)
-    expect((contexts[0] as Record<string, unknown>).borderTop).toBe('1px solid var(--rule)')
+    expect(contexts[0]).toMatchObject({
+      borderTopWidth: '1px',
+      borderTopStyle: 'solid',
+      borderTopColor: 'var(--rule)',
+    })
+    expect((contexts[0] as Record<string, unknown>).borderTop).toBeUndefined()
+  })
+
+  it('expands border, spacing, and border-width/style/color shorthands with var() and preserves cascade/priority (#861)', () => {
+    const { rules, warnings } = cssToStyleRules(`
+      .demo { border: 1px solid var(--border-primary); border-radius: 0; }
+      .spaced { padding: 0 var(--space-s); margin: var(--space-m) auto var(--space-l); }
+      .sides { border-width: 1px var(--bw); border-style: solid dashed; border-color: var(--c1) var(--c2) var(--c3); }
+      .reordered { border-right: var(--rule, rgba(0, 0, 0, 0.1)) dashed clamp(1px, 0.2vw, 3px) !important; }
+      .override { border: 1px solid var(--border-primary); border-top-color: var(--accent); }
+      .ambiguous { border: var(--whole-border); }
+    `)
+
+    const bySel = Object.fromEntries(rules.map((r) => [r.selector, r]))
+    expect(bySel['.demo'].styles.border).toBeUndefined()
+    expect(bySel['.demo'].styles).toMatchObject({
+      borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: 'var(--border-primary)',
+      borderRightWidth: '1px', borderRightStyle: 'solid', borderRightColor: 'var(--border-primary)',
+      borderBottomWidth: '1px', borderBottomStyle: 'solid', borderBottomColor: 'var(--border-primary)',
+      borderLeftWidth: '1px', borderLeftStyle: 'solid', borderLeftColor: 'var(--border-primary)',
+    })
+
+    expect(bySel['.spaced'].styles.padding).toBeUndefined()
+    expect(bySel['.spaced'].styles.margin).toBeUndefined()
+    expect(bySel['.spaced'].styles).toMatchObject({
+      paddingTop: '0', paddingRight: 'var(--space-s)', paddingBottom: '0', paddingLeft: 'var(--space-s)',
+      marginTop: 'var(--space-m)', marginRight: 'auto', marginBottom: 'var(--space-l)', marginLeft: 'auto',
+    })
+
+    expect(bySel['.sides'].styles.borderWidth).toBeUndefined()
+    expect(bySel['.sides'].styles.borderColor).toBeUndefined()
+    expect(bySel['.sides'].styles).toMatchObject({
+      borderTopWidth: '1px', borderRightWidth: 'var(--bw)', borderBottomWidth: '1px', borderLeftWidth: 'var(--bw)',
+      borderTopColor: 'var(--c1)', borderRightColor: 'var(--c2)', borderBottomColor: 'var(--c3)', borderLeftColor: 'var(--c2)',
+    })
+
+    expect(bySel['.reordered'].styles).toMatchObject({
+      borderRightWidth: 'clamp(1px, 0.2vw, 3px)',
+      borderRightStyle: 'dashed',
+      borderRightColor: 'var(--rule, rgba(0, 0, 0, 0.1))',
+    })
+    expect(bySel['.reordered'].stylePriorities).toEqual({
+      borderRightWidth: 'important',
+      borderRightStyle: 'important',
+      borderRightColor: 'important',
+    })
+
+    // Subsequent longhand in the same rule overrides the expanded shorthand.
+    expect(bySel['.override'].styles.borderTopColor).toBe('var(--accent)')
+    expect(bySel['.override'].styles.borderRightColor).toBe('var(--border-primary)')
+
+    // Single unclassifiable var() shorthand stays verbatim rather than guessing.
+    expect(bySel['.ambiguous'].styles.border).toBe('var(--whole-border)')
+    expect(bySel['.ambiguous'].styles.borderTopWidth).toBeUndefined()
+    expect(warnings).toHaveLength(0)
   })
 
   it('blocks a security-denied property even when its value uses var()', () => {

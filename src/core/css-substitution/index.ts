@@ -43,6 +43,7 @@
 
 import { isEmittableProperty } from '@core/publisher'
 import type { CSSDeclarationPriorityBag } from '@core/page-tree'
+import { expandShorthandDeclaration } from './expandShorthand'
 /** Prefix for encoded substitution declarations. */
 export const SUBSTITUTION_PROP_MARKER = '--instatic-sub-'
 
@@ -278,15 +279,24 @@ export function readCssDeclarationBlock(
     const rawKebab = style[i]
     const value = style.getPropertyValue(rawKebab).trim()
     if (!value) continue
-    const kebab = decodeSubstitutionProperty(rawKebab) ?? rawKebab
+    const decoded = decodeSubstitutionProperty(rawKebab)
+    const kebab = decoded ?? rawKebab
     const camel = cssPropertyNameToStorageKey(kebab)
     if (!isEmittableProperty(camel)) {
       onBlockedProperty?.(camel, kebab)
       continue
     }
-    styles[camel] = repairExpandedShorthandValue(camel, value)
-    if (style.getPropertyPriority(rawKebab).toLowerCase() === 'important') {
-      priorities[camel] = 'important'
+    const important = style.getPropertyPriority(rawKebab).toLowerCase() === 'important'
+    const expanded = decoded ? expandShorthandDeclaration(kebab, value) : null
+    const entries: Array<[string, string]> = expanded ?? [[camel, value]]
+    for (const [key, entryValue] of entries) {
+      if (priorities[key] === 'important' && !important) continue
+      styles[key] = repairExpandedShorthandValue(key, entryValue)
+      if (important) {
+        priorities[key] = 'important'
+      } else {
+        delete priorities[key]
+      }
     }
   }
   return { styles, priorities }
