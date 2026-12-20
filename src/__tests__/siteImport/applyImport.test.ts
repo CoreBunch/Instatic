@@ -521,8 +521,13 @@ describe('buildImportPlan — structure', () => {
     expect(rule('.dark')?.styles).toEqual({ '--brand-neutral-700': '#000' })
     const inline = Object.values(p.pages[0].nodeFragment.nodes)
       .map((node) => node.inlineStyles)
-      .find((styles) => styles && 'borderColor' in styles)
-    expect(inline?.borderColor).toBe('var(--brand-neutral-700, red)')
+      .find((styles) => styles && 'borderTopColor' in styles)
+    expect(inline).toMatchObject({
+      borderTopColor: 'var(--brand-neutral-700, red)',
+      borderRightColor: 'var(--brand-neutral-700, red)',
+      borderBottomColor: 'var(--brand-neutral-700, red)',
+      borderLeftColor: 'var(--brand-neutral-700, red)',
+    })
     expect(p.conflicts.tokens).toHaveLength(0)
   })
 
