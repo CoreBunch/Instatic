@@ -120,8 +120,17 @@ describe('resolvePublicOrigins', () => {
 })
 
 describe('readServerConfig', () => {
+  it('accepts a Unix listener and refuses to fall back to TCP for invalid socket paths', () => {
+    const socket = '/run/instatic-site/cms.sock'
+    expect(readServerConfig({ INSTATIC_SOCKET: socket }).socket).toBe(socket)
+    for (const invalid of ['', 'relative.sock', '/run/', '/a\0b', '/' + 'é'.repeat(52)]) {
+      expect(() => readServerConfig({ INSTATIC_SOCKET: invalid })).toThrow('INSTATIC_SOCKET')
+    }
+  })
+
   it('uses self-hosted local defaults when no environment values are set', () => {
     expect(readServerConfig({})).toEqual({
+      socket: null,
       port: 3001,
       host: '0.0.0.0',
       shutdownToken: null,
@@ -152,6 +161,7 @@ describe('readServerConfig', () => {
         NPM_REGISTRY_URL: 'https://npm.example.com/registry/',
       }),
     ).toEqual({
+      socket: null,
       port: 4321,
       host: '127.0.0.1',
       shutdownToken: 'tok-123',

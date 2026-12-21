@@ -26,6 +26,7 @@ Every deployment target configures the same process:
 
 ```txt
 PORT          HTTP port the Bun server listens on
+INSTATIC_SOCKET  optional absolute Unix socket path. Replaces HOST and PORT.
 DATABASE_URL  sqlite:/path/to/cms.db, file:/path/to/cms.db, postgres://..., or postgresql://...
 UPLOADS_DIR   directory for media, plugin packs, fonts, and published disk artefacts
 STATIC_DIR    built admin SPA directory; /app/dist in the Docker image
@@ -38,6 +39,12 @@ RUNTIME_CACHE_DIR    optional; where runtime npm packages are installed (default
 INSTATIC_FORM_UPLOAD_STORAGE_MB  optional; megabytes of form uploads the database may hold in total (default 1024); 0 turns form uploads off
 NPM_REGISTRY_URL     optional; registry for the Dependencies panel, the dependency resolver and runtime installs (default https://registry.npmjs.org); set it for a private registry or corporate mirror
 ```
+
+When using a Unix socket, create its parent directory before startup. Give only
+the site user access during first-owner setup. Grant the reverse proxy access
+only after setup and configure `PUBLIC_ORIGIN` for the public URL. Use a
+private runtime directory per instance and remove stale sockets on service
+shutdown. Requests through a socket have no TCP peer address.
 
 Generate `INSTATIC_SECRET_KEY` with `bun run scripts/generate-secret-key.ts` before adding Anthropic, OpenAI, or OpenRouter credentials or enabling TOTP MFA in production. Without it, the admin can load but saving reversible secrets fails because there is no stable encryption key.
 

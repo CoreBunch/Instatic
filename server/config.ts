@@ -4,6 +4,8 @@ import { parseNpmRegistryUrl } from './registry/config'
 import { readManagerConfig, type ManagerConfig } from './manager/config'
 
 interface ServerConfig {
+  /** Private Unix listener in a supervisor-owned runtime directory. Replaces TCP. */
+  socket: string | null
   port: number
   /** Bind address. Defaults to 0.0.0.0; set 127.0.0.1 to keep a local instance off the LAN. */
   host: string
@@ -132,7 +134,12 @@ export function readServerConfig(
 ): ServerConfig {
   const uploadsDir = env.UPLOADS_DIR ?? DEFAULT_UPLOADS_DIR
   const databaseUrl = env.DATABASE_URL ?? DEFAULT_DATABASE_URL
+  const socket = env.INSTATIC_SOCKET
+  if (socket !== undefined && (!socket.startsWith('/') || socket.endsWith('/') || socket.includes('\0') || Buffer.byteLength(socket) > 103)) {
+    throw new Error('INSTATIC_SOCKET must be an absolute Unix socket file path of at most 103 bytes')
+  }
   return {
+    socket: socket ?? null,
     port: Number(env.PORT ?? 3001),
     host: env.HOST ?? '0.0.0.0',
     shutdownToken: env.INSTATIC_SHUTDOWN_TOKEN ?? null,

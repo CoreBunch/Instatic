@@ -214,22 +214,15 @@ async function respond(req: Request, server: Bun.Server<unknown>): Promise<Respo
 }
 
 const server = Bun.serve({
-  port: config.port,
-  hostname: config.host,
+  // Long-running agent streams can pause for more than Bun's default ten
+  // seconds. Unix listeners support the timeout at the request level.
+  ...(config.socket ? { unix: config.socket } : { port: config.port, hostname: config.host, idleTimeout: 0 }),
   // Site Import accepts archives up to 1 GiB. Bun's default 128 MiB limit
   // otherwise rejects media-heavy bundles before the streaming importer runs.
   maxRequestBodySize: 1024 * 1024 * 1024,
 
-  // Disable Bun's default 10-second idle timeout. The agent endpoint streams
-  // NDJSON for as long as Claude's loop is running — Claude's "thinking"
-  // gaps between tool calls regularly exceed 10s on multi-step builds, and
-  // hitting the default would kill the streaming response mid-flight, leave
-  // the bridge resolver hanging server-side, and stall the agent. Other
-  // routes finish as normal HTTP request/response cycles, so removing the
-  // idle timeout has no downside for them.
-  idleTimeout: 0,
-
   async fetch(req: Request, server: Bun.Server<unknown>) {
+    if (config.socket) server.timeout(req, 0)
     const res = await respond(req, server)
     // A reply must not overtake an upload still on its way in: see
     // `discardRequestBody`.
@@ -276,4 +269,4 @@ function shutdownTokenMatches(provided: string | null, expected: string): boolea
   return providedBytes.length === expectedBytes.length && timingSafeEqual(providedBytes, expectedBytes)
 }
 
-console.log(`[server] Listening on http://localhost:${config.port}`)
+console.log(`[server] Listening on ${config.socket ?? `http://${config.host}:${config.port}`}`)

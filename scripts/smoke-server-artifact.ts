@@ -30,8 +30,9 @@ function pluginPackage(): FormData {
   return form
 }
 
-async function exercise(origin: string, version: string, token: string): Promise<void> {
+async function exercise(origin: string, version: string, token: string, unix?: string): Promise<void> {
   const info = await fetch(origin + '/_instatic/manager/v1/info', {
+    unix,
     headers: { authorization: `Bearer ${token}` },
   })
   await readEnvelope(info, Type.Object({ version: Type.Literal(version), needsSetup: Type.Literal(true) }), 'Bad instance')
@@ -41,6 +42,7 @@ async function exercise(origin: string, version: string, token: string): Promise
   async function post(path: string, data?: FormData | Record<string, string>): Promise<Response> {
     const form = data instanceof FormData
     const response = await fetch(origin + '/admin/api/cms/' + path, {
+      unix,
       method: 'POST', redirect: 'error',
       headers: { origin, cookie, ...(!form && data ? { 'content-type': 'application/json' } : {}) },
       body: form ? data : JSON.stringify(data),
@@ -66,11 +68,11 @@ async function exercise(origin: string, version: string, token: string): Promise
   }), 'Missing image variants')
 
   await post('plugins/package', pluginPackage())
-  await readEnvelope(await fetch(origin + '/_instatic/plugins/release.smoke/probe'),
+  await readEnvelope(await fetch(origin + '/_instatic/plugins/release.smoke/probe', { unix }),
     Type.Object({ active: Type.Literal(true) }), 'Plugin worker did not answer')
   await post('publish')
-  await assertOk(await fetch(origin + '/'), 'Missing published homepage')
-  await assertOk(await fetch(origin + '/admin/'), 'Missing admin app')
+  await assertOk(await fetch(origin + '/', { unix }), 'Missing published homepage')
+  await assertOk(await fetch(origin + '/admin/', { unix }), 'Missing admin app')
 }
 
 async function smoke(dir: string, version: string): Promise<void> {
@@ -87,13 +89,16 @@ async function smoke(dir: string, version: string): Promise<void> {
   const host = '127.0.0.1'
   const listener = Bun.listen({ hostname: host, port: 0, socket: { data() {} } })
   const port = String(listener.port)
-  listener.stop()
+  // Keep the TCP port occupied on Linux. A socket-only server must still start.
+  const unix = process.platform === 'linux' ? join(dir, 'cms.sock') : undefined
+  if (!unix) listener.stop()
   const origin = `http://${host}:${port}`
   const token = crypto.randomUUID()
   const server = Bun.spawn([join(root, platform === 'windows-x64' ? 'instatic-server.exe' : 'instatic-server')], {
     cwd: dir,
     env: {
       HOST: host, PORT: port, PUBLIC_ORIGIN: origin, INSTATIC_MANAGER_TOKEN: token,
+      ...(unix ? { INSTATIC_SOCKET: unix } : {}),
       DATABASE_URL: 'sqlite:./site.db', UPLOADS_DIR: './uploads', STATIC_DIR: join(root, 'dist'), TMPDIR: dir,
     },
     stdout: 'inherit', stderr: 'inherit',
@@ -103,11 +108,12 @@ async function smoke(dir: string, version: string): Promise<void> {
     while (true) {
       if (server.exitCode !== null) throw new Error(`Server exited during startup (${server.exitCode})`)
       if (Date.now() >= deadline) throw new Error('Server did not start')
-      if ((await fetch(origin + '/health', { signal: AbortSignal.timeout(1000) }).catch(() => null))?.ok) break
+      if ((await fetch(origin + '/health', { unix, signal: AbortSignal.timeout(1000) }).catch(() => null))?.ok) break
       await Bun.sleep(200)
     }
-    await exercise(origin, version, token)
+    await exercise(origin, version, token, unix)
   } finally {
+    if (unix) listener.stop()
     server.kill()
     await server.exited
   }

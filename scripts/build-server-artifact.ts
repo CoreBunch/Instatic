@@ -234,7 +234,7 @@ for (const target of targets) {
   await cp(join(ROOT, 'LICENSE'), join(stageDir, 'LICENSE'))
   await writeFile(
     join(stageDir, 'manifest.json'),
-    `${JSON.stringify({ name: 'instatic-server', version: resolvedVersion, platform: target }, null, 2)}\n`,
+    `${JSON.stringify({ name: 'instatic-server', version: resolvedVersion, platform: target, unixSocket: target.startsWith('linux-') }, null, 2)}\n`,
     'utf-8',
   )
 
