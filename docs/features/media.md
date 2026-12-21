@@ -318,6 +318,8 @@ Ladder edge rules: the intrinsic rung is clamped so neither output dimension exc
 
 The image-variant worker pool is sized by `IMAGE_VARIANT_WORKER_POOL_SIZE` (default 2, hard cap 8). Workers are spawned lazily on first use and reused for the life of the process; a crashed worker is dropped from the pool and a replacement spawns on the next submission.
 
+Standalone builds include `imageVariantWorker.ts` as a compiler entry point. The host resolves its bundled JavaScript path through `INSTATIC_COMPILED_IMAGE_WORKER`. The [release smoke test](../deployment/release-workflow.md) checks WebP variants on a real upload so an original-only fallback cannot hide a missing worker.
+
 Defense in depth on the static path: `hardenUploadResponse` in `server/static.ts` adds `X-Content-Type-Options: nosniff` and `Content-Disposition: attachment` for non-inert MIME types so a stray non-allowlisted upload can't be top-level navigated and rendered as HTML on the admin origin.
 
 ### Storage adapters
