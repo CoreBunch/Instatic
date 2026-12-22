@@ -20,6 +20,7 @@ export type SiteBranch = Static<typeof SiteBranchSchema>
 
 export const BranchListEnvelopeSchema = Type.Object({
   branches: Type.Array(SiteBranchSchema),
+  reviewedWrites: Type.Boolean(),
 })
 export type BranchListEnvelope = Static<typeof BranchListEnvelopeSchema>
 

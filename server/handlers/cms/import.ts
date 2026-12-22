@@ -56,7 +56,8 @@ import type { AuthUser } from '../../repositories/users'
 import type { DataTable } from '@core/data/schemas'
 import { importMediaAsset, assignAssetToFolders } from '../../repositories/media'
 import { jsonResponse, readJsonBodyBytes, validatedJsonBytes } from '../../http'
-import { parseValue } from '@core/utils/typeboxHelpers'
+import { parseValue, Type } from '@core/utils/typeboxHelpers'
+import { ChangedBranchError, ReviewedBranchSchema } from '../../branches/review'
 import { SiteBundleSchema, ImportStrategySchema, ImportResultSchema, type ImportStrategy, type SiteBundle } from '@core/data/bundleSchema'
 import { CMS_API_PREFIX, requestAuditContext, type CmsHandlerOptions } from './shared'
 import { createAuditEvent } from '../../repositories/audit'
@@ -70,6 +71,13 @@ function looksLikeZipArchive(head: Uint8Array): boolean {
   return head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04
 }
 
+const ReviewedImportSchema = Type.Object({
+  review: ReviewedBranchSchema,
+  // Only the branch data covered by the review. File writes and site-wide
+  // publication or access changes do not share the draft transaction.
+  bundle: Type.Pick(SiteBundleSchema, ['schemaVersion', 'exportedAt', 'site', 'tables', 'rows'], { additionalProperties: false }),
+}, { additionalProperties: false })
+
 export async function handleImportRoute(
   req: Request,
   db: DbClient,
@@ -77,7 +85,8 @@ export async function handleImportRoute(
   options: CmsHandlerOptions = {},
 ): Promise<Response | null> {
   const url = new URL(req.url)
-  if (url.pathname !== `${CMS_API_PREFIX}/import`) return null
+  const reviewed = url.pathname === `${CMS_API_PREFIX}/import/reviewed`
+  if (!reviewed && url.pathname !== `${CMS_API_PREFIX}/import`) return null
   if (req.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, { status: 405 })
 
   // Base gate — any import requires `data.import`.
@@ -85,7 +94,10 @@ export async function handleImportRoute(
   if (user instanceof Response) return user
 
   // Parse strategy from query string (default: replace)
-  const strategyParam = url.searchParams.get('strategy') ?? 'replace'
+  if (reviewed && (isMainScope(scope) || url.searchParams.has('strategy'))) {
+    return jsonResponse({ error: 'Reviewed imports require a draft branch and a fixed merge strategy' }, { status: 400 })
+  }
+  const strategyParam = reviewed ? 'merge-overwrite' : url.searchParams.get('strategy') ?? 'replace'
   let strategy: ImportStrategy
   try {
     strategy = parseValue(ImportStrategySchema, strategyParam)
@@ -115,7 +127,8 @@ export async function handleImportRoute(
       { status: 400 },
     )
   }
-  const bundle = validatedJsonBytes(rawBody, SiteBundleSchema)
+  const guarded = reviewed ? validatedJsonBytes(rawBody, ReviewedImportSchema) : null
+  const bundle: SiteBundle | null | undefined = reviewed ? guarded?.bundle : validatedJsonBytes(rawBody, SiteBundleSchema)
   if (!bundle) {
     return jsonResponse({ error: 'Invalid bundle: body does not conform to SiteBundleSchema' }, { status: 400 })
   }
@@ -136,12 +149,14 @@ export async function handleImportRoute(
   if (publicationDenied) return publicationDenied
 
   const applied = await applySiteBundle(db, scope, {
+    review: guarded?.review,
     bundle,
     strategy,
     carriesMedia: bundle.media !== undefined,
     mayChangePageStructure: userHasCapability(user, 'site.structure.edit'),
     uploadsDir: options.uploadsDir,
   }).catch((err: unknown) => {
+    if (err instanceof ChangedBranchError) return jsonResponse({ error: err.message, code: 'branch_changed' }, { status: 409 })
     if (err instanceof BundlePublicationError || err instanceof BundleAttachmentError || err instanceof AttachmentConflictError) return jsonResponse({ error: err.message }, { status: 400 })
     throw err
   })

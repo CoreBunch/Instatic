@@ -32,6 +32,7 @@ import type { DbClient } from '../db/client'
 import { MAIN_SCOPE, isMainScope, type BranchScope } from './scope'
 import { routeVisibilityChanged } from '../publish/tableAccess'
 import { contentHash } from './contentHash'
+import { assertReviewedBranch, type ReviewedBranch } from './review'
 import {
   adapterFor,
   collectBranchEntities,
@@ -146,6 +147,7 @@ export async function planBranchMerge(
   db: DbClient,
   branchId: string,
   direction: MergeDirection,
+  review?: ReviewedBranch,
 ): Promise<PlanResult> {
   if (branchId === MAIN_BRANCH_ID) throw new Error('main cannot be merged into itself')
   const { from, into } = scopesFor(branchId, direction)
@@ -154,6 +156,7 @@ export async function planBranchMerge(
     collectBranchEntities(db, from),
     collectBranchEntities(db, into),
   ])
+  if (review) await assertReviewedBranch(db, branchId, review, from.branchId === branchId ? fromEntities : intoEntities)
 
   const work: Work[] = []
   const converged: BranchBase[] = []
@@ -266,6 +269,7 @@ async function emitContentEvents(db: DbClient, notices: WriteNotices, actorUserI
 }
 
 export interface ApplyMergeInput {
+  review?: ReviewedBranch
   branchId: string
   direction: MergeDirection
   resolutions: Readonly<Record<string, MergeResolution>>
@@ -293,7 +297,7 @@ export async function applyBranchMerge(db: DbClient, input: ApplyMergeInput): Pr
   // fire AFTER it releases — a listener that writes content takes the same
   // lane and would otherwise wait on the very merge that is waiting on it.
   const { plan, into, intoNotices, merge } = await serializeCollabAwareWrite(async () => {
-    const { plan, work, converged, stale } = await planBranchMerge(db, input.branchId, input.direction)
+    const { plan, work, converged, stale } = await planBranchMerge(db, input.branchId, input.direction, input.review)
     const unresolved = plan.changes
       .filter((change) => change.conflicts.length > 0 && !input.resolutions[change.key])
       .map((change) => change.key)

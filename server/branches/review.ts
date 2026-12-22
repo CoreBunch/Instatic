@@ -9,11 +9,13 @@
  */
 import type { BranchMergeRequest, BranchReviewComment, BranchReviewState, SiteBranch } from '@core/branches'
 import { createHash } from 'node:crypto'
+import { Type, type Static } from '@core/utils/typeboxHelpers'
+import { getBranch } from '../repositories/branches'
 import type { DbClient } from '../db/client'
 import { contentHash } from './contentHash'
 import { runPublishFlush } from '../publish/publishFlush'
-import { collectBranchEntities } from './entities'
-import { getLatestBranchMerge } from '../repositories/branchMerges'
+import { collectBranchEntities, type BranchEntity } from './entities'
+import { getLatestBranchMerge, hasBranchMergeHistory } from '../repositories/branchMerges'
 import {
   closeOpenMergeRequests,
   getLatestMergeRequest,
@@ -42,12 +44,41 @@ export class NoOpenMergeRequestError extends Error {
  * branch's hash differs later, the request is about an older draft.
  */
 export async function branchContentHash(db: DbClient, branchId: string): Promise<string> {
-  const entities = await collectBranchEntities(db, { branchId })
+  return entitiesHash(await collectBranchEntities(db, { branchId }))
+}
+
+function entitiesHash(entities: ReadonlyMap<string, BranchEntity>): string {
   const digest = createHash('sha256')
   for (const key of [...entities.keys()].sort()) {
     digest.update(key).update('\n').update(contentHash(entities.get(key)!.content)).update('\n')
   }
   return digest.digest('hex')
+}
+
+export const ReviewedBranchSchema = Type.Object({
+  branchId: Type.String({ minLength: 1 }),
+  createdAt: Type.String({ minLength: 1, maxLength: 64 }),
+  contentHash: Type.String({ pattern: '^[a-f0-9]{64}$' }),
+}, { additionalProperties: false })
+export type ReviewedBranch = Static<typeof ReviewedBranchSchema>
+
+export class ChangedBranchError extends Error {
+  constructor() {
+    super('This branch changed after review. Reopen the branch and review its current changes.')
+  }
+}
+
+/** Call inside the same serialized write as the import or merge. */
+export async function assertReviewedBranch(
+  db: DbClient,
+  branchId: string,
+  review: ReviewedBranch,
+  entities?: ReadonlyMap<string, BranchEntity>,
+): Promise<void> {
+  if (review.branchId !== branchId || (await getBranch(db, branchId))?.createdAt !== review.createdAt
+    || await hasBranchMergeHistory(db, branchId)) throw new ChangedBranchError()
+  const hash = entities ? entitiesHash(entities) : await branchContentHash(db, branchId)
+  if (review.contentHash !== hash) throw new ChangedBranchError()
 }
 
 export async function readBranchReviewState(db: DbClient, branch: SiteBranch): Promise<BranchReviewState> {
