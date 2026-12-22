@@ -88,6 +88,8 @@ copy when a rename is not possible.
   "uploads": { "sizeBytes": 73400320, "fileCount": 412 },
   "secretKeyFingerprint": "a1b2c3d4",
   "needsSetup": false,
+  "empty": false,                    // no CMS data beyond migration seeds, no uploads
+  "firstCopy": null,                 // or { operation, id } once a first copy was applied
   "pendingRestore": false,           // a restore is staged for the next boot
   "restoreError": null,              // why the last boot could not finish applying it
   "transfer": null                   // or { id, committed, expiresAt }
@@ -161,6 +163,17 @@ end up with, into a staging area, then swaps them in atomically on restart.
 Nothing live is touched until commit.
 
 **1. Open** `POST /transfers`
+
+For an initial deployment, Instatic Server includes `firstCopyOperation` on
+the manifest. This is the 32-character lowercase hexadecimal installation ID.
+The Manager requires matching encryption fingerprints, refuses a different
+in-flight operation and checks for an empty target on open, at commit and
+before the first database swap. A site with no active owner can still contain
+data, so `needsSetup` alone is insufficient. A first copy requires a claimed
+source and always revokes sessions. Transfer summaries carry the operation
+ID until restart. The Manager records the applied transfer and operation in
+`first-copy.json` before clearing the pending marker. A retry can check
+`/info` after losing the commit response. Ordinary pushes omit this option.
 
 ```jsonc
 {

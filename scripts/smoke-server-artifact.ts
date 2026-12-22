@@ -39,7 +39,9 @@ async function exercise(origin: string, version: string, token: string, unix?: s
     unix,
     headers: { authorization: `Bearer ${token}` },
   })
-  await readEnvelope(info, Type.Object({ version: Type.Literal(version), needsSetup: Type.Literal(true) }), 'Bad instance')
+  await readEnvelope(info, Type.Object({
+    version: Type.Literal(version), needsSetup: Type.Literal(true), empty: Type.Literal(true), firstCopy: Type.Null(),
+  }), 'Bad instance')
 
   const credentials = { email: 'owner@example.test', password: crypto.randomUUID() }
   function request(path: string, data?: unknown, cookie = '', method = data === undefined ? 'GET' : 'POST') {

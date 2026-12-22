@@ -148,7 +148,7 @@ function sqliteColumns(db: Database, table: string): string[] {
  * throwaway in-memory SQLite database with all migrations applied, so it
  * needs no hand-kept list.
  */
-async function ownedTables(): Promise<string[]> {
+export async function ownedTables(): Promise<string[]> {
   const client = createSqliteClient(':memory:')
   try {
     await runMigrations(client, sqliteMigrations)

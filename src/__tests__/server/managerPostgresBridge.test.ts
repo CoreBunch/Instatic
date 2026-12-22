@@ -17,6 +17,7 @@ import { createDbClient } from '../../../server/db'
 import { pgMigrations } from '../../../server/db/migrations-pg'
 import { sqliteMigrations } from '../../../server/db/migrations-sqlite'
 import { runMigrations } from '../../../server/db/runMigrations'
+import { emptyTarget } from '../../../server/manager/firstCopy'
 import { exportPostgresToSqlite, importSqliteIntoPostgres } from '../../../server/manager/postgresBridge'
 import { applyPendingRestore, writePendingRestore } from '../../../server/manager/pending'
 import { postgresPreRestorePath, restoreStagingPath } from '../../../server/manager/paths'
@@ -111,6 +112,9 @@ describe.skipIf(!POSTGRES_URL)('Manager API: SQLite and Postgres', () => {
     await wipePostgres(url)
     const { db } = createDbClient(url)
     await runMigrations(db, pgMigrations)
+    expect(await emptyTarget(db, join(root, 'absent-uploads'))).toBe(true)
+    await db`insert into site (id, name) values (${'default'}, ${'Orphan'})`
+    expect(await emptyTarget(db, join(root, 'absent-uploads'))).toBe(false)
     const pg = await db.unsafe<{ table_name: string; column_name: string }>(
       "select table_name, column_name from information_schema.columns where table_schema = current_schema() and is_generated = 'NEVER'",
     )
