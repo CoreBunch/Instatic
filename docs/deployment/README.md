@@ -27,6 +27,7 @@ Every deployment target configures the same process:
 ```txt
 PORT          HTTP port the Bun server listens on
 INSTATIC_SOCKET  optional absolute Unix socket path. Replaces HOST and PORT.
+INSTATIC_TRUST_UNIX_PROXY  optional, 0 by default. Set to 1 only for a trusted proxy on INSTATIC_SOCKET.
 DATABASE_URL  sqlite:/path/to/cms.db, file:/path/to/cms.db, postgres://..., or postgresql://...
 UPLOADS_DIR   directory for media, plugin packs, fonts, and published disk artefacts
 STATIC_DIR    built admin SPA directory; /app/dist in the Docker image
@@ -45,6 +46,15 @@ the site user access during first-owner setup. Grant the reverse proxy access
 only after setup and configure `PUBLIC_ORIGIN` for the public URL. Use a
 private runtime directory per instance and remove stale sockets on service
 shutdown. Requests through a socket have no TCP peer address.
+
+For per-client audit logs and rate limits on a Unix listener, restrict socket
+access to the site, its supervisor and the trusted reverse proxy. Configure
+the proxy to **replace** incoming `X-Forwarded-For` with its immediate client's
+IP (Caddy's `header_up X-Forwarded-For {remote_host}`), then set
+`INSTATIC_TRUST_UNIX_PROXY=1`. Every process with access to that socket can
+assert a client IP. The CMS accepts one bare IPv4 or IPv6 address. Missing
+or invalid headers and lists leave the client IP unknown. This setting has no
+effect on origin checks. Enabling it on a TCP listener prevents startup.
 
 Generate `INSTATIC_SECRET_KEY` with `bun run scripts/generate-secret-key.ts` before adding Anthropic, OpenAI, or OpenRouter credentials or enabling TOTP MFA in production. Without it, the admin can load but saving reversible secrets fails because there is no stable encryption key.
 

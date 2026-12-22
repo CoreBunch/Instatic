@@ -6,7 +6,7 @@ import { runMigrations } from './db/runMigrations'
 import { syncSystemRoles } from './repositories/roles'
 import { readServerConfig } from './config'
 import { configureNpmRegistryUrl } from './registry/config'
-import { DEV_ORIGIN_ALLOWLIST, configurePublicOrigins, configureTrustedProxyCidrs, stampSocketIp } from './auth/security'
+import { DEV_ORIGIN_ALLOWLIST, configurePublicOrigins, configureTrustedProxyCidrs, stampSocketIp, stampUnixSocketIp } from './auth/security'
 import { applySecurityHeaders } from './securityHeaders'
 import { startConversationPurgeTick } from './ai/boot'
 import { unsupportedBunWarning } from './bunVersion'
@@ -126,10 +126,10 @@ async function respond(req: Request, server: Bun.Server<unknown>): Promise<Respo
   const cors = corsHeaders(origin)
   const pathname = new URL(req.url).pathname
 
-  // Stamp the socket peer address onto the request so downstream
-  // `clientIp(req)` returns a real value when no `X-Forwarded-For` is
-  // present (dev, self-hosted without a proxy). Strips any inbound spoof.
-  stampSocketIp(req, server.requestIP(req)?.address ?? null)
+  // Only an explicitly trusted Unix proxy may supply a single client IP.
+  // TCP attribution always starts with the actual peer.
+  if (config.socket) stampUnixSocketIp(req, config.trustUnixProxy)
+  else stampSocketIp(req, server.requestIP(req)?.address ?? null)
 
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {

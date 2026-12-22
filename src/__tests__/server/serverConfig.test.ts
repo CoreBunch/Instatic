@@ -128,9 +128,21 @@ describe('readServerConfig', () => {
     }
   })
 
+  it('only enables single-hop proxy attribution explicitly on a Unix listener', () => {
+    const config = { INSTATIC_SOCKET: '/run/instatic-site/cms.sock' }
+    expect(readServerConfig(config).trustUnixProxy).toBe(false)
+    expect(readServerConfig({ ...config, INSTATIC_TRUST_UNIX_PROXY: '0' }).trustUnixProxy).toBe(false)
+    expect(readServerConfig({ ...config, INSTATIC_TRUST_UNIX_PROXY: '1' }).trustUnixProxy).toBe(true)
+    expect(() => readServerConfig({ INSTATIC_TRUST_UNIX_PROXY: '1' })).toThrow('requires INSTATIC_SOCKET')
+    for (const invalid of ['', 'true', '1 ', '2']) {
+      expect(() => readServerConfig({ ...config, INSTATIC_TRUST_UNIX_PROXY: invalid })).toThrow('INSTATIC_TRUST_UNIX_PROXY')
+    }
+  })
+
   it('uses self-hosted local defaults when no environment values are set', () => {
     expect(readServerConfig({})).toEqual({
       socket: null,
+      trustUnixProxy: false,
       port: 3001,
       host: '0.0.0.0',
       shutdownToken: null,
@@ -162,6 +174,7 @@ describe('readServerConfig', () => {
       }),
     ).toEqual({
       socket: null,
+      trustUnixProxy: false,
       port: 4321,
       host: '127.0.0.1',
       shutdownToken: 'tok-123',

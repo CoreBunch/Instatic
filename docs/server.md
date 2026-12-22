@@ -143,7 +143,7 @@ This prevents an unknown path under a known namespace from accidentally matching
 `Bun.serve.fetch` in `server/index.ts` wraps every request with:
 
 1. **CORS preflight** — `OPTIONS` returns 204 immediately with `corsHeaders(origin)`. ACAO is only set when the request's `Origin` is in `DEV_ORIGIN_ALLOWLIST` (production is same-origin behind Caddy, so no ACAO is needed).
-2. **Socket IP stamping** — `stampSocketIp(req, ...)` writes the actual socket peer address onto the request so downstream `clientIp(req)` can ignore spoofed forwarding headers on direct requests. `X-Forwarded-For` is used only when the socket peer matches `TRUSTED_PROXY_CIDRS`; the chain is walked from right to left and the nearest untrusted IP becomes the client IP.
+2. **Socket IP stamping** — On TCP, `stampSocketIp(req, ...)` writes the actual peer address onto the request. When that peer matches `TRUSTED_PROXY_CIDRS`, `clientIp(req)` walks `X-Forwarded-For` from right to left to find the nearest untrusted IP. On a Unix listener, `stampUnixSocketIp` discards forwarding chains and only accepts a single address when [Unix proxy trust](deployment/README.md#runtime-contract) is explicitly enabled.
 3. **Top-level error catch** — any error that escapes `handleServerRequest` is logged with `console.error('[server] Unhandled request error:', err)` and responded to with a generic `500 Internal server error`. The raw error message is **never** echoed to the client (it can leak SQL fragments, absolute paths, etc.).
 
 `idleTimeout: 0` is set explicitly: the agent endpoint streams NDJSON over Claude's thinking gaps, which can easily exceed Bun's 10s default.

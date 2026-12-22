@@ -6,6 +6,8 @@ import { readManagerConfig, type ManagerConfig } from './manager/config'
 interface ServerConfig {
   /** Private Unix listener in a supervisor-owned runtime directory. Replaces TCP. */
   socket: string | null
+  /** The only public-facing peer on the private socket overwrites X-Forwarded-For. */
+  trustUnixProxy: boolean
   port: number
   /** Bind address. Defaults to 0.0.0.0; set 127.0.0.1 to keep a local instance off the LAN. */
   host: string
@@ -138,8 +140,16 @@ export function readServerConfig(
   if (socket !== undefined && (!socket.startsWith('/') || socket.endsWith('/') || socket.includes('\0') || Buffer.byteLength(socket) > 103)) {
     throw new Error('INSTATIC_SOCKET must be an absolute Unix socket file path of at most 103 bytes')
   }
+  const trustUnixProxy = env.INSTATIC_TRUST_UNIX_PROXY ?? '0'
+  if (trustUnixProxy !== '0' && trustUnixProxy !== '1') {
+    throw new Error('INSTATIC_TRUST_UNIX_PROXY must be 0 or 1')
+  }
+  if (trustUnixProxy === '1' && !socket) {
+    throw new Error('INSTATIC_TRUST_UNIX_PROXY=1 requires INSTATIC_SOCKET')
+  }
   return {
     socket: socket ?? null,
+    trustUnixProxy: trustUnixProxy === '1',
     port: Number(env.PORT ?? 3001),
     host: env.HOST ?? '0.0.0.0',
     shutdownToken: env.INSTATIC_SHUTDOWN_TOKEN ?? null,
