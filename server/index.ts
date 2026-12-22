@@ -19,6 +19,28 @@ import { isSameOrInside } from './manager/fsUtil'
 const bunWarning = unsupportedBunWarning(Bun.version)
 if (bunWarning) console.warn(bunWarning)
 
+// A private, one-shot migration has no listener, plugin runtime or delivery workers.
+if (Bun.argv[2] === '--prepare-postgres-copy') {
+  try {
+    if (Bun.argv.length !== 3 || process.stdin.isTTY) throw new Error('Expected private input')
+    const { preparePostgresCopy } = await import('./manager/preparePostgresCopy')
+    const chunks: Buffer[] = []
+    let size = 0
+    for await (const chunk of process.stdin) {
+      size += chunk.length
+      if (size > 16384) throw new Error('Invalid recovery input')
+      chunks.push(chunk)
+    }
+    await preparePostgresCopy(Buffer.concat(chunks).toString('utf8'))
+    process.stdout.write('instatic-postgres-ready-v1\n')
+    process.exit(0)
+  } catch {
+    // Driver errors may include the private connection string.
+    console.error('[server] PostgreSQL copy preparation failed')
+    process.exit(1)
+  }
+}
+
 await import('./richtextSanitizer')
 const { handleServerRequest } = await import('./router')
 const { activateInstalledServerPlugins } = await import('./plugins/runtime')

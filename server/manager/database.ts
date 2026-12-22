@@ -10,6 +10,7 @@
 import { Database } from 'bun:sqlite'
 import { resolve } from 'node:path'
 import { isSqliteUrl, parseSqlitePath } from '../db'
+import { memberCredentialRevocations } from '../members/recovery'
 
 /** Absolute path of the live SQLite file, or null for a Postgres instance. */
 export function sqlitePathOf(databaseUrl: string): string | null {
@@ -55,6 +56,16 @@ export function inspectStagedDatabase(file: string): StagedDatabaseReport {
   }
 }
 
+// Shared by SQLite Manager snapshots and isolated PostgreSQL recovery.
+export const sessionRevocations = {
+  sessions: 'delete from sessions',
+  user_password_resets: 'delete from user_password_resets',
+  ...memberCredentialRevocations,
+  ai_mcp_oauth_tokens: 'delete from ai_mcp_oauth_tokens',
+  ai_mcp_oauth_codes: 'delete from ai_mcp_oauth_codes',
+  service_accounts: 'update service_accounts set token_hash = null, code_hash = null, code_challenge = null, code_expires_at = null',
+}
+
 /**
  * Drop every login credential the server itself issued from a staged
  * database: browser sessions, paired CLI credentials and MCP OAuth codes and tokens. Credentials
@@ -68,12 +79,8 @@ export function revokeStagedSessions(file: string): void {
     const tables = new Set(
       db.query<{ name: string }, []>("select name from sqlite_master where type = 'table'").all().map((row) => row.name),
     )
-    for (const table of ['sessions', 'ai_mcp_oauth_tokens', 'ai_mcp_oauth_codes']) {
-      // Table names are the fixed literals above, never caller input.
-      if (tables.has(table)) db.exec(`delete from ${table}`)
-    }
-    if (tables.has('service_accounts')) {
-      db.exec('update service_accounts set token_hash = null, code_hash = null, code_challenge = null, code_expires_at = null')
+    for (const [table, statement] of Object.entries(sessionRevocations)) {
+      if (tables.has(table)) db.exec(statement)
     }
   } finally {
     db.close()
