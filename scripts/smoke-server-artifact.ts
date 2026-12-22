@@ -4,7 +4,10 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createConnection, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
@@ -12,6 +15,7 @@ import { assertOk, readEnvelope } from '@core/http'
 import { safeParseJson } from '@core/utils/jsonValidate'
 import { Type } from '@core/utils/typeboxHelpers'
 import { hostTarget } from './lib/serverArtifactTargets'
+import { checkCollaboration, checkForm, checkMembers, publishFixture } from './lib/serverArtifactSite'
 
 function pluginPackage(): FormData {
   const permissions = ['cms.routes', 'cms.routes.public']
@@ -38,15 +42,18 @@ async function exercise(origin: string, version: string, token: string, unix?: s
   await readEnvelope(info, Type.Object({ version: Type.Literal(version), needsSetup: Type.Literal(true) }), 'Bad instance')
 
   const credentials = { email: 'owner@example.test', password: crypto.randomUUID() }
-  let cookie = ''
-  async function post(path: string, data?: FormData | Record<string, string>): Promise<Response> {
+  function request(path: string, data?: unknown, cookie = '', method = data === undefined ? 'GET' : 'POST') {
     const form = data instanceof FormData
-    const response = await fetch(origin + '/admin/api/cms/' + path, {
+    return fetch(origin + path, {
       unix,
-      method: 'POST', redirect: 'error',
+      method, redirect: 'error',
       headers: { origin, cookie, ...(!form && data ? { 'content-type': 'application/json' } : {}) },
       body: form ? data : JSON.stringify(data),
     })
+  }
+  let cookie = ''
+  async function post(path: string, data: FormData | Record<string, string>): Promise<Response> {
+    const response = await request('/admin/api/cms/' + path, data, cookie)
     await assertOk(response, path)
     if (path === 'login' || path === 'auth/step-up') {
       cookie = response.headers.get('set-cookie')?.split(';')[0] ?? ''
@@ -70,7 +77,10 @@ async function exercise(origin: string, version: string, token: string, unix?: s
   await post('plugins/package', pluginPackage())
   await readEnvelope(await fetch(origin + '/_instatic/plugins/release.smoke/probe', { unix }),
     Type.Object({ active: Type.Literal(true) }), 'Plugin worker did not answer')
-  await post('publish')
+  const table = await publishFixture(request, cookie)
+  await checkForm(request, cookie, table)
+  await checkMembers(request, cookie)
+  await checkCollaboration(origin, cookie)
   await assertOk(await fetch(origin + '/', { unix }), 'Missing published homepage')
   await assertOk(await fetch(origin + '/admin/', { unix }), 'Missing admin app')
 }
@@ -83,21 +93,35 @@ async function smoke(dir: string, version: string): Promise<void> {
   const root = join(dir, name)
   const manifest = safeParseJson(await Bun.file(join(root, 'manifest.json')).text(), Type.Object({
     name: Type.Literal('instatic-server'), version: Type.Literal(version), platform: Type.Literal(platform),
+    unixSocket: Type.Literal(process.platform === 'linux'),
   }))
   if (!manifest.ok) throw manifest.error
 
   const host = '127.0.0.1'
-  const listener = Bun.listen({ hostname: host, port: 0, socket: { data() {} } })
-  const port = String(listener.port)
-  // Keep the TCP port occupied on Linux. A socket-only server must still start.
-  const unix = process.platform === 'linux' ? join(dir, 'cms.sock') : undefined
-  if (!unix) listener.stop()
+  // Keep the TCP port occupied on Linux. The CMS must serve only its Unix
+  // socket. Bridge the WebSocket client, which cannot dial Unix directly.
+  const unix = manifest.value.unixSocket ? join(dir, 'cms.sock') : undefined
+  const listener = createServer(client => {
+    if (!unix) return client.destroy()
+    const upstream = createConnection(unix)
+    client.on('error', () => upstream.destroy())
+    upstream.on('error', () => client.destroy())
+    client.pipe(upstream).pipe(client)
+  })
+  listener.listen(0, host)
+  await once(listener, 'listening')
+  listener.unref()
+  const address = listener.address()
+  assert(address && typeof address !== 'string')
+  const port = String(address.port)
+  if (!unix) listener.close()
   const origin = `http://${host}:${port}`
   const token = crypto.randomUUID()
   const server = Bun.spawn([join(root, platform === 'windows-x64' ? 'instatic-server.exe' : 'instatic-server')], {
     cwd: dir,
     env: {
       HOST: host, PORT: port, PUBLIC_ORIGIN: origin, INSTATIC_MANAGER_TOKEN: token,
+      NODE_ENV: 'development', INSTATIC_SECRET_KEY: randomBytes(32).toString('base64'),
       ...(unix ? { INSTATIC_SOCKET: unix } : {}),
       DATABASE_URL: 'sqlite:./site.db', UPLOADS_DIR: './uploads', STATIC_DIR: join(root, 'dist'), TMPDIR: dir,
     },
@@ -113,7 +137,7 @@ async function smoke(dir: string, version: string): Promise<void> {
     }
     await exercise(origin, version, token, unix)
   } finally {
-    if (unix) listener.stop()
+    if (unix) listener.close()
     server.kill()
     await server.exited
   }

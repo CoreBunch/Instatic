@@ -171,10 +171,14 @@ machine's `node_modules` path.
 The build embeds both the plugin worker and the image variant worker. The
 release workflow stages the downloads, then boots the Linux x64 and ARM64
 archives on separate native Ubuntu 24.04 runners before uploading the server
-downloads to the release. Each smoke test uses fresh temporary storage and
-loopback HTTP. It verifies the manifest and running version, creates an
-owner, uploads an image and checks WebP generation, calls a plugin route,
-publishes the homepage and checks the admin app.
+downloads to the release. Each smoke test uses fresh temporary storage. On
+Linux, HTTP requests go through the CMS Unix socket and a loopback bridge
+forwards WebSocket connections to that socket. The test verifies the manifest
+and running version, creates an owner, checks WebP generation and a plugin
+route, publishes pages and opens the admin app. It submits a published form
+and reads the stored row, verifies a member through locally captured email,
+checks restricted page access before and after logout, and confirms that a
+page edit reaches a second editor over WebSockets.
 
 To repeat the smoke test locally on a supported host after building the admin:
 
