@@ -19,6 +19,23 @@ import { isSameOrInside } from './manager/fsUtil'
 const bunWarning = unsupportedBunWarning(Bun.version)
 if (bunWarning) console.warn(bunWarning)
 
+// Only Server's disposable root can supply this layout. A release that
+// predates this command receives an unwritable decoy database and socket.
+if (Bun.argv[2] === '--prepare-sqlite-copy') {
+  try {
+    if (Bun.argv.length !== 3 || process.cwd() !== '/site' ||
+        process.env.DATABASE_URL !== 'sqlite:/offline-only.db' ||
+        process.env.INSTATIC_SOCKET !== '/offline-only.sock') throw new Error('Expected isolated copy')
+    const { prepareSqliteCopy } = await import('./manager/database')
+    prepareSqliteCopy(process.cwd())
+    process.stdout.write('instatic-sqlite-ready-v1\n')
+    process.exit(0)
+  } catch {
+    console.error('[server] SQLite copy preparation failed')
+    process.exit(1)
+  }
+}
+
 // A private, one-shot migration has no listener, plugin runtime or delivery workers.
 if (Bun.argv[2] === '--prepare-postgres-copy') {
   try {

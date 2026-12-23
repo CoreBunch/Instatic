@@ -8,6 +8,7 @@
  * Staged databases are always SQLite files, whichever engine will run them.
  */
 import { Database } from 'bun:sqlite'
+import { lstatSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isSqliteUrl, parseSqlitePath } from '../db'
 import { memberCredentialRevocations } from '../members/recovery'
@@ -74,17 +75,32 @@ export const sessionRevocations = {
  * configuration and travel with the rest of the data.
  */
 export function revokeStagedSessions(file: string): void {
-  const db = new Database(file)
+  const db = new Database(file, { readwrite: true, create: false })
   try {
+    db.exec('pragma trusted_schema=off')
     const tables = new Set(
       db.query<{ name: string }, []>("select name from sqlite_master where type = 'table'").all().map((row) => row.name),
     )
-    for (const [table, statement] of Object.entries(sessionRevocations)) {
-      if (tables.has(table)) db.exec(statement)
-    }
+    db.transaction(() => {
+      for (const [table, statement] of Object.entries(sessionRevocations)) {
+        if (tables.has(table)) db.exec(statement)
+      }
+    })()
   } finally {
     db.close()
   }
+}
+
+/** Before the first isolated boot, reject pending restores that could
+ * replace the scrubbed copy during startup. */
+export function prepareSqliteCopy(directory: string) {
+  const file = resolve(directory, 'site.db')
+  const stat = lstatSync(file)
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size === 0 ||
+      lstatSync(resolve(directory, 'manager/pending.json'), { throwIfNoEntry: false })) {
+    throw new Error('Expected an isolated SQLite copy')
+  }
+  revokeStagedSessions(file)
 }
 
 /**
