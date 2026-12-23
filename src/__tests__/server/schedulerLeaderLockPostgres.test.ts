@@ -102,8 +102,9 @@ describe.skipIf(!url)('scheduler leader lock on Postgres', () => {
         return 'done'
       })
       expect(result).toBe('done')
-      expect(errorLog).toHaveBeenCalledTimes(1)
-      expect(String(errorLog.mock.calls[0]?.[0])).toContain(PREFIX)
+      // Only this lock's lines: another module's timer may log meanwhile.
+      const reports = errorLog.mock.calls.filter(([message]) => String(message).startsWith(PREFIX))
+      expect(reports).toHaveLength(1)
     } finally {
       errorLog.mockRestore()
     }

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn, type Mock } from 'bun:test'
 import { createSqliteClient } from '../sqlite'
 import type { DbClient } from '../client'
 import { withSchedulerLeaderLock } from '../advisoryLock'
@@ -48,8 +48,11 @@ function makeFakePostgres(opts: {
   return { db: Object.assign(pooled, { dialect: 'postgres' as const }), calls }
 }
 
-const errorLog = spyOn(console, 'error').mockImplementation(() => {})
-afterEach(() => errorLog.mockClear())
+let errorLog: Mock<typeof console.error>
+beforeEach(() => {
+  errorLog = spyOn(console, 'error').mockImplementation(() => {})
+})
+afterEach(() => errorLog.mockRestore())
 
 describe('withSchedulerLeaderLock on Postgres', () => {
   it('locks, runs the body and unlocks on one dedicated connection', async () => {
