@@ -441,6 +441,7 @@ export interface DbClient {
   ): Promise<DbResult<Row>>
   unsafe<Row>(sql: string, params?: unknown[]): Promise<DbResult<Row>>
   transaction<T>(fn: (tx: DbClient) => Promise<T>): Promise<T>
+  withDedicatedConnection<T>(fn: (connection: DbClient) => Promise<T>): Promise<T>
   readonly dialect: Dialect
 }
 
@@ -496,11 +497,20 @@ await withSchedulerLeaderLock(db, LOCK_KEY, '[my-scheduler]', async () => {
 })
 ```
 
-`withSchedulerLeaderLock` issues `pg_try_advisory_lock(lockKey)` — returning the lock immediately or not at all. If this instance wins, it runs `fn` and releases the lock in a `finally` block. If another instance holds the lock, it returns `undefined` and the body is skipped.
+`withSchedulerLeaderLock` issues `pg_try_advisory_lock(lockKey)`, which takes the lock immediately or not at all. If this instance wins, it runs `fn` and releases the lock in a `finally` block. If another instance holds the lock, it returns `undefined` and the body is skipped.
 
-Each tick loop passes its own distinct `lockKey` so the plugin scheduler and the publish scheduler don't contend with each other. On SQLite (single-instance by definition) the module catches the "no such function" error and returns a no-op sentinel — the body always runs.
+**The lock runs on its own connection.** A session advisory lock belongs to the connection that took it, and only that connection can release it. Both statements therefore go through `db.withDedicatedConnection(...)`, which opens one connection outside the pool for the tick and closes it afterwards. Never issue `pg_try_advisory_lock` / `pg_advisory_unlock` on the pooled client: the unlock can reach another connection, return `false`, and leave the lock held until the server restarts. The body's own queries still use the pool, and no transaction is open around it.
 
-The lock is **released between ticks**, so a crashed leader hands off naturally at the next interval. Tested by `server/db/__tests__/advisoryLock.test.ts` (unit, with a fake DbClient) and `server/__tests__/schedulers-advisory-lock.test.ts` (integration, against a real SQLite client).
+Each running tick costs one extra Postgres connection per scheduler, so leave room for two per instance in `max_connections`.
+
+Failures are visible:
+
+- **Postgres cannot be asked for the lock:** the call rejects, the body does not run, and the tick loop logs `tick failed`. An error never makes an instance the leader.
+- **The unlock throws or returns `false`** (the connection was lost mid-tick): logged with the caller's prefix. Closing the connection ends the session, so the lock is freed either way.
+
+Each tick loop passes its own distinct `lockKey` so the plugin scheduler and the publish scheduler don't contend with each other. On SQLite (`db.dialect === 'sqlite'`, single-instance by definition) there is no lock and the body always runs.
+
+The lock is **released between ticks**, so a crashed leader hands off naturally at the next interval. Tested by `server/db/__tests__/advisoryLock.test.ts` (unit, with a fake DbClient), `src/__tests__/server/schedulerLeaderLockPostgres.test.ts` (two pools on a real Postgres, when `INSTATIC_TEST_POSTGRES_URL` is set) and `server/__tests__/schedulers-advisory-lock.test.ts` (integration, against a real SQLite client).
 
 ---
 

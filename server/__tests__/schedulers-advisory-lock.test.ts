@@ -14,8 +14,8 @@ import { tickPluginScheduler } from '../plugins/scheduler'
  * two instances double-firing. Two things are verified:
  *
  *   1. Behaviorally — each tick runs end-to-end against a real (migrated)
- *      SQLite client. SQLite has no `pg_try_advisory_lock`, so the shared
- *      module's fallthrough must return a usable token and let the body run.
+ *      SQLite client. SQLite has no one to coordinate with, so the shared
+ *      module must always let the body run.
  *
  *   2. At the source level — neither scheduler may re-implement the lock dance
  *      (that's the duplication we removed), and each must keep its own
@@ -30,14 +30,14 @@ beforeAll(async () => {
   await runMigrations(db, sqliteMigrations)
 })
 
-describe('schedulers run their tick body through the shared SQLite fallthrough', () => {
-  it('publish scheduler tick completes (leadership won via fallthrough)', async () => {
+describe('schedulers run their tick body on SQLite', () => {
+  it('publish scheduler tick completes', async () => {
     // No due rows seeded → the body runs over empty tables and returns cleanly.
     // A throw here would mean the shared lock failed to grant leadership.
     await expect(tickPublishScheduler(db)).resolves.toBeUndefined()
   })
 
-  it('plugin scheduler tick completes (leadership won via fallthrough)', async () => {
+  it('plugin scheduler tick completes', async () => {
     await expect(tickPluginScheduler(db)).resolves.toBeUndefined()
   })
 })

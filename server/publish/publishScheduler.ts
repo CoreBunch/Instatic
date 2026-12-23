@@ -18,8 +18,7 @@
  *
  * HA-safety: leader election via the shared `withSchedulerLeaderLock`
  * (`server/db/advisoryLock.ts`), same as the plugin scheduler. Only ONE host
- * instance ticks at a time; SQLite is single-process so the lock is a no-op
- * sentinel.
+ * instance ticks at a time; SQLite is single-process so there is no lock.
  *
  * Failure policy: when `publishDataRow` throws (e.g. validation fails,
  * the row got deleted between selection and publish), the row is

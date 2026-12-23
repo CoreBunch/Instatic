@@ -182,6 +182,8 @@ export function createSqliteClient(filename: string): DbClient {
     return result
   }
 
+  fn.withDedicatedConnection = async <T>(cb: (connection: DbClient) => Promise<T>): Promise<T> => cb(fn)
+
   fn.close = async (): Promise<void> => {
     // Releases the file handle plus the -wal and -shm siblings created by
     // `PRAGMA journal_mode = WAL` above, so the database file can be deleted
