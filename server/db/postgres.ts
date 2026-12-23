@@ -3,7 +3,7 @@ import type { DbClient, DbResult } from './client'
 
 export function createPostgresClient(connectionString: string): DbClient {
   const sql = new SQL(connectionString)
-  return wrapSql(sql, true)
+  return wrapSql(sql, connectionString, true)
 }
 
 /**
@@ -52,12 +52,12 @@ function resultRowCount<Row>(result: Row[]): number {
  * Wrap a Bun SQL handle in the DbClient interface.
  *
  * `ownsPool` distinguishes the client returned by `createPostgresClient`,
- * which owns the connection pool, from the transaction-scoped client handed
- * to a `.transaction()` callback, which borrows it. Only the owner may close
+ * which owns the connection pool, from the scoped clients handed to
+ * `.transaction()` and `.withDedicatedConnection()` callbacks. Only the owner may close
  * the pool; closing it mid-transaction would tear the connection out from
  * under the surrounding `sql.begin()`.
  */
-function wrapSql(sql: SQL, ownsPool = false): DbClient {
+function wrapSql(sql: SQL, connectionString: string, ownsPool = false): DbClient {
   const fn = (async <Row = Record<string, unknown>>(
     strings: TemplateStringsArray,
     ...values: unknown[]
@@ -77,7 +77,18 @@ function wrapSql(sql: SQL, ownsPool = false): DbClient {
   }
 
   fn.transaction = async <T>(cb: (tx: DbClient) => Promise<T>): Promise<T> => {
-    return await sql.begin(async (txSql) => cb(wrapSql(txSql as unknown as SQL)))
+    return await sql.begin(async (txSql) => cb(wrapSql(txSql as unknown as SQL, connectionString)))
+  }
+
+  fn.withDedicatedConnection = async <T>(cb: (connection: DbClient) => Promise<T>): Promise<T> => {
+    // No idle or lifetime limit: either would end the session, and whatever it
+    // holds, while the callback is still running.
+    const dedicated = new SQL(connectionString, { max: 1, idleTimeout: 0, maxLifetime: 0 })
+    try {
+      return await cb(wrapSql(dedicated, connectionString))
+    } finally {
+      await dedicated.close()
+    }
   }
 
   fn.close = async (): Promise<void> => {
