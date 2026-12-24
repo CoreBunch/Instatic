@@ -28,6 +28,8 @@ const TABS: ReadonlyArray<{ value: ExplorerPanelTab; label: string }> = [
   { value: 'media', label: 'Media' },
 ]
 
+const EMAIL_TABS = TABS.filter(({ value }) => value === 'layers' || value === 'media')
+
 interface ExplorerPanelProps extends DockablePanelProps {
   /** Whether the caller can perform structural edits (drives DnD/insert). */
   editable?: boolean
@@ -39,7 +41,10 @@ export function ExplorerPanel({
   dragHandleProps,
   onToggleMode,
 }: ExplorerPanelProps) {
-  const tab = useEditorStore((s) => s.explorerPanelTab)
+  // An email has layers and pictures, but no pages, components or code.
+  const isEmail = useEditorStore((s) => s.editorSurface === 'email')
+  const savedTab = useEditorStore((s) => s.explorerPanelTab)
+  const tab = isEmail && savedTab !== 'media' ? 'layers' : savedTab
   const setTab = useEditorStore((s) => s.setExplorerPanelTab)
   const setOpen = useEditorStore((s) => s.setExplorerPanelOpen)
 
@@ -58,7 +63,7 @@ export function ExplorerPanel({
       <div className={styles.tabsRow}>
         <SegmentedControl<ExplorerPanelTab>
           value={tab}
-          options={TABS}
+          options={isEmail ? EMAIL_TABS : TABS}
           onChange={setTab}
           size="sm"
           activeSurface="recessed"
@@ -71,12 +76,12 @@ export function ExplorerPanel({
         </div>
         {/* Single SiteExplorerPanel serves both the Site and Code tabs; the
             `sectionGroup` prop picks which sections render. */}
-        <div className={styles.tabMount} hidden={tab !== 'site' && tab !== 'code'}>
+        {!isEmail && <div className={styles.tabMount} hidden={tab !== 'site' && tab !== 'code'}>
           <SiteExplorerPanel
             sectionGroup={tab === 'code' ? 'code' : 'site'}
             organizationDndEnabled={editable}
           />
-        </div>
+        </div>}
         <div className={styles.tabMount} hidden={tab !== 'media'}>
           <MediaExplorerPanel variant="tab" />
         </div>

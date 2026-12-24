@@ -9,6 +9,7 @@
  */
 
 import { sha256Hex } from '@core/utils/sha256'
+import { arrangeMailTree, isMailModuleId } from '@core/mail'
 import { LLMS_DOCUMENT_PATH } from '@core/files/llmsDocument'
 import { nanoid } from 'nanoid'
 import type { StoreApi } from 'zustand'
@@ -197,6 +198,19 @@ export function buildSiteHelpers(
       cur,
       (draft) => {
         result = recipe(draft as Draft<EditorStore>)
+        if (result !== false && draft.editorSurface === 'email') {
+          const target = resolveActiveTreeTarget(draft)
+          if (target) {
+            // An element no email can hold would make the email impossible to save.
+            const foreign = Object.values(target.tree.nodes).find((node) => !isMailModuleId(node.moduleId))
+            if (foreign) {
+              console.error(`[site store] "${foreign.moduleId}" cannot be put into an email`)
+              result = false
+              return
+            }
+            arrangeMailTree(target.tree, nanoid, resolveActiveTreeTarget(cur)?.tree)
+          }
+        }
         if (result !== false && draft.site) {
           draft.site.updatedAt = Date.now()
         }

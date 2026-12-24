@@ -85,6 +85,16 @@ interface RecordMailInput {
 
 /** The `source` of an email the core sends itself. */
 export const CORE_MAIL_SOURCE = 'core'
+/** The `source` of a broadcast's or an automation's email. */
+export const CAMPAIGN_MAIL_SOURCE = 'campaign'
+
+/** Whether a plugin asked for the email: its limits apply, and it is told the outcome. */
+export function isPluginMailSource(source: string): boolean {
+  return source !== CORE_MAIL_SOURCE && source !== CAMPAIGN_MAIL_SOURCE
+}
+
+/** The `kind` of a campaign's emails in the log. They have no template in the catalogue. */
+export const CAMPAIGN_MAIL_KINDS = { broadcast: 'campaign.broadcast', automation: 'campaign.automation' } as const
 
 /** Write one row and return its id, so a queued email can be settled later. */
 export async function recordMail(db: DbClient, input: RecordMailInput): Promise<string> {
@@ -145,6 +155,12 @@ export async function updateMailProgress(db: DbClient, id: string, progress: Mai
   `
 }
 
+/** Whether any email queued since `since`, of any kind, was sent. */
+export async function hasMailSentSince(db: DbClient, since: string): Promise<boolean> {
+  const { rows } = await db`select id from mail_outbox where status = 'sent' and created_at >= ${since} limit 1`
+  return rows.length > 0
+}
+
 /**
  * Mark an email sent without touching what an earlier, interrupted update
  * may already have written about how it left.
@@ -163,6 +179,8 @@ function isStatus(value: string): value is MailActivityStatus {
 
 function kindLabel(kind: string): string {
   if (kind === CONNECTOR_TEST_KIND) return 'Connector test'
+  if (kind === CAMPAIGN_MAIL_KINDS.broadcast) return 'Broadcast'
+  if (kind === CAMPAIGN_MAIL_KINDS.automation) return 'Automation'
   return getMailTemplateDefinition(kind)?.label ?? kind
 }
 

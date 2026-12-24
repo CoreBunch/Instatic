@@ -6,6 +6,7 @@ import { useEditorStore } from '@site/store/store'
 import { TokenAwareInput } from '@site/property-controls/TokenAwareInput'
 import { useSpacingTokens } from '@site/property-controls/tokenUtils'
 import { LabeledControl } from './LayoutSection/LabeledControl'
+import { useStartingStyles } from './startingStyles'
 import styles from './StyleRuleComposer.module.css'
 
 const cornerLabels = { nw: 'Top left', ne: 'Top right', se: 'Bottom right', sw: 'Bottom left' } as const
@@ -22,6 +23,7 @@ export function RadiusRow({ current, stored, onChangeMany, onPreview, onClearPre
   const tokens = useSpacingTokens()
   const shorthand = String(current.borderRadius ?? '')
   const values = readAuthoredRadii(current)
+  const starting = readAuthoredRadii(useStartingStyles().values)
   const uniform = values.every((value) => value === values[0])
   const separate = scope === 'parts' || (scope === null && !uniform)
 
@@ -33,7 +35,7 @@ export function RadiusRow({ current, stored, onChangeMany, onPreview, onClearPre
             <div key={corner}>
               {separate && <span className={styles.cornerLabel}>{cornerLabels[corner]}</span>}
               <TokenAwareInput adjustable minimum={0} aria-label={separate ? `${cornerLabels[corner]} radius` : 'Radius'}
-                tokens={tokens} value={values[i] || undefined} placeholder="0px"
+                tokens={tokens} value={values[i] || undefined} placeholder={starting[i] || '0px'}
                 onPreview={(value) => onPreview(editCornerRadii(stored, value, separate ? corner : undefined))} onClearPreview={onClearPreview}
                 onCommit={(value) => { if ((value ?? '') !== values[i]) onChangeMany(editCornerRadii(stored, value, separate ? corner : undefined)) }} />
             </div>

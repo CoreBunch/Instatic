@@ -117,6 +117,16 @@ export const MODULE_WIRES: Readonly<Record<string, WireNode>> = {
     center: true,
     gap: 6,
   }),
+  'email.section': box([lines(1, { big: true, width: 60 }), lines(2)], { dashed: true, gap: 6, pad: 6 }),
+  'email.columns': row([box([lines(2)], { dashed: true, flex: 1, pad: 5 }), box([lines(2)], { dashed: true, flex: 1, pad: 5 })], { gap: 6 }),
+  'email.column': box([lines(2)], { dashed: true, pad: 5 }),
+  'email.heading': lines(1, { big: true, width: 70 }),
+  'email.text': lines(3),
+  'email.button': row([button({ width: 52, solid: true })], { center: true, align: 'center', height: 40 }),
+  'email.image': image({ height: 52 }),
+  'email.divider': col([lines(1), { kind: 'rule' }, lines(1)], { gap: 8 }),
+  'email.spacer': col([lines(1), { kind: 'gap', height: 18 }, lines(1)], { gap: 0 }),
+  'email.links': row([lines(1, { width: 24, link: true }), lines(1, { width: 24, link: true }), lines(1, { width: 24, link: true })], { gap: 8, center: true, align: 'center' }),
 }
 
 

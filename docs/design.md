@@ -128,7 +128,7 @@ All tokens live in `src/styles/globals.css`. Anywhere you need a color, radius, 
 
 Use `--divider` for one-pixel rules between admin rows, sections, and toolbar groups. Its translucent tone follows the local surface in each theme. Use the border tokens for control outlines.
 
-Audit tables use a single `--overlay-5` rule below the column headings. Spacing separates records and the metadata rows in directory inspectors.
+Rows of a directory (users, members, connections, broadcasts, automations, email activity) are filled tiles, `--bg-surface-2` with a 1px gap and `--panel-radius`, one tone lighter on hover and two when selected (`Directory.module.css`). Audit tables use a single `--overlay-5` rule below the column headings. Spacing separates records and the metadata rows in directory inspectors.
 
 ```text
 Base surfaces (achromatic):

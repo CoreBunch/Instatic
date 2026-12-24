@@ -397,3 +397,29 @@
 }
 
 .inspectorColorChip { display: block; width: 100%; height: 100%; background: var(--preview-color); }
+
+/* ── MarkdownControl ─────────────────────────────────────────────────────── */
+.markdownControl {
+  width: 100%;
+  max-height: 420px;
+  overflow-y: auto;
+  padding: var(--space-m) var(--space-l);
+  border-radius: var(--radius);
+  background: var(--bg-surface-3);
+}
+
+.markdownControl:focus-within {
+  outline: 1px solid var(--border);
+}
+
+/* ── VariableMenu ────────────────────────────────────────────────────────── */
+.variableLabel {
+  flex: 1;
+  min-width: 0;
+}
+
+.variableToken {
+  color: var(--text-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}

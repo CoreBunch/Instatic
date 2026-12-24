@@ -86,7 +86,7 @@ const STEPS: readonly StepDef[] = [
     desc: 'Connect a mail provider so password resets and invitations can be sent.',
     cta: 'Set up email',
     icon: MailSolidIcon,
-    action: { kind: 'navigate', to: '/admin/email' },
+    action: { kind: 'navigate', to: '/admin/email?section=connectors' },
   },
   {
     id: 'team',

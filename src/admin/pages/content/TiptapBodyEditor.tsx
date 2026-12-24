@@ -43,6 +43,7 @@ import {
 import { BodyBubbleMenu } from './components/BodyBubbleMenu/BodyBubbleMenu'
 import { BodyFloatingMenu } from './components/BodyFloatingMenu/BodyFloatingMenu'
 import { MediaNodeToolbar } from './components/MediaNodeToolbar/MediaNodeToolbar'
+import { cn } from '@ui/cn'
 import styles from './TiptapBodyEditor.module.css'
 
 export interface TiptapBodyEditorHandle {
@@ -85,6 +86,8 @@ export interface TiptapBodyEditorProps {
    * `editorRef.insertText('{source.field}')`.
    */
   onInsertDataToken: () => void
+  /** Side panel size: small type, no gutter button beside the lines. */
+  compact?: boolean
 }
 
 export function TiptapBodyEditor({
@@ -96,6 +99,7 @@ export function TiptapBodyEditor({
   onPickMedia,
   onInsertDataToken,
   ariaLabel = 'Post body',
+  compact = false,
 }: TiptapBodyEditorProps) {
   const mediaEnabled = onPickMedia !== undefined
   // Slash menu handle. Mounted as a portal; the SlashCommand extension's
@@ -276,12 +280,12 @@ export function TiptapBodyEditor({
 
   // Render scaffolding.
   return (
-    <div className={styles.shell}>
+    <div className={cn(styles.shell, compact && styles.compact)}>
       <EditorContent editor={editor} />
       {editor && !readOnly && (
         <>
           <BodyBubbleMenu editor={editor} />
-          <BodyFloatingMenu editor={editor} onPickMedia={onPickMedia} />
+          {!compact && <BodyFloatingMenu editor={editor} onPickMedia={onPickMedia} />}
           {onPickMedia && <MediaNodeToolbar editor={editor} onPickMedia={onPickMedia} />}
         </>
       )}

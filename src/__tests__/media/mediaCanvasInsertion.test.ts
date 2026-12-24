@@ -35,7 +35,7 @@ describe('mediaCanvasInsertionForAsset', () => {
       filename: 'hero.png',
       mimeType: 'image/png',
       publicPath: '/uploads/hero.png',
-    }))).toEqual({
+    }), 'site')).toEqual({
       moduleId: 'base.image',
       defaults: { src: '/uploads/hero.png' },
       name: 'Image',
@@ -47,7 +47,7 @@ describe('mediaCanvasInsertionForAsset', () => {
       filename: 'intro.mp4',
       mimeType: 'video/mp4',
       publicPath: '/uploads/intro.mp4',
-    }))).toEqual({
+    }), 'site')).toEqual({
       moduleId: 'base.video',
       defaults: { videoUrl: '/uploads/intro.mp4' },
       name: 'Video',
@@ -59,7 +59,7 @@ describe('mediaCanvasInsertionForAsset', () => {
       filename: 'clip.webm',
       mimeType: 'application/octet-stream',
       publicPath: '/uploads/clip.webm',
-    }))?.moduleId).toBe('base.video')
+    }), 'site')?.moduleId).toBe('base.video')
   })
 
   it('does not create canvas modules for other asset types', () => {
@@ -67,6 +67,12 @@ describe('mediaCanvasInsertionForAsset', () => {
       filename: 'document.pdf',
       mimeType: 'application/pdf',
       publicPath: '/uploads/document.pdf',
-    }))).toBeNull()
+    }), 'site')).toBeNull()
+  })
+
+  it('puts an email image into an email, and never a video', () => {
+    const image = asset({ filename: 'hero.png', mimeType: 'image/png', publicPath: '/uploads/hero.png' })
+    expect(mediaCanvasInsertionForAsset(image, 'email')).toMatchObject({ moduleId: 'email.image', defaults: { src: '/uploads/hero.png' } })
+    expect(mediaCanvasInsertionForAsset(asset({ filename: 'intro.mp4', mimeType: 'video/mp4' }), 'email')).toBeNull()
   })
 })

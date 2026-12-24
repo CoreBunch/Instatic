@@ -7,6 +7,7 @@
  * `hasSecret` instead.
  */
 import { Type, type Static } from '@sinclair/typebox'
+import { MailDesignSchema } from './design/schema'
 
 /** Header-safe single line: no CR or LF, so a value can never add a header. */
 const SINGLE_LINE = '^[^\\r\\n]*$'
@@ -200,12 +201,17 @@ export const MailConnectorResponseSchema = Type.Object({ connector: MailConnecto
 
 // ─── Templates ─────────────────────────────────────────────────────────────
 
+/** How an email is written: `text` (Markdown), or `design` (the canvas builder). */
+export const MailFormatSchema = Type.Union([Type.Literal('text'), Type.Literal('design')])
+
 export const MailTemplateVariableSchema = Type.Object({
   /** The token name, written `{name}` in a subject or body. */
   name: Type.String(),
   label: Type.String(),
   /** The value the preview shows: the site's real one for `site.*`, a realistic made-up one otherwise. */
   sample: Type.String(),
+  /** What is written instead when a member has no value: put into the text with the variable, to be changed there. */
+  fallback: Type.Optional(Type.String()),
   /**
    * What the value is. A `link` is an address: it is put into an email only
    * where it stands alone or is the whole address of a link. `text` (the
@@ -221,8 +227,12 @@ export const MailTemplateSchema = Type.Object({
   description: Type.String(),
   group: Type.String(),
   variables: Type.Array(MailTemplateVariableSchema),
+  format: MailFormatSchema,
   subject: Type.String(),
+  preheader: Type.String(),
   body: Type.String(),
+  /** The canvas version of the email, when one was made. */
+  design: Type.Union([MailDesignSchema, Type.Null()]),
   sendingEnabled: Type.Boolean(),
   /** False while the template still has its built-in wording. */
   customised: Type.Boolean(),
@@ -242,8 +252,11 @@ export const MailTemplateSendingSchema = Type.Object(
 
 export const MailTemplateInputSchema = Type.Object(
   {
+    format: MailFormatSchema,
     subject: Type.String({ minLength: 1, maxLength: 200, pattern: SINGLE_LINE }),
+    preheader: Type.String({ maxLength: 200, pattern: SINGLE_LINE }),
     body: Type.String({ minLength: 1, maxLength: 20000 }),
+    design: Type.Union([MailDesignSchema, Type.Null()]),
   },
   { additionalProperties: false },
 )

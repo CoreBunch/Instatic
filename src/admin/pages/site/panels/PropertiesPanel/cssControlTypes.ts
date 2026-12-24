@@ -8,6 +8,8 @@
  * Co-locates with PropertiesPanel per §6 of Spec #671.
  */
 
+import { MAIL_STYLE_PROPERTIES } from '@core/mail'
+import type { EditorSurface } from '@core/module-engine'
 import type { CSSPropertyBag } from '@core/page-tree'
 import type { IconComponent } from 'pixel-art-icons/types'
 import { LayoutSolidIcon } from 'pixel-art-icons/icons/layout-solid'
@@ -507,7 +509,17 @@ const TEXT_STYLE_SECTIONS = [
   ...CLASS_STYLE_SECTIONS.filter((section) => section.id !== 'position' && section.id !== 'typography'),
 ]
 
-export function orderedStyleSections(textElement: boolean) {
+/** An email offers only the styles mail clients show, in the order they matter there. */
+const EMAIL_STYLE_SECTIONS = ['typography', 'styles', 'spacing', 'size'].flatMap((id) =>
+  CLASS_STYLE_SECTIONS.filter((section) => section.id === id).map((section) => ({
+    ...section,
+    // The radius row edits the four corners, so it stands for them.
+    properties: section.properties.filter((name) => name === 'borderRadius' || MAIL_STYLE_PROPERTIES.has(name)),
+  })),
+)
+
+export function orderedStyleSections(textElement: boolean, surface: EditorSurface): ReadonlyArray<ClassStyleSectionDefinition> {
+  if (surface === 'email') return EMAIL_STYLE_SECTIONS
   return textElement ? TEXT_STYLE_SECTIONS : CLASS_STYLE_SECTIONS
 }
 

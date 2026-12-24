@@ -28,6 +28,10 @@ export interface OutgoingMail {
   subject: string
   text: string
   html?: string
+  /** Extra headers, by name. A broadcast carries `List-Unsubscribe`. */
+  headers?: Readonly<Record<string, string>>
+  /** `broadcast` is email to a list; providers that keep a separate stream for that send it there. */
+  stream?: 'broadcast'
 }
 
 /** A delivery failure safe to show an admin: no credentials, no message body. */
@@ -216,6 +220,7 @@ export async function sendViaSmtp(
       subject: mail.subject,
       text: mail.text,
       ...(mail.html ? { html: mail.html } : {}),
+      ...(mail.headers ? { headers: { ...mail.headers } } : {}),
     })
     return typeof info.messageId === 'string' && info.messageId !== '' ? info.messageId : null
   } catch (err) {

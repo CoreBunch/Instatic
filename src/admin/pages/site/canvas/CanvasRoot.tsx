@@ -26,7 +26,7 @@ import { lazy, Suspense, useContext, useEffect, useEffectEvent, useRef, useState
 import { hasPluginLivePreview, subscribePluginLivePreview } from '@core/plugins/livePreview'
 import { useEditorStore, selectActiveCanvasPage, selectPropertiesPanelVisible, selectRightSidebarExpanded } from '@site/store/store'
 import type { Breakpoint, PageNode } from '@core/page-tree'
-import { useMobileViewport } from '@admin/lib/mobileViewport'
+import { isMobileViewport, useMobileViewport } from '@admin/lib/mobileViewport'
 import { canReadMedia } from '@admin/access'
 import { PhoneImageAction } from './PhoneImageAction'
 import { inlineTextEditSpec } from '@site/store/slices/inlineEditSlice'
@@ -124,15 +124,17 @@ export function CanvasRoot({ editable = true }: CanvasRootProps) {
   const canvasPage = useEditorStore(selectActiveCanvasPage)
   const breakpoints = useEditorStore((s) => s.site?.breakpoints ?? EMPTY_BREAKPOINTS)
   const activeBreakpointId = useEditorStore((s) => s.activeBreakpointId)
+  const isEmail = useEditorStore((s) => s.editorSurface === 'email')
   const savedView = useEditorStore((s) => s.canvasView)
   const dockedPreview = useSyncExternalStore(subscribePluginLivePreview, hasPluginLivePreview)
   const [previewScale, setPreviewScale] = useState<PreviewScale>('fit')
-  const canvasView = dockedPreview ? 'live' : savedView
+  // An email has no live page behind it and never runs scripts.
+  const canvasView = isEmail ? 'design' : dockedPreview ? 'live' : savedView
   const agentSnapshotCaptureRequest = useEditorStore((s) => s.agentSnapshotCaptureRequest)
   const phone = useMobileViewport()
   const rightSidebarExpanded = useEditorStore(phone ? selectPropertiesPanelVisible : selectRightSidebarExpanded)
   const isLive = canvasView === 'live'
-  const runScripts = useEditorStore((s) => s.runScripts)
+  const runScripts = useEditorStore((s) => s.runScripts && s.editorSurface === 'site')
   // selectedNodeId is needed here for canvas-level keyboard shortcuts (Delete, Ctrl+D).
   // hoveredNodeId is NOT subscribed here — NodeRenderer handles its own hover state
   // via per-node selectors to avoid O(N) re-renders on every hover event (#495).
@@ -210,7 +212,7 @@ export function CanvasRoot({ editable = true }: CanvasRootProps) {
   // silently mutating transformRef while in preview, which would otherwise
   // make the design canvas visibly jump on the first interaction after
   // returning from preview.
-  const { bind, handleKeyDown: canvasKeyDown, panBy, centerOnBreakpointFrame } = useCanvas({
+  const { bind, handleKeyDown: canvasKeyDown, panBy, centerOnBreakpointFrame, fitAllFrames, atFit } = useCanvas({
     canvasRootRef: canvasRef,
     transformLayerRef,
     enabled: !isLive,
@@ -263,12 +265,30 @@ export function CanvasRoot({ editable = true }: CanvasRootProps) {
       const targetId = canvasPageId
         ? useEditorStore.getState().activeBreakpointId
         : readEditorSelectPreference('defaultBreakpoint')
-      if (centerOnBreakpointFrame(targetId) || attempts++ >= MAX_ATTEMPTS) return
+      const { editorSurface } = useEditorStore.getState()
+      // An email's two widths are designed together, so they open together.
+      const shown = editorSurface === 'email' && !isMobileViewport() ? fitAllFrames() : centerOnBreakpointFrame(targetId)
+      if (shown || attempts++ >= MAX_ATTEMPTS) return
       timerId = setTimeout(tryCenter, RETRY_MS)
     }
     tryCenter()
     return () => clearTimeout(timerId)
-  }, [canvasPageId, isLive, centerOnBreakpointFrame])
+  }, [canvasPageId, isLive, centerOnBreakpointFrame, fitAllFrames])
+
+  // A side panel that opens or closes changes the room an email has. It is
+  // fitted again, unless its author chose a zoom or place of their own.
+  useEffect(() => {
+    const root = canvasRef.current
+    if (!isEmail || !root) return
+    let width = root.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (root.clientWidth === width) return
+      width = root.clientWidth
+      if (!isMobileViewport() && atFit()) fitAllFrames()
+    })
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [isEmail, atFit, fitAllFrames])
 
   // ─── Modals & overlays ─────────────────────────────────────────────────────
 
@@ -502,13 +522,13 @@ export function CanvasRoot({ editable = true }: CanvasRootProps) {
 
           {!phoneEditing && (
             <div className={styles.canvasToolbar}>
-              <CanvasModeToggle
+              {!isEmail && <CanvasModeToggle
                 scaleControl={dockedPreview ? { value: previewScale, onChange: setPreviewScale } : undefined}
                 peek={isLive && !dockedPreview}
                 scriptStatus={scriptBuild.status}
                 onRefreshScripts={scriptBuild.refresh}
-              />
-              {editable && !dockedPreview && (
+              />}
+              {editable && (isEmail || !dockedPreview) && (
                 <CanvasNotch
                   peek={isLive}
                   compact={compactChrome}
@@ -635,7 +655,7 @@ export function CanvasRoot({ editable = true }: CanvasRootProps) {
           </ErrorBoundary>
 
           {/* Live surfaces render only overlays that opt in. */}
-          {editable && <PluginCanvasOverlayLayer live={isLive} />}
+          {editable && !isEmail && <PluginCanvasOverlayLayer live={isLive} />}
 
           {!isLive && editable && contextMenu.position && (
             <CanvasLayerContextMenu

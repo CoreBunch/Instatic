@@ -169,6 +169,9 @@ export async function sendViaSes(
           Text: { Data: mail.text, Charset: 'UTF-8' },
           ...(mail.html ? { Html: { Data: mail.html, Charset: 'UTF-8' } } : {}),
         },
+        ...(mail.headers
+          ? { Headers: Object.entries(mail.headers).map(([Name, Value]) => ({ Name, Value })) }
+          : {}),
       },
     },
   })

@@ -1,4 +1,12 @@
-import type { EditorStore, EditorStoreSliceCreator } from '@site/store/types'
+import type { EditorStoreSliceCreator } from '@site/store/types'
+import {
+  closeDockedBuiltInPanels,
+  DEFAULT_LEFT_PANEL_MODES,
+  isBuiltInPanelOpen,
+  setBuiltInPanelOpen,
+  type LeftPanelModes,
+  type LeftSidebarPanelId,
+} from './leftDock'
 import { clearCanvasSelectionDraft } from './selectionSlice'
 import {
   LEFT_SIDEBAR_DEFAULT_WIDTH,
@@ -10,13 +18,6 @@ export type { PanelMode } from '@admin/state/workspaceLayoutStorage'
 
 export type FocusedPanel = 'canvas' | 'domTree' | 'properties' | null
 type FormPreviewState = 'default' | 'submitting' | 'success' | 'error'
-export type LeftSidebarPanelId =
-  | 'explorer'
-  | 'selectors'
-  | 'framework'
-  | 'dependencies'
-  | 'agent'
-export type LeftPanelModes = Record<LeftSidebarPanelId, PanelMode>
 /** Tabs inside the consolidated Framework panel. */
 export type FrameworkPanelTab = 'home' | 'colors' | 'typography' | 'spacing'
 /**
@@ -280,45 +281,6 @@ const DEFAULT_PROPERTIES_PANEL: PanelState = {
   x: 0, // will be set to window.innerWidth - width on mount
   y: 0,
   width: PROPERTIES_PANEL_DEFAULT_WIDTH,
-}
-
-const DEFAULT_LEFT_PANEL_MODES: LeftPanelModes = {
-  explorer: 'docked',
-  selectors: 'docked',
-  framework: 'docked',
-  dependencies: 'docked',
-  agent: 'docked',
-}
-
-function setBuiltInPanelOpen(
-  state: EditorStore,
-  panel: LeftSidebarPanelId,
-  open: boolean,
-): void {
-  if (panel === 'agent') {
-    state.isAgentOpen = open
-    return
-  }
-  state.explorerPanelOpen = panel === 'explorer' ? open : state.explorerPanelOpen
-  state.selectorsPanelOpen = panel === 'selectors' ? open : state.selectorsPanelOpen
-  state.frameworkPanelOpen = panel === 'framework' ? open : state.frameworkPanelOpen
-  state.dependenciesPanelOpen = panel === 'dependencies' ? open : state.dependenciesPanelOpen
-}
-
-function isBuiltInPanelOpen(state: EditorStore, panel: LeftSidebarPanelId): boolean {
-  if (panel === 'agent') return state.isAgentOpen
-  if (panel === 'explorer') return state.explorerPanelOpen
-  if (panel === 'selectors') return state.selectorsPanelOpen
-  if (panel === 'framework') return state.frameworkPanelOpen
-  return state.dependenciesPanelOpen
-}
-
-function closeDockedBuiltInPanels(state: EditorStore, except: LeftSidebarPanelId): void {
-  for (const panel of Object.keys(DEFAULT_LEFT_PANEL_MODES) as LeftSidebarPanelId[]) {
-    if (panel !== except && state.leftPanelModes[panel] === 'docked') {
-      setBuiltInPanelOpen(state, panel, false)
-    }
-  }
 }
 
 // Contribute this slice's fields to the combined `EditorStore` type via TS

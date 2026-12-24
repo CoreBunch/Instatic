@@ -331,7 +331,7 @@ There is no shared dashboard aggregate request and no dashboard-wide date range.
 |-------------|----------------------------------|-----------|---------------|
 | `framework` | Choose your styling base         | `site.settings.framework` is set | Opens `FrameworkManagerDialog` |
 | `homePage`  | Build and publish your home page | The dashboard `pages` stats report at least one published page | `/admin/site` |
-| `email`     | Set up email                     | The mail overview reports `mode === 'send'` | `/admin/email` |
+| `email`     | Set up email                     | The mail overview reports `mode === 'send'` | `/admin/email?section=connectors` |
 | `team`      | Invite your team                 | The users list has more than one user | `/admin/users?invite` (opens the invite dialog) |
 | `plugin`    | Install a plugin                 | At least one plugin is installed | `/admin/plugins` |
 

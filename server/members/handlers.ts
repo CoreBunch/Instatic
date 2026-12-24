@@ -27,6 +27,8 @@
  *   POST password/change   currentPassword, newPassword          (signed in)
  *   POST email/change      email, currentPassword                (signed in)
  *   POST email/confirm     token
+ *   POST email/unsubscribe  token, or signed in       (no more broadcasts)
+ *   POST email/subscribe    token, or signed in
  *   POST profile           profile fields                        (signed in)
  *   POST delete            currentPassword                       (signed in)
  *   POST apps/disconnect   connection                (signed in; ends one app's sign-in)
@@ -58,6 +60,8 @@ import { memberLimits } from './limits'
 import { memberMailAvailable } from './mail'
 import { mailLinkOrigin } from '../mail/linkOrigin'
 import { toCurrentMember } from './repository'
+import { changeMailPreference, EMAIL_CONSENT_FIELD } from './emailConsent'
+import type { MemberActionContext, MemberOutcome } from './outcome'
 import {
   changePassword,
   confirmEmail,
@@ -72,8 +76,6 @@ import {
   setPasswordWithLink,
   signUp,
   updateProfile,
-  type MemberActionContext,
-  type MemberOutcome,
 } from './service'
 import {
   clearMemberSessionCookie,
@@ -300,7 +302,7 @@ async function buildContext(db: DbClient, req: Request): Promise<MemberActionCon
 
 /** Fields that are part of the protocol, not of a member's profile. */
 const RESERVED_FIELDS = new Set([
-  'email', 'password', 'token', 'request', 'decision', 'connection', 'currentPassword', 'newPassword', '_success', '_error',
+  'email', 'password', 'token', 'request', 'decision', 'connection', 'currentPassword', 'newPassword', EMAIL_CONSENT_FIELD, '_success', '_error',
 ])
 
 function profileFieldsOf(fields: Fields): Fields {
@@ -321,7 +323,7 @@ async function runAction(
   switch (action) {
     case 'signup':
       return respond(req, fields, await signUp(ctx, {
-        email: field('email'), password: field('password'), fields: profileFieldsOf(fields), ip,
+        email: field('email'), password: field('password'), fields: profileFieldsOf(fields), ip, emailConsent: fields[EMAIL_CONSENT_FIELD],
       }))
     case 'verify':
       return respond(req, fields, await confirmEmail(ctx, {
@@ -345,6 +347,11 @@ async function runAction(
       return respond(req, fields, await setPasswordWithLink(ctx, {
         token: field('token'), password: field('password'), ip,
       }, 'invite'))
+    case 'email/unsubscribe':
+    case 'email/subscribe':
+      return respond(req, fields, await changeMailPreference(ctx, await resolveSignedInMember(db, req), {
+        token: field('token'), subscribe: action === 'email/subscribe', ip,
+      }))
     case 'email/confirm':
       return respond(req, fields, await confirmEmailChange(ctx, { token: field('token'), ip }))
   }

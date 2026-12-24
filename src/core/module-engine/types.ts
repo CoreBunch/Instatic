@@ -244,6 +244,9 @@ type SyntheticFocusEvent = SyntheticMouseEvent
 // Source of truth: Contribution #309
 // ---------------------------------------------------------------------------
 
+/** The editors built on the canvas: the site editor and the email builder. */
+export type EditorSurface = 'site' | 'email'
+
 export interface ModuleDefinition<
   TProps extends Record<string, unknown> = Record<string, unknown>,
 > {
@@ -292,6 +295,16 @@ export interface ModuleDefinition<
    * All children go into a single default slot.
    */
   canHaveChildren: boolean
+
+  /**
+   * Which editors offer this module. Omit for the site editor; the email
+   * builder's modules (`src/modules/email/`) say `['email']`. The two share a
+   * canvas and a registry, never their modules.
+   */
+  surfaces?: readonly EditorSurface[]
+
+  /** `false` hides the module from every inserter: something else puts it in the tree. */
+  insertable?: boolean
 
   /**
    * Opt-in canvas inline text editing (double-click a node on the canvas).

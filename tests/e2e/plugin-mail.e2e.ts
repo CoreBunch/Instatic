@@ -112,7 +112,12 @@ test('a plugin\'s email templates are listed, reworded and sent (ADMIN-016)', as
       await sending.click()
       await expect(sending).not.toBeChecked()
       await expect(sidebar.getByRole('button', { name: /New ticket.*Sending off/ })).toBeVisible()
-      await expect(template.getByRole('button', { name: 'Send test' })).toBeDisabled()
+      await template.getByRole('button', { name: 'Preview and test' }).click()
+      const testDialog = page.getByRole('dialog', { name: 'Preview and test' })
+      await testDialog.getByLabel('Send a test to').fill('reader@example.com')
+      await expect(testDialog.getByRole('button', { name: 'Send test' })).toBeDisabled()
+      await page.keyboard.press('Escape')
+      await expect(testDialog).toBeHidden()
       const suppressed = await admin.post(`${PUBLIC_BASE_URL}/_instatic/plugins/${pluginId}/notify`, {
         headers, data: { address: 'suppressed@example.com', subject: 'While off' },
       })
@@ -124,7 +129,7 @@ test('a plugin\'s email templates are listed, reworded and sent (ADMIN-016)', as
       await stepUp()
       const saved = await admin.put(`/admin/api/cms/mail/templates/${encodeURIComponent(`plugin.${pluginId}~ticket.opened`)}`, {
         headers,
-        data: { subject: 'Desk: {subject}', body: 'Our own words about **{subject}**.' },
+        data: { format: 'text', subject: 'Desk: {subject}', preheader: '', body: 'Our own words about **{subject}**.', design: null },
       })
       expect(saved.ok(), await saved.text()).toBe(true)
       await page.reload()

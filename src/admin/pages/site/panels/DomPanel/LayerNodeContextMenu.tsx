@@ -45,6 +45,7 @@ import { useEditorStore, selectActiveCanvasPage } from '@site/store/store'
 import { useShallow } from 'zustand/react/shallow'
 import { registry } from '@core/module-engine'
 import { useInsertModule } from '@site/hooks/useInsertModule'
+import { selectCanPaste } from '@site/store/slices/clipboardSlice'
 import { resolveInsertLocation } from '@site/store/insertLocation'
 import { ModulePicker } from '@site/module-picker'
 import { canComponentizeNode } from '@site/componentization'
@@ -131,7 +132,9 @@ export function LayerNodeContextMenu({
 
   // Reactive boolean for the conditional Paste item — re-renders whenever
   // the clipboard entry transitions between null and non-null.
-  const canPaste = useEditorStore((s) => s.clipboardEntry !== null)
+  const canPaste = useEditorStore(selectCanPaste)
+  // Components, saved layouts, page HTML and page containers have no place in an email.
+  const isEmail = useEditorStore((s) => s.editorSurface === 'email')
 
   const nodeId = nodeIdProp ?? selectedNodeId
 
@@ -183,7 +186,7 @@ export function LayerNodeContextMenu({
     if (isMulti || !nodeId) return false
     const tree = selectActiveCanvasPage(s)
     const node = tree?.nodes[nodeId]
-    return canComponentizeNode(s.activeDocument, node)
+    return s.editorSurface === 'site' && canComponentizeNode(s.activeDocument, node)
   })
 
   // "Save as layout" mirrors Componentize's mode gate (page mode, single
@@ -191,7 +194,7 @@ export function LayerNodeContextMenu({
   // inline, so authors learn why the whole body can't be a layout.
   const isPageRoot = nodeId !== null && activePage?.rootNodeId === nodeId
   const showSaveAsLayout = useEditorStore((s) => {
-    if (isMulti || !nodeId || lockedSlotInstance) return false
+    if (isMulti || !nodeId || lockedSlotInstance || s.editorSurface === 'email') return false
     if (s.activeDocument?.kind === 'visualComponent') return false
     return selectActiveCanvasPage(s)?.nodes[nodeId] !== undefined
   })
@@ -406,20 +409,20 @@ export function LayerNodeContextMenu({
             </ContextMenuItem>
           )}
 
-          {!isMulti && isContainer && onPasteHtml && nodeId && (
+          {!isMulti && !isEmail && isContainer && onPasteHtml && nodeId && (
             <ContextMenuItem onClick={() => { onPasteHtml(nodeId); onClose() }}>
               <span aria-hidden="true"><CodeIcon size={13} /></span>
               Paste HTML here…
             </ContextMenuItem>
           )}
 
-          <ContextMenuSeparator />
+          {!isEmail && <ContextMenuSeparator />}
 
           {/* Wrap is now a submenu with Container / Loop choices. Same UX in
               single- and multi-select — for multi the closest common ancestor
               is computed by `wrapNodes` so cross-parent selections become a
               single wrapper at the right tree level. */}
-          <ContextMenuSubmenu
+          {!isEmail && <ContextMenuSubmenu
             label="Wrap in"
             icon={<ContainerSolidIcon size={13} />}
             onClose={onClose}
@@ -433,7 +436,7 @@ export function LayerNodeContextMenu({
               <span aria-hidden="true"><BoxStackSolidIcon size={13} /></span>
               Loop
             </ContextMenuItem>
-          </ContextMenuSubmenu>
+          </ContextMenuSubmenu>}
         </>
       )}
 

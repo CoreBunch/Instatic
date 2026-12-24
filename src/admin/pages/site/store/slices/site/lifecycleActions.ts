@@ -49,6 +49,7 @@ export function createLifecycleActions({
       const siteRuntime = cloneSiteRuntimeConfig(site.runtime)
       set((state) => {
         state.site = { ...site, runtime: siteRuntime }
+        state.editorSurface = 'site'
         state.packageJson = clonePackageJson(site.packageJson)
         state.siteRuntime = siteRuntime
         // Default to the home page (slug `index`) so the editor opens on `/`
@@ -67,7 +68,7 @@ export function createLifecycleActions({
       return site
     },
 
-    loadSite: (site) => {
+    loadSite: (site, surface = 'site') => {
       // Clear the render cache BEFORE store hydration so stale HTML from a previous
       // site cannot bleed into the canvas after switching projects.
       // (Guideline #307 / Architect message #1216 — critical integration note)
@@ -79,6 +80,7 @@ export function createLifecycleActions({
       const siteRuntime = cloneSiteRuntimeConfig(site.runtime)
       set((state) => {
         state.site = { ...site, packageJson, runtime: siteRuntime }
+        state.editorSurface = surface
         state.packageJson = packageJson
         state.siteRuntime = siteRuntime
         // Default to the home page (slug `index`) so the editor opens on `/`
@@ -96,12 +98,18 @@ export function createLifecycleActions({
     clearSite: () => {
       set((state) => {
         state.site = null
+        state.editorSurface = 'site'
         state.packageJson = clonePackageJson(DEFAULT_SITE_PACKAGE_JSON)
         state.siteRuntime = cloneSiteRuntimeConfig(DEFAULT_SITE_RUNTIME)
         state.activePageId = null
         // Reset activeDocument — without a site there can be no active doc.
         state.activeDocument = null
         clearCanvasSelectionDraft(state)
+        // Nor can anything of it still be picked, being styled, or gone back to.
+        state.selectedSelectorClassId = null
+        state.selectedSelectorClassIds = []
+        state.inlineStyleEditing = false
+        state.previousActivePageId = null
         state.canUndo = false
         state.canRedo = false
       })

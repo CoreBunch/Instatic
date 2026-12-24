@@ -31,6 +31,8 @@ export function UrlControl({
 }: ControlProps<string>) {
   const [error, setError] = useState(false)
   const pages = useEditorStore((s) => s.site?.pages ?? EMPTY_PAGES)
+  // An email is read away from the site: its links are whole addresses, or start with {site.url}.
+  const isEmail = useEditorStore((s) => s.editorSurface === 'email')
 
   const current = String(value ?? '')
   const ref = parsePageRef(current)
@@ -79,7 +81,7 @@ export function UrlControl({
       }
     >
       <div className={styles.urlControl}>
-        <SegmentedControl<'url' | 'page'>
+        {!isEmail && <SegmentedControl<'url' | 'page'>
           fullWidth
           aria-label="Link type"
           value={mode}
@@ -88,7 +90,7 @@ export function UrlControl({
             { value: 'url', label: 'URL' },
             { value: 'page', label: 'Page' },
           ]}
-        />
+        />}
 
         {mode === 'page' ? (
           <Select

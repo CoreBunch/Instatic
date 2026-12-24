@@ -34,7 +34,9 @@ import {
   listCmsMembers,
   revokeCmsMemberTag,
   saveCmsMemberSettings,
+  allowCmsMemberEmails,
   signOutCmsMember,
+  stopCmsMemberEmails,
   suspendCmsMember,
   unsuspendCmsMember,
   type CmsMemberListQuery,
@@ -87,7 +89,10 @@ export function MembersTab({ canManage }: { canManage: boolean }) {
   const search = useDebouncedValue(searchInput.trim(), SEARCH_DELAY_MS)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [dialog, setDialog] = useState<'invite' | 'settings' | 'apps' | null>(null)
+  const [dialog, setDialog] = useState<'invite' | 'settings' | 'apps' | null>(
+    // Other screens link here to have a member page chosen.
+    () => (new URLSearchParams(window.location.search).has('member-settings') ? 'settings' : null),
+  )
   // A link the admin asked for, shown once so they can pass it on.
   const [invitationLink, setInvitationLink] = useState<{ email: string; link: string } | null>(null)
   // A change to the selected member answers with the member as it now stands.
@@ -211,6 +216,14 @@ export function MembersTab({ canManage }: { canManage: boolean }) {
           commit: () => void run(() => suspendCmsMember(member.id), 'The member could not be suspended', `${who} is suspended`),
         }),
       restore: () => void run(() => unsuspendCmsMember(member.id), 'The member could not be restored', `${who} can sign in again`),
+      stopEmails: () =>
+        confirmAction({
+          title: `Unsubscribe ${who}?`,
+          description: 'They get no more broadcasts, and only they can subscribe again. Emails about their account still reach them.',
+          confirmLabel: 'Unsubscribe',
+          commit: () => void run(() => stopCmsMemberEmails(member.id), 'The member could not be unsubscribed', `${who} is unsubscribed`),
+        }),
+      allowEmails: () => void run(() => allowCmsMemberEmails(member.id), 'The address could not be cleared', `${who} can be written to again`),
       signOut: () => void run(() => signOutCmsMember(member.id), 'The member could not be signed out', `${who} is signed out everywhere`),
       downloadData: () => void downloadData(member.id),
       remove: () =>
@@ -367,12 +380,14 @@ export function MembersTab({ canManage }: { canManage: boolean }) {
           mailAvailable={mailAvailable}
           inviteBlocked={inviteBlocked}
           busy={busy}
+          tags={list.data?.tags ?? []}
           actions={actionsFor(selected)}
         /> : <p className={memberStyles.plain} role="status">{detailResource.error ?? 'Loading member details…'}</p>}
       </AccountDirectory>
 
       {dialog === 'invite' && (
         <InviteMemberDialog
+          tags={list.data?.tags ?? []}
           busy={busy}
           mailAvailable={mailAvailable}
           onClose={() => setDialog(null)}

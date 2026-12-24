@@ -40,6 +40,11 @@ import { createMember } from '../../../server/members/repository'
 import { handleServerRequest } from '../../../server/router'
 import { createCapabilityTestHarness, readJson, type CapabilityTestHarness } from '../helpers/capabilityHarness'
 
+/** The wording an owner saves for a template, as plain text. */
+function textEdit(subject: string, body: string) {
+  return { format: 'text' as const, subject, preheader: '', body, design: null }
+}
+
 const ORIGIN = 'http://localhost'
 const PLUGIN_ID = 'acme.desk'
 const MOUNT = `/_instatic/plugins/${PLUGIN_ID}`
@@ -283,7 +288,7 @@ describe('email for plugins', () => {
       const member = await activeMember()
       const variables = { subject: 'Hello', link: 'https://example.com/t/1' }
       expect((await toggle(false)).status).toBe(200)
-      await h.cms(path, { method: 'PUT', cookie: owner, json: { subject: 'Edited', body: 'Edited' } })
+      await h.cms(path, { method: 'PUT', cookie: owner, json: textEdit('Edited', 'Edited') })
       await h.cms(path, { method: 'DELETE', cookie: owner })
       expect((await install(BOTH, { version: '1.1.0' })).status).toBeLessThan(300)
       expect((await templates()).find((template) => template.key === REPLY_KEY)).toMatchObject({
@@ -305,7 +310,7 @@ describe('email for plugins', () => {
     it('keeps the owner\'s wording across an upgrade and uses it when the plugin sends', async () => {
       await install(BOTH)
       const put = await h.cms(`/admin/api/cms/mail/templates/${REPLY_KEY}`, {
-        method: 'PUT', cookie: owner, json: { subject: 'Answer: {subject}', body: 'Our words. [Ticket]({link})' },
+        method: 'PUT', cookie: owner, json: textEdit('Answer: {subject}', 'Our words. [Ticket]({link})'),
       })
       expect(put.status).toBe(200)
 
@@ -323,7 +328,7 @@ describe('email for plugins', () => {
     it('takes the templates out while the plugin is disabled and deletes the edits on uninstall', async () => {
       await install(BOTH)
       await h.cms(`/admin/api/cms/mail/templates/${REPLY_KEY}`, {
-        method: 'PUT', cookie: owner, json: { subject: 'Edited', body: 'Edited' },
+        method: 'PUT', cookie: owner, json: textEdit('Edited', 'Edited'),
       })
       const disabled = await h.cms(`/admin/api/cms/plugins/${PLUGIN_ID}`, { method: 'PATCH', cookie: owner, json: { enabled: false } })
       expect(disabled.status).toBe(200)
@@ -849,7 +854,7 @@ describe('email for plugins', () => {
       await readyConnector()
       const openedKey = `plugin.${PLUGIN_ID}~ticket.opened`
       for (const key of [openedKey, REPLY_KEY]) {
-        await h.cms(`/admin/api/cms/mail/templates/${key}`, { method: 'PUT', cookie: owner, json: { subject: 'Edited', body: 'Edited' } })
+        await h.cms(`/admin/api/cms/mail/templates/${key}`, { method: 'PUT', cookie: owner, json: textEdit('Edited', 'Edited') })
       }
       await send({ template: 'ticket.opened', to: { address: 'a@example.com' }, variables: { subject: 'a' }, reference: 'dropped' })
 
@@ -1172,14 +1177,14 @@ describe('email for plugins', () => {
     it('is not saved: the owner is told which variable must stand alone', async () => {
       for (const body of ['Reset here:{link}', '<{link}>', 'Go to example.com/?next={link}']) {
         const put = await h.cms(`/admin/api/cms/mail/templates/${RESET}`, {
-          method: 'PUT', cookie: owner, json: { subject: 'Reset', body },
+          method: 'PUT', cookie: owner, json: textEdit('Reset', body),
         })
         expect(put.status).toBe(400)
         expect((await readJson<{ error: string }>(put)).error).toContain('{link} must stand alone')
       }
       expect((await h.db`select template_key from mail_templates`).rows).toHaveLength(0)
       const fine = await h.cms(`/admin/api/cms/mail/templates/${RESET}`, {
-        method: 'PUT', cookie: owner, json: { subject: 'Reset', body: 'Reset here: {link}\n\n[Or press this]({link})' },
+        method: 'PUT', cookie: owner, json: textEdit('Reset', 'Reset here: {link}\n\n[Or press this]({link})'),
       })
       expect(fine.status).toBe(200)
     })
@@ -1226,7 +1231,7 @@ describe('email for plugins', () => {
       // An empty text is a value; the owner's wording decides what is needed.
       expect(await send({ template: 'ticket.opened', to: { address: 'a@example.com' }, variables: { subject: '' } })).toEqual({ status: 'queued' })
       await h.cms(`/admin/api/cms/mail/templates/plugin.${PLUGIN_ID}~ticket.opened`, {
-        method: 'PUT', cookie: owner, json: { subject: 'A new ticket', body: 'Someone opened a ticket.' },
+        method: 'PUT', cookie: owner, json: textEdit('A new ticket', 'Someone opened a ticket.'),
       })
       expect(await send({ template: 'ticket.opened', to: { address: 'b@example.com' }, variables: {} })).toEqual({ status: 'queued' })
     })
@@ -1240,7 +1245,7 @@ describe('email for plugins', () => {
       expect(await send({ template: 'quiet', to: { address: 'a@example.com' }, variables: { subject: 'a' } })).toEqual({ status: 'queued' })
       // The owner now adds the link to the wording; the queued email was accepted without one.
       const put = await h.cms(`/admin/api/cms/mail/templates/${key}`, {
-        method: 'PUT', cookie: owner, json: { subject: 'About {subject}', body: '[Open it]({link})' },
+        method: 'PUT', cookie: owner, json: textEdit('About {subject}', '[Open it]({link})'),
       })
       expect(put.status).toBe(200)
       let html = ''
@@ -1310,7 +1315,7 @@ describe('email for plugins', () => {
     it('refuses to save a name in braces that is not a variable, on a plugin\'s template and the core\'s', async () => {
       await install(BOTH)
       const put = (key: string, body: string) =>
-        h.cms(`/admin/api/cms/mail/templates/${key}`, { method: 'PUT', cookie: owner, json: { subject: 'S', body } })
+        h.cms(`/admin/api/cms/mail/templates/${key}`, { method: 'PUT', cookie: owner, json: textEdit('S', body) })
       const plugin = await put(`plugin.${PLUGIN_ID}~ticket.opened`, 'Hello {customer}, about {subject}')
       expect(plugin.status).toBe(400)
       expect((await readJson<{ error: string }>(plugin)).error).toContain('{customer} is not a variable of this email')
@@ -1360,7 +1365,7 @@ describe('email for plugins', () => {
     it('flags an owner\'s edit when an upgrade removes the variable it uses', async () => {
       await install(BOTH)
       const put = await h.cms(`/admin/api/cms/mail/templates/${REPLY_KEY}`, {
-        method: 'PUT', cookie: owner, json: { subject: 'Re: {subject}', body: 'About {subject}: [open]({link})' },
+        method: 'PUT', cookie: owner, json: textEdit('Re: {subject}', 'About {subject}: [open]({link})'),
       })
       expect(put.status).toBe(200)
       // The new version's template has no `subject` any more.
@@ -1449,7 +1454,7 @@ describe('email for plugins', () => {
       expect((await handleCmsRequest(req, h.db, { uploadsDir })).status).toBe(200)
       const proKey = 'plugin.acme.desk.pro~ticket.reply'
       await h.cms(`/admin/api/cms/mail/templates/${proKey}`, {
-        method: 'PUT', cookie: owner, json: { subject: 'Pro wording', body: 'Pro' },
+        method: 'PUT', cookie: owner, json: textEdit('Pro wording', 'Pro'),
       })
 
       // A key that would have collided under a dotted prefix is not a template of acme.desk.

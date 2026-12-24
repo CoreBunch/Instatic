@@ -38,6 +38,8 @@ export function CanvasContextSelector({ compact, phone, onPickBreakpoint }: Cont
   const breakpoints = useEditorStore((s) => s.site?.breakpoints ?? EMPTY_BREAKPOINTS)
   const conditions = useEditorStore((s) => s.site?.conditions ?? EMPTY_CONDITIONS)
   const activeBreakpointId = useEditorStore((s) => s.activeBreakpointId)
+  // An email has exactly two widths: these are not the author's to change.
+  const fixed = useEditorStore((s) => s.editorSurface === 'email')
   const activeConditionId = useEditorStore((s) => s.activeConditionId)
   const setActiveConditionId = useEditorStore((s) => s.setActiveConditionId)
   const removeCondition = useEditorStore((s) => s.removeCondition)
@@ -204,20 +206,20 @@ export function CanvasContextSelector({ compact, phone, onPickBreakpoint }: Cont
               )}
             </div>
           ))}
-          <ContextMenuSeparator />
+          {!fixed && <ContextMenuSeparator />}
           {menu === 'manage' && (
             <ContextMenuItem className={styles.menuRowMain} onClick={() => { closeMenu(); setDialog('add') }}>
               <PlusIcon size={12} aria-hidden="true" />
               Add context…
             </ContextMenuItem>
           )}
-          <ContextMenuItem
+          {!fixed && <ContextMenuItem
             className={styles.menuRowMain}
             onClick={() => setMenu(menu === 'pick' ? 'manage' : 'pick')}
           >
             <SlidersHorizontalIcon size={12} aria-hidden="true" />
             {menu === 'pick' ? 'Manage contexts…' : 'Back to picker'}
-          </ContextMenuItem>
+          </ContextMenuItem>}
         </ContextMenu>
       )}
 

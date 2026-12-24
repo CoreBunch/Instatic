@@ -17,17 +17,17 @@ test.use({ storageState: ANONYMOUS_STATE })
 test('owner sets up outgoing email and edits a template (ADMIN-013)', async ({ page }) => {
   await login(page)
   await page.goto('/admin/email')
-  await expect(page.getByRole('heading', { name: 'Connectors', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Broadcasts', level: 1 })).toBeVisible()
 
   // ── Templates: a test send is captured, with nothing set up ──────────────
   await page.getByTestId('email-nav-templates').click()
   const template = page.getByRole('article')
   await expect(template.getByRole('heading', { name: 'Test email', exact: true })).toBeVisible()
-  await template.getByRole('button', { name: 'Send test' }).click()
-  const testDialog = page.getByRole('dialog', { name: 'Send a test email' })
+  await template.getByRole('button', { name: 'Preview and test' }).click()
+  const testDialog = page.getByRole('dialog', { name: 'Preview and test' })
   // The dialog shows the email as it will be sent.
   await expect(testDialog.frameLocator('iframe[title="Email preview"]').getByText('outgoing email works')).toBeVisible()
-  await testDialog.getByLabel('Send to').fill('reader@example.com')
+  await testDialog.getByLabel('Send a test to').fill('reader@example.com')
   await testDialog.getByRole('button', { name: 'Send test' }).click()
   await expect(page.getByText('Test email captured')).toBeVisible()
   await expect(testDialog).toBeHidden()
@@ -94,12 +94,14 @@ test('owner sets up outgoing email and edits a template (ADMIN-013)', async ({ p
   // ── Defaults: set the sender; the status follows ─────────────────────────
   await connector.getByRole('button', { name: 'Set a sender address' }).click()
   await expect(page.getByText('Development mode: emails are captured, not sent')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Save defaults' })).toBeDisabled()
-  await page.getByLabel('Sender name').fill('E2E Site')
-  await page.getByLabel('Sender address').fill('hello@example.com')
-  await page.getByRole('button', { name: 'Save defaults' }).click()
+  // The sender of every email; emails to members have their own form below.
+  const sender = page.locator('form', { has: page.getByRole('heading', { name: 'Every email' }) })
+  await expect(sender.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await sender.getByLabel('Sender name').fill('E2E Site')
+  await sender.getByLabel('Sender address').fill('hello@example.com')
+  await sender.getByRole('button', { name: 'Save' }).click()
   await completeStepUp(page)
-  await expect(page.getByText('Email is being sent')).toBeVisible()
+  await expect(page.getByText('Sending is on')).toBeVisible()
   await page.screenshot({ path: '.tmp/evidence/email-defaults.png' })
 
   // ── Templates: edit in place in Live mode, like a post ───────────────────
@@ -125,8 +127,8 @@ test('owner sets up outgoing email and edits a template (ADMIN-013)', async ({ p
   await expect(editor.getByLabel('Email body')).toContainText('Hello from the editor. {site.url}')
 
   // The test dialog previews the unsaved edit with the site's real name and address, and asks to save first.
-  await editor.getByRole('button', { name: 'Send test' }).click()
-  const previewDialog = page.getByRole('dialog', { name: 'Send a test email' })
+  await editor.getByRole('button', { name: 'Preview and test' }).click()
+  const previewDialog = page.getByRole('dialog', { name: 'Preview and test' })
   await expect(previewDialog.getByText(`Checking ${OWNER.siteName}`)).toBeVisible()
   await expect(
     previewDialog.frameLocator('iframe[title="Email preview"]').getByText(`Hello from the editor. ${PUBLIC_BASE_URL}`),
@@ -134,7 +136,8 @@ test('owner sets up outgoing email and edits a template (ADMIN-013)', async ({ p
   await expect(previewDialog.getByText('Save the template first')).toBeVisible()
   await expect(previewDialog.getByRole('button', { name: 'Send test' })).toBeDisabled()
   await page.screenshot({ path: '.tmp/evidence/email-template-test.png' })
-  await previewDialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.keyboard.press('Escape')
+  await expect(previewDialog).toBeHidden()
 
   await editor.getByRole('button', { name: 'Save template' }).click()
   await completeStepUp(page)
@@ -144,6 +147,7 @@ test('owner sets up outgoing email and edits a template (ADMIN-013)', async ({ p
   await expect(page.getByRole('article').getByLabel('Subject')).toHaveValue('Checking {site.name}')
 
   await page.getByRole('article').getByRole('button', { name: 'Reset to built-in' }).click()
+  await page.getByRole('dialog', { name: 'Reset to the built-in wording?' }).getByRole('button', { name: 'Reset' }).click()
   await completeStepUp(page)
   await expect(page.getByRole('article').getByLabel('Subject')).toHaveValue('Test email from {site.name}')
   await expect(page.getByRole('article').getByRole('button', { name: 'Reset to built-in' })).toHaveCount(0)
@@ -157,6 +161,6 @@ test('owner sets up outgoing email and edits a template (ADMIN-013)', async ({ p
   await completeStepUp(page)
   // With no connector left, the setup panel is back.
   await expect(page.getByRole('heading', { name: 'Connect Resend' })).toBeVisible()
-  await page.getByTestId('email-nav-defaults').click()
+  await page.getByTestId('email-nav-settings').click()
   await expect(page.getByText('Development mode: emails are captured, not sent')).toBeVisible()
 })

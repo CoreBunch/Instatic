@@ -24,7 +24,7 @@ import type { PluginManifest } from '@core/plugin-sdk'
 import { pluginMailTemplateDefinitions, pluginMailTemplatePrefix } from '@core/plugins/manifestMail'
 import type { DbClient } from '../db/client'
 import { listInstalledPlugins } from '../repositories/plugins'
-import { discardQueuedMail } from './delivery'
+import { discardQueuedMail } from './discard'
 import { clearMailCounters } from './limits'
 
 /** A plugin template key is `plugin.<pluginId>~<key>`; nothing else in the catalogue contains `~`. */

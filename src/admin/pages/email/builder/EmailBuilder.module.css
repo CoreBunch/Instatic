@@ -1,0 +1,107 @@
+/* Over the whole admin, under dialogs (95), menus and toasts. */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-body);
+}
+
+.builder {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.loading {
+  margin: auto;
+  color: var(--text-subtle);
+  font-size: var(--text-s);
+}
+
+.toolbar {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-l);
+  height: 40px;
+  padding: 0 var(--space-s);
+}
+
+.toolbarSide {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.name {
+  max-width: 320px;
+  margin-inline: var(--space-xs) var(--space-l);
+  overflow: hidden;
+  color: var(--text-bright);
+  font-size: var(--text-s);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status {
+  color: var(--text-subtle);
+  font-size: var(--text-s);
+  white-space: nowrap;
+}
+
+.issues[data-level="warning"],
+.issue[data-level="warning"] svg {
+  color: var(--warning-text);
+}
+
+.issues[data-level="error"],
+.issue[data-level="error"] svg {
+  color: var(--danger-text);
+}
+
+.issue {
+  align-items: flex-start;
+  height: auto;
+  white-space: normal;
+}
+
+.body,
+.stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 760px) {
+  .name,
+  .status {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) and (orientation: portrait) {
+  .overlay {
+    height: 100dvh;
+  }
+
+  .body {
+    --portrait-dock-height: min(40%, 360px);
+  }
+
+  .body > aside[data-expanded="true"] + .stage {
+    align-self: flex-start;
+    height: calc(100% - var(--portrait-dock-height));
+  }
+}

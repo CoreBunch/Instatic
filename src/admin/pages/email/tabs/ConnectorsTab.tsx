@@ -27,6 +27,7 @@ import {
 } from '@core/persistence'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { ConnectorMark } from '../ConnectorMark'
+import { DetailHeader } from '../DetailHeader'
 import { CONNECTOR_SPECS, connectorLogo, getConnectorSpec } from '../connectorCatalog'
 import { ConnectorSetupPanel } from './ConnectorSetup'
 import styles from '../EmailPage.module.css'
@@ -44,13 +45,13 @@ export function ConnectorsTab({
   loading,
   error,
   onChanged,
-  onNavigateToDefaults,
+  onNavigateToSettings,
 }: {
   overview: MailOverview | null
   loading: boolean
   error: string | null
   onChanged: () => void
-  onNavigateToDefaults: () => void
+  onNavigateToSettings: () => void
 }) {
   const { runStepUp } = useStepUp()
   const [selection, setSelection] = useState<Selection | null>(null)
@@ -137,7 +138,7 @@ export function ConnectorsTab({
             overview={overview}
             onChanged={onChanged}
             onRemove={() => setRemoveCandidate(selected)}
-            onNavigateToDefaults={onNavigateToDefaults}
+            onNavigateToSettings={onNavigateToSettings}
           />
         ) : addKind ? (
           <ConnectorSetupPanel
@@ -186,13 +187,13 @@ function ConnectorDetail({
   overview,
   onChanged,
   onRemove,
-  onNavigateToDefaults,
+  onNavigateToSettings,
 }: {
   connector: MailConnector
   overview: MailOverview
   onChanged: () => void
   onRemove: () => void
-  onNavigateToDefaults: () => void
+  onNavigateToSettings: () => void
 }) {
   const user = useCurrentAdminUser()
   const { runStepUp } = useStepUp()
@@ -251,40 +252,30 @@ function ConnectorDetail({
   }
 
   return (
-    <article className={ws.section} aria-labelledby="connector-detail-title">
-      <header className={ws.credentialDetailHeader}>
-        <div className={ws.credentialDetailIdentity}>
-          <ConnectorMark logo={connectorLogo(connector)} size="lg" />
-          <div>
-            <div className={ws.credentialTitleRow}>
-              <h2 id="connector-detail-title">{connector.label}</h2>
-              <span className={healthy ? ws.connectionStatus : ws.connectionStatusWarning}>
-                <span className={healthy ? ws.healthDot : ws.warningDot} />
-                {status}
-              </span>
-            </div>
-            <p>{spec.label}</p>
-          </div>
-        </div>
-        <div className={styles.headerActions}>
-          {!isDefault && (
-            <Button type="button" variant="ghost" size="md" onClick={onNavigateToDefaults}>
-              Use for sending
-            </Button>
-          )}
-          {hasSender ? (
-            <Button type="button" variant="secondary" size="md" onClick={() => { setTestError(null); setDialog('test') }}>
-              <SendSolidIcon size={14} aria-hidden="true" />
-              <span>Send test</span>
-            </Button>
-          ) : (
-            <Button type="button" variant="secondary" size="md" onClick={onNavigateToDefaults} tooltip="A test needs a sender address">
-              <span>Set a sender address</span>
-              <ArrowRightIcon size={13} aria-hidden="true" />
-            </Button>
-          )}
-        </div>
-      </header>
+    <article className={ws.section} aria-label={connector.label}>
+      <DetailHeader
+        mark={<ConnectorMark logo={connectorLogo(connector)} size="lg" />}
+        name={connector.label}
+        description={spec.label}
+        status={{ label: status, tone: healthy ? 'success' : 'warning' }}
+      >
+        {!isDefault && (
+          <Button type="button" variant="ghost" size="md" onClick={onNavigateToSettings}>
+            Use for sending
+          </Button>
+        )}
+        {hasSender ? (
+          <Button type="button" variant="secondary" size="md" onClick={() => { setTestError(null); setDialog('test') }}>
+            <SendSolidIcon size={14} aria-hidden="true" />
+            <span>Send test</span>
+          </Button>
+        ) : (
+          <Button type="button" variant="secondary" size="md" onClick={onNavigateToSettings} tooltip="A test needs a sender address">
+            <span>Set a sender address</span>
+            <ArrowRightIcon size={13} aria-hidden="true" />
+          </Button>
+        )}
+      </DetailHeader>
 
       {connector.secretNeedsReentry && (
         <Alert tone="danger" role="status">

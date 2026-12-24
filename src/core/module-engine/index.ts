@@ -6,6 +6,7 @@
  */
 
 export type {
+  EditorSurface,
   ModuleDefinition,
   AnyModuleDefinition,
   IModuleRegistry,

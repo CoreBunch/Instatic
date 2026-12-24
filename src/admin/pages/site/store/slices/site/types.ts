@@ -26,6 +26,7 @@ import type {
   StructuralSiteExplorerSectionId,
 } from '@core/page-tree'
 import type { FontEntry, FontToken } from '@core/fonts'
+import type { EditorSurface } from '@core/module-engine'
 import type { AccessRule } from '@core/members'
 import type { ImportFragment } from '@core/htmlImport'
 import type { FragmentInsertOptions, SiteImportTransaction } from '@core/siteImport'
@@ -106,10 +107,16 @@ type UpdateFontTokenPatch = Partial<{
 
 export interface SiteSlice {
   site: SiteDocument | null
+  /**
+   * What `site` holds. `'email'` means the email builder put an email there,
+   * shaped as a one-page site so the canvas and panels work on it: nothing may
+   * save it, connect it to the relay or show it as this installation's site.
+   */
+  editorSurface: EditorSurface
 
   // SiteDocument lifecycle
   createSite: (name: string) => SiteDocument
-  loadSite: (site: SiteDocument) => void
+  loadSite: (site: SiteDocument, surface?: EditorSurface) => void
   clearSite: () => void
   updateSiteName: (name: string) => void
 

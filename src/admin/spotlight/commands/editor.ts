@@ -2,7 +2,7 @@
  * Editor commands — Publish, Undo, Redo.
  * §4.2 of the Command Spotlight master plan.
  *
- * All commands are gated to workspace: ['site'] only. There is no Save
+ * Publish is for the site; Undo and Redo also work on an email in the builder. There is no Save
  * command: the collab relay persists continuously, so there is nothing to
  * flush from a keystroke.
  * Undo/redo use useEditorStore.getState() (Zustand getState is safe outside React).
@@ -57,7 +57,7 @@ export function getEditorCommands(): Command[] {
       group: 'editor',
       iconName: 'undo',
       keywords: ['undo', 'revert', 'back'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: SITE_WRITE_CAPABILITIES,
       when: (ctx) => ctx.editor?.canUndo === true,
       priorityBoost: 1.2,
@@ -75,7 +75,7 @@ export function getEditorCommands(): Command[] {
       group: 'editor',
       iconName: 'redo',
       keywords: ['redo', 'forward'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: SITE_WRITE_CAPABILITIES,
       when: (ctx) => ctx.editor?.canRedo === true,
       priorityBoost: 1.2,

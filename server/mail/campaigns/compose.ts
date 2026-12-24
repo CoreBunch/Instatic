@@ -1,0 +1,226 @@
+/**
+ * Turns one delivery into the finished email for its member: their values,
+ * their own unsubscribe link, counted links and the headers a broadcast must
+ * carry. Rendered when it is handed over, so a member who unsubscribed a
+ * minute ago is not written to.
+ */
+import {
+  CAMPAIGN_BLOCKER_SENTENCES,
+  campaignMailVariables,
+  EXCLUSION_LABELS,
+  MailValueJoinedError,
+  renderMailContent,
+  type AutomationPurpose,
+  type MailContent,
+  type MailDefaults,
+  type RenderedMailContent,
+} from '@core/mail'
+import type { DbClient } from '../../db/client'
+import { memberExclusion, memberHoldsTag } from '../../members/audience'
+import { mailAddressHash } from '../../members/mailPreferences'
+import { findMemberById, getMemberSettings, type MemberRecord } from '../../members/repository'
+import { CAMPAIGN_MAIL_KINDS } from '../activity'
+import type { SiteMail } from '../send'
+import { siteMailVariables } from '../templates'
+import { getAutomation, isRunLeft, pauseAutomation } from './automations'
+import { pauseBroadcast, readBroadcast } from './broadcasts'
+import { findDelivery, noteDeliveryAddress, returnDelivery, takeSecondChance, type DeliveryRecord } from './deliveries'
+import { campaignLinkOrigin, campaignSender, getCampaignSettings, quietHoursOf } from './settings'
+import { afterQuietHours } from './smartTiming'
+import { clickUrl, unsubscribeUrl } from './tokens'
+
+/** What a delivery sends, and on what terms. */
+interface DeliverySource {
+  kind: string
+  name: string
+  purpose: AutomationPurpose
+  content: MailContent
+  /** `paused` ones keep their place; one that `ended` is not sent any more. */
+  state: 'running' | 'paused' | 'ended'
+  /** Whoever holds this tag has left the automation. */
+  exitTag: string | null
+}
+
+/** The source of a delivery, or null when its campaign or step is gone. */
+export type ReadSource = (delivery: DeliveryRecord) => Promise<DeliverySource | null>
+
+async function readDeliverySource(db: DbClient, delivery: DeliveryRecord): Promise<DeliverySource | null> {
+  if (delivery.broadcastId !== null) {
+    const broadcast = await readBroadcast(db, delivery.broadcastId)
+    return broadcast && {
+      kind: CAMPAIGN_MAIL_KINDS.broadcast,
+      name: broadcast.name,
+      purpose: 'marketing',
+      content: broadcast.content,
+      state: broadcast.status === 'sending' ? 'running' : broadcast.status === 'paused' ? 'paused' : 'ended',
+      exitTag: null,
+    }
+  }
+  const automation = delivery.automationId === null ? null : await getAutomation(db, delivery.automationId)
+  const step = automation?.steps.find((candidate) => candidate.id === delivery.stepId)
+  if (!automation || step?.type !== 'email') return null
+  return {
+    kind: CAMPAIGN_MAIL_KINDS.automation,
+    name: automation.name,
+    purpose: automation.purpose,
+    content: step.content,
+    state: automation.status === 'active' ? 'running' : 'paused',
+    exitTag: automation.exitTag,
+  }
+}
+
+/** Reads each campaign once, for handing over many of its emails in one go. */
+export function sourceReader(db: DbClient): ReadSource {
+  const read = new Map<string, Promise<DeliverySource | null>>()
+  return (delivery) => {
+    const key = delivery.broadcastId ?? `${delivery.automationId}:${delivery.stepId}`
+    let source = read.get(key)
+    if (!source) read.set(key, (source = readDeliverySource(db, delivery)))
+    return source
+  }
+}
+
+/** The values of one member's email. */
+function memberValues(member: MemberRecord): Record<string, string> {
+  const profile = Object.fromEntries(
+    Object.entries(member.profile).map(([key, value]) => [`member.${key}`, value === true ? 'Yes' : value === false ? 'No' : value]),
+  )
+  const name = (profile['member.name'] ?? '').trim()
+  return { ...profile, 'member.name': name, 'member.firstName': name.split(/\s+/)[0] ?? '', 'member.email': member.email }
+}
+
+/** Render an email the way `member` gets it. Without a delivery (a preview, a test) links are not counted. */
+export async function renderForMember(
+  db: DbClient,
+  input: { content: MailContent; purpose: AutomationPurpose; member: MemberRecord | null; deliveryId: string | null; origin: string },
+): Promise<RenderedMailContent> {
+  const { member, deliveryId, origin } = input
+  const settings = await getCampaignSettings(db)
+  const variables = campaignMailVariables((await getMemberSettings(db)).profileFields)
+  const link = member && deliveryId ? unsubscribeUrl(origin, { memberId: member.id, deliveryId }) : origin
+  const samples = Object.fromEntries(variables.map((variable) => [variable.name, variable.sample]))
+  // Every variable has a value, so a field the member left empty is empty rather than an error.
+  const blanks = Object.fromEntries(variables.map((variable) => [variable.name, '']))
+  return renderMailContent(input.content, {
+    variables,
+    values: {
+      ...(member ? { ...blanks, ...memberValues(member) } : samples),
+      ...(await siteMailVariables(db)),
+      'site.url': origin,
+      'postal.address': settings.postalAddress,
+      'unsubscribe.link': link,
+      'preferences.link': link,
+    },
+    marketing: input.purpose === 'marketing',
+    ...(deliveryId && settings.trackClicks ? { track: (address: string) => clickUrl(origin, deliveryId, address) } : {}),
+  })
+}
+
+/** Why an email cannot be sent to anyone as it is written, or null. */
+export async function contentProblem(db: DbClient, content: MailContent, purpose: AutomationPurpose, origin: string): Promise<string | null> {
+  const rendered = await tryRender(db, { content, purpose, member: null, deliveryId: null, origin })
+  return 'problem' in rendered ? rendered.problem : null
+}
+
+/** Render, or say in a sentence why these values make no email that can be sent. */
+async function tryRender(db: DbClient, input: Parameters<typeof renderForMember>[1]): Promise<RenderedMailContent | { problem: string }> {
+  try {
+    const rendered = await renderForMember(db, input)
+    const error = rendered.issues.find((issue) => issue.level === 'error')
+    return error ? { problem: error.message } : rendered
+  } catch (err) {
+    if (err instanceof MailValueJoinedError) return { problem: err.message }
+    throw err
+  }
+}
+
+/** When a campaign email that could leave at `at` may go: not in the quiet hours, unless its owner chose the time. */
+export async function campaignRetryAt(db: DbClient, deliveryId: string, at: number): Promise<number> {
+  const delivery = await findDelivery(db, deliveryId)
+  const broadcast = delivery?.broadcastId ? await readBroadcast(db, delivery.broadcastId) : null
+  if (broadcast && broadcast.timing.mode !== 'smart') return at
+  return afterQuietHours(at, quietHoursOf(await getCampaignSettings(db)))
+}
+
+/**
+ * Give a campaign email whose time ran out its place back, if it was not its
+ * own fault: the connector is down, it never got its turn, or nothing at all
+ * went out in its time. The last is a guess, since the one address may be the
+ * only one written to, so it is made once per email. False when the email has
+ * failed. While nothing can be sent the campaign is paused, with `lastError`.
+ */
+export async function returnUndeliverable(
+  db: DbClient,
+  mail: { id: string; outboxId: string; reference: string },
+  seen: { connectorDown: boolean; attempts: number; sentMeanwhile: boolean; lastError: string | null },
+): Promise<boolean> {
+  const wentQuiet = !seen.sentMeanwhile
+  if (!seen.connectorDown && seen.attempts > 0 && !(wentQuiet && (await takeSecondChance(db, mail.reference)))) return false
+  const delivery = await findDelivery(db, mail.reference)
+  await returnDelivery(db, mail)
+  if (!seen.connectorDown && !wentQuiet) return true
+  const reason = `Nothing could be sent for a day. ${seen.lastError ? `Last error: ${seen.lastError}` : 'Check the connector.'}`
+  if (delivery?.broadcastId) await pauseBroadcast(db, delivery.broadcastId, reason)
+  if (delivery?.automationId) await pauseAutomation(db, delivery.automationId, reason)
+  return true
+}
+
+export type PreparedCampaignMail =
+  | { mail: SiteMail; sender: MailDefaults }
+  /** This member does not get it, and why. */
+  | { skip: string }
+  /** Nobody can be sent it until the owner has done something: it keeps its place. `why` is for the owner, null when they paused it. */
+  | { wait: true; why: string | null }
+
+/** The email of a delivery, ready to hand over, or why there is none. */
+export async function prepareCampaignMail(
+  db: DbClient,
+  deliveryId: string,
+  defaults: MailDefaults,
+  readSource: ReadSource = (delivery) => readDeliverySource(db, delivery),
+): Promise<PreparedCampaignMail> {
+  const delivery = await findDelivery(db, deliveryId)
+  const source = delivery && (await readSource(delivery))
+  if (!delivery || !source) return { skip: 'it was removed from its campaign' }
+  if (source.state === 'ended') return { skip: 'the broadcast was stopped' }
+  if (source.state === 'paused') return { wait: true, why: null }
+  if (delivery.automationId !== null) {
+    const left = await isRunLeft(db, delivery.automationId, delivery.memberId)
+    if (left || (source.exitTag !== null && (await memberHoldsTag(db, delivery.memberId, source.exitTag)))) return { skip: 'the member left the automation' }
+  }
+  const settings = await getCampaignSettings(db)
+  const excluded = await memberExclusion(db, delivery.memberId, { purpose: source.purpose, includeUnasked: settings.includeUnasked })
+  if (excluded) return { skip: excluded === 'deleted' ? 'the member was deleted' : EXCLUSION_LABELS[excluded] }
+  const member = await findMemberById(db, delivery.memberId)
+  if (!member) return { skip: 'the member was deleted' }
+  const origin = await campaignLinkOrigin(db)
+  if (!origin) return { wait: true, why: CAMPAIGN_BLOCKER_SENTENCES.public_address }
+
+  const rendered = await tryRender(db, { content: source.content, purpose: source.purpose, member, deliveryId, origin })
+  if ('problem' in rendered) {
+    // Something wrong for everyone (a profile field that is gone) is the owner's to put right.
+    // Something only this member's own values bring about must not hold up the others.
+    const why = await contentProblem(db, source.content, source.purpose, origin)
+    return why === null ? { skip: rendered.problem } : { wait: true, why }
+  }
+  await noteDeliveryAddress(db, deliveryId, await mailAddressHash(member.email))
+  return {
+    sender: campaignSender(settings, defaults),
+    mail: {
+      kind: source.kind,
+      to: member.email,
+      subject: rendered.subject,
+      text: rendered.text,
+      html: rendered.html,
+      ...(source.purpose === 'marketing'
+        ? {
+            stream: 'broadcast',
+            headers: {
+              'List-Unsubscribe': `<${unsubscribeUrl(origin, { memberId: member.id, deliveryId })}>`,
+              'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+            },
+          }
+        : {}),
+    },
+  }
+}

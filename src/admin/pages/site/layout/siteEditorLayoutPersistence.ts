@@ -1,11 +1,8 @@
 import { rawReturn } from 'mutative'
 import type { StoreApi, UseBoundStore } from 'zustand'
 import type { EditorStore } from '@site/store/types'
-import type {
-  ExplorerPanelTab,
-  LeftPanelModes,
-  LeftSidebarPanelId,
-} from '@site/store/slices/uiSlice'
+import type { LeftPanelModes, LeftSidebarPanelId } from '@site/store/slices/leftDock'
+import type { ExplorerPanelTab } from '@site/store/slices/uiSlice'
 import {
   readWorkspaceLayout,
   writeWorkspaceLayout,

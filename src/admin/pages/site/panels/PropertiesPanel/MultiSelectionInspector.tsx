@@ -59,6 +59,7 @@ import {
   ContextMenu,
   ContextMenuItem,
 } from '@ui/components/ContextMenu'
+import { selectCanPaste } from '@site/store/slices/clipboardSlice'
 import styles from './MultiSelectionInspector.module.css'
 
 interface MultiSelectionInspectorProps {
@@ -74,9 +75,10 @@ export function MultiSelectionInspector({
   const deleteNodes = useEditorStore((s) => s.deleteNodes)
   const copyNodes = useEditorStore((s) => s.copyNodes)
   const cutNodes = useEditorStore((s) => s.cutNodes)
+  const isEmail = useEditorStore((s) => s.editorSurface === 'email')
   const wrapNodes = useEditorStore((s) => s.wrapNodes)
   const pasteNode = useEditorStore((s) => s.pasteNode)
-  const canPaste = useEditorStore((s) => s.clipboardEntry !== null)
+  const canPaste = useEditorStore(selectCanPaste)
 
   // Resolve display names / tags / class chips against the active canvas page.
   // The selectors subscribe to STABLE references (page + visualComponents +
@@ -164,7 +166,7 @@ export function MultiSelectionInspector({
             <CopySolidIcon size={13} aria-hidden="true" />
             Duplicate
           </Button>
-          <Button
+          {!isEmail && <Button
             ref={wrapButtonRef}
             variant="secondary"
             size="sm"
@@ -175,7 +177,7 @@ export function MultiSelectionInspector({
           >
             <CheckboxSolidIcon size={13} aria-hidden="true" />
             Wrap…
-          </Button>
+          </Button>}
           <Button
             variant="secondary"
             size="sm"

@@ -11,11 +11,13 @@
  *   MODULE_CATEGORY_ID — 'module' (module settings tab)
  */
 
+import { useEditorStore } from '@site/store/store'
 import { useMobileViewport } from '@admin/lib/mobileViewport'
 import { Select } from '@ui/components/Select'
 import { Button } from '@ui/components/Button'
 import type { AnyModuleDefinition } from '@core/module-engine'
 import type { StyleRule } from '@core/page-tree'
+import { useStartingStyles } from './startingStyles'
 import { orderedStyleSections } from './cssControlTypes'
 import styles from './StyleCategoryRail.module.css'
 
@@ -100,7 +102,10 @@ export function StyleCategoryRail({
 }: StyleCategoryRailProps) {
   const stylesLocked = activeClass === null && !editingInline
   const disabledTooltip = 'Add a class to unlock styles'
-  const sections = orderedStyleSections(definition?.inlineTextEdit != null)
+  const surface = useEditorStore((s) => s.editorSurface)
+  const { takes } = useStartingStyles()
+  const sections = orderedStyleSections(definition?.inlineTextEdit != null, surface)
+    .filter((section) => section.properties.length === 0 || section.properties.some(takes))
   const phone = useMobileViewport()
   if (phone) {
     return (

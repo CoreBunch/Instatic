@@ -1,6 +1,11 @@
 import { Type } from '@core/utils/typeboxHelpers'
-import { MailConnectorInputSchema, MailConnectorSecretInputSchema, MailDefaultsSchema, MailTemplateInputSchema, MailTemplateSendingSchema, MailTestInputSchema } from '@core/mail'
+import {
+  AutomationCreateSchema, AutomationInputSchema, BroadcastCreateSchema, BroadcastInputSchema, CampaignSettingsSchema,
+  MailConnectorInputSchema, MailConnectorSecretInputSchema, MailContentTestSchema, MailDefaultsSchema,
+  MailTemplateInputSchema, MailTemplateSendingSchema, MailTestInputSchema, SavedMailDesignInputSchema,
+} from '@core/mail'
 import { CreateMemberAppBodySchema, MemberInviteInputSchema, MemberSettingsSchema, MemberTagInputSchema, MemberTagRemoveInputSchema } from '@core/members'
+import { AudienceRequestSchema } from '../../handlers/cms/mailCampaigns'
 import { UserCreateBodySchema, UserPatchBodySchema } from '../../handlers/cms/users'
 import { UserInviteBodySchema } from '../../handlers/cms/userInvitations'
 import { DASHBOARD_READERS } from '../../handlers/cms/dashboard'
@@ -10,6 +15,7 @@ const members = ['members.read', 'members.manage'] as const
 const manage = 'members.manage'
 const mail = 'mail.manage'
 const users = 'users.manage'
+const revision = Type.Partial(Type.Object({ revision: Type.Integer({ minimum: 1, description: 'The revision that was reviewed' }) }))
 export const adminOperations = [
   ...Object.entries(DASHBOARD_READERS).map(([name, endpoint]) =>
     op('GET', 'dashboard/' + name, [['dashboard.read'], [endpoint.capability]], 'Read dashboard ' + name + ' statistics', {
@@ -28,6 +34,8 @@ export const adminOperations = [
   op('DELETE', 'members/:id', manage, 'Delete a site member'),
   op('POST', 'members/:id/suspend', manage, 'Suspend a site member'),
   op('POST', 'members/:id/unsuspend', manage, 'Restore sign-in for a suspended site member'),
+  op('POST', 'members/:id/stop-emails', manage, 'Unsubscribe a site member from broadcasts and marketing automations'),
+  op('POST', 'members/:id/allow-emails', manage, 'Write again to a site member whose address bounced or complained'),
   op('POST', 'members/:id/sign-out', manage, 'End all sessions for a site member'),
   op('GET', 'members/:id/export', manage, 'Export the member’s data including plugin sections', { outputFile: 'member.json' }),
   op('POST', 'members/:id/tags', manage, 'Grant a member tag', { bodySchema: MemberTagInputSchema }),
@@ -53,4 +61,25 @@ export const adminOperations = [
     period: Type.String({ description: '24h, 7d, 30d or all' }), tz: Type.String(), status: Type.String({ description: 'sent, failed or captured' }),
     kind: Type.String(), connector: Type.String(), q: Type.String(), before: Type.String(),
   })) }),
+  op('GET', 'mail/campaigns', mail, 'Read consent counts, the sender, what blocks sending and the campaign settings'),
+  op('GET', 'mail/campaigns/history', mail, 'Read new subscribers, emails sent and clicks for each of the last 30 days'),
+  op('PUT', 'mail/campaigns/settings', mail, 'Save the postal address, quiet hours and other campaign settings', { bodySchema: CampaignSettingsSchema }),
+  op('POST', 'mail/campaigns/audience', mail, 'Count the members an audience reaches and why others are left out', { bodySchema: AudienceRequestSchema }),
+  op('POST', 'mail/campaigns/test', mail, 'Send a test of a broadcast or automation email', { bodySchema: MailContentTestSchema }),
+  op('GET', 'mail/broadcasts', mail, 'List broadcasts'),
+  op('POST', 'mail/broadcasts', mail, 'Create a broadcast draft', { bodySchema: BroadcastCreateSchema }),
+  op('GET', 'mail/broadcasts/:id', mail, 'Read a broadcast'),
+  op('PUT', 'mail/broadcasts/:id', mail, 'Save a broadcast draft', { bodySchema: BroadcastInputSchema }),
+  op('DELETE', 'mail/broadcasts/:id', mail, 'Delete a broadcast that is not going out'),
+  op('GET', 'mail/broadcasts/:id/report', mail, 'Read who got a broadcast, and what they did', { querySchema: Type.Partial(Type.Object({ show: Type.String(), offset: Type.Integer() })) }),
+  op('POST', 'mail/broadcasts/:id/:action', mail, 'schedule (needs the revision), unschedule, pause, resume, stop, duplicate or follow-up', { bodySchema: revision }),
+  op('GET', 'mail/automations', mail, 'List automations'),
+  op('POST', 'mail/automations', mail, 'Create an automation, switched off', { bodySchema: AutomationCreateSchema }),
+  op('GET', 'mail/automations/:id', mail, 'Read an automation'),
+  op('PUT', 'mail/automations/:id', mail, 'Save an automation', { bodySchema: AutomationInputSchema }),
+  op('DELETE', 'mail/automations/:id', mail, 'Delete an automation that is switched off'),
+  op('POST', 'mail/automations/:id/:action', mail, 'activate (needs the revision), pause or duplicate', { bodySchema: revision }),
+  op('GET', 'mail/designs', mail, 'List designs saved to start other emails from'),
+  op('POST', 'mail/designs', mail, 'Save a design to start other emails from', { bodySchema: SavedMailDesignInputSchema }),
+  op('DELETE', 'mail/designs/:id', mail, 'Delete a saved design'),
 ]

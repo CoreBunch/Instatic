@@ -23,6 +23,8 @@
  * engine saved layouts use, so paste and layout insertion cannot drift.
  */
 
+import { isMailModuleId } from '@core/mail'
+import type { EditorSurface } from '@core/module-engine'
 import type { NodeTree, StyleRule, PageNode } from '@core/page-tree'
 import { getParent } from '@core/page-tree'
 import { firstOutletId, treeHasOutlet } from '@core/templates'
@@ -135,6 +137,13 @@ function topLevelOnly(tree: NodeTree<PageNode>, ids: string[]): string[] {
   return result
 }
 
+/** Something is copied, and it belongs on this surface: page elements and email elements do not mix. */
+export function selectCanPaste(state: { clipboardEntry: ClipboardEntry | null; editorSurface: EditorSurface }): boolean {
+  if (state.clipboardEntry === null) return false
+  const isEmail = state.editorSurface === 'email'
+  return Object.values(state.clipboardEntry.nodes).every((node) => isMailModuleId(node.moduleId) === isEmail)
+}
+
 // ---------------------------------------------------------------------------
 // Slice implementation
 // ---------------------------------------------------------------------------
@@ -239,7 +248,7 @@ export const createClipboardSlice: EditorStoreSliceCreator<ClipboardSlice> = (
     pasteNode: (targetNodeId) => {
       const state = get()
       const entry = state.clipboardEntry
-      if (!entry || entry.rootNodeIds.length === 0) return null
+      if (!entry || entry.rootNodeIds.length === 0 || !selectCanPaste(state)) return null
 
       const tree = getActiveTree(state)
       if (!tree) return null
