@@ -39,7 +39,7 @@ jobs:
     name: Build GHCR Image (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
-    needs: verify
+    needs: sign-server-artifacts
     strategy:
       # Let the other architecture finish so its log is available, but the
       # `image` job below only tags a release when both digests exist.
@@ -195,6 +195,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-server-downloads
+          path: .tmp/server-artifacts/
       - name: Create release from tagged changelog
         env:
           GH_TOKEN: ${{ github.token }}
@@ -211,7 +215,10 @@ jobs:
           PRERELEASE=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then PRERELEASE=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag "${PRERELEASE[@]}" \
-            --title "Instatic ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/release-notes.md"
+            --title "Instatic ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/release-notes.md" \
+            .tmp/server-artifacts/instatic-server-*.tar.gz \
+            .tmp/server-artifacts/instatic-server-*-checksums.txt \
+            .tmp/server-artifacts/instatic-server-*-checksums.txt.sig
 
   build-server-artifacts:
     name: Build Server Artifacts
@@ -219,10 +226,10 @@ jobs:
       contents: read
     # macOS arm64 runner cross-compiles every supported target from one machine.
     # Pinned to a release GitHub still hosts: `macos-14` was retired, and a
-    # retired label cancels this job after the image is already published.
+    # retired label blocks publication.
     runs-on: macos-15
     timeout-minutes: 30
-    needs: image
+    needs: verify
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -237,7 +244,7 @@ jobs:
         run: bun run build
 
       - name: Build server artifacts
-        run: bun run release:server-artifacts -- --all --version "${{ needs.image.outputs.version }}"
+        run: bun run release:server-artifacts -- --all --version "${GITHUB_REF_NAME#v}"
 
       - name: Stage server downloads for native verification
         uses: actions/upload-artifact@v7
@@ -250,7 +257,7 @@ jobs:
 
   smoke-server-artifacts:
     name: Verify Server Artifact (${{ matrix.runner }})
-    needs: [image, build-server-artifacts]
+    needs: build-server-artifacts
     permissions:
       contents: read
     strategy:
@@ -268,48 +275,32 @@ jobs:
           name: server-downloads
           path: .tmp/server-artifacts/
       - name: Smoke test native server
-        run: bun scripts/smoke-server-artifact.ts "${{ needs.image.outputs.version }}"
+        run: bun scripts/smoke-server-artifact.ts "${GITHUB_REF_NAME#v}"
 
-  server-artifacts:
-    name: Publish Server Artifacts
-    needs: [image, release, smoke-server-artifacts]
+  sign-server-artifacts:
+    name: Verify and sign complete native release
+    needs: smoke-server-artifacts
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
       - uses: actions/download-artifact@v8
         with:
           name: server-downloads
           path: .tmp/server-artifacts/
-
-      - name: Check staged bytes and sign the checksum list when configured
-        working-directory: .tmp/server-artifacts
+      - name: Sign verified checksums
         env:
-          SIGNING_KEY: ${{ secrets.SERVER_RELEASE_ED25519_PEM }}
-        run: |
-          set -euo pipefail
-          lists=(instatic-server-*-checksums.txt)
-          test "${#lists[@]}" -eq 1
-          list="${lists[0]}"
-          sha256sum --strict --check "$list"
-          if [[ -n "$SIGNING_KEY" ]]; then
-            printf '%s\n' "$SIGNING_KEY" | openssl pkeyutl -sign -rawin -inkey /dev/stdin -in "$list" -out "$list.sig"
-            test "$(wc -c < "$list.sig")" -eq 64
-          else
-            echo "::warning::Unsigned release. Native installers requiring verified releases will refuse it."
-          fi
-
-      - name: Upload server artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          shopt -s nullglob
-          gh release upload "$GITHUB_REF_NAME" \
-            .tmp/server-artifacts/instatic-server-*.tar.gz \
-            .tmp/server-artifacts/instatic-server-*-checksums.txt \
-            .tmp/server-artifacts/instatic-server-*-checksums.txt.sig \
-            --clobber
+          SERVER_RELEASE_ED25519_PEM: ${{ secrets.SERVER_RELEASE_ED25519_PEM }}
+        run: bun scripts/sign-server-artifacts.ts "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-server-downloads
+          path: .tmp/server-artifacts/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
 
   bundle:
     name: Publish Release Bundle

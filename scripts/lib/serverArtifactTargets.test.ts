@@ -25,11 +25,17 @@ test('release waits for both packaged Linux binaries to pass on their native run
   expect(workflow).toMatchObject({
     jobs: {
       'smoke-server-artifacts': {
-        needs: expect.arrayContaining(['build-server-artifacts']),
+        needs: 'build-server-artifacts',
         strategy: { matrix: { runner: expect.arrayContaining(['ubuntu-24.04', 'ubuntu-24.04-arm']) } },
         steps: expect.arrayContaining([expect.objectContaining({ run: expect.stringContaining('scripts/smoke-server-artifact.ts') })]),
       },
-      'server-artifacts': { needs: expect.arrayContaining(['smoke-server-artifacts']) },
+      'sign-server-artifacts': {
+        needs: 'smoke-server-artifacts',
+        steps: expect.arrayContaining([expect.objectContaining({ run: expect.stringContaining('scripts/sign-server-artifacts.ts') })]),
+      },
+      'image-build': { needs: 'sign-server-artifacts' },
+      image: { needs: 'image-build' },
+      release: { needs: 'image' },
     },
   })
 })

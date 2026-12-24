@@ -129,13 +129,11 @@ on a macOS arm64 runner, which cross-compiles every target. Tooling that
 installs releases should treat a release as artifact-enabled only when these
 assets are present, and verify the sha256 checksums file after download.
 
-The publisher checks all staged archives against that list after the native
-smoke runs. With the protected `SERVER_RELEASE_ED25519_PEM` signing secret
-configured, it also uploads a detached Ed25519 signature over the exact
-checksum file bytes as `instatic-server-<version>-checksums.txt.sig`. Without
-the secret, the workflow reports the missing signature and existing unsigned
-downloads remain available. A signature-requiring installer must refuse such
-a release. Distribute the verification key independently through a trusted
+Both Linux smoke jobs and signing must succeed before publishing images or
+the GitHub release. The signing job requires the protected
+`SERVER_RELEASE_ED25519_PEM` secret. It reconstructs the full list from the
+staged archives and signs only an exact match. The release includes the detached
+signature `instatic-server-<version>-checksums.txt.sig`. Distribute the verification key independently through a trusted
 installer or administrator-managed configuration. Never trust a key supplied
 by the archive being verified. Provision the next trusted key before rotating
 the signer. If the key is compromised, remove trust, pause installs, investigate
