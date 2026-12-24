@@ -279,7 +279,8 @@ export interface SiteSettingsController {
 export function useSiteSettingsController(): SiteSettingsController {
   // Editor-store source (Site editor). Subscribing here is harmless on other
   // pages — `site` is simply `null` and never hydrates.
-  const editorSite = useEditorStore((s) => s.site)
+  // An email open in the email builder is not the site.
+  const editorSite = useEditorStore((s) => (s.editorSurface === 'site' ? s.site : null))
   const editorUpdateName = useEditorStore((s) => s.updateSiteName)
   const editorUpdateSettings = useEditorStore((s) => s.updateSiteSettings)
   const editorUpdateFrameworkPreferences = useEditorStore((s) => s.updateFrameworkPreferences)

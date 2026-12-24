@@ -50,6 +50,12 @@
     gap: var(--space-s);
 }
 
+.settingsListSection h3 {
+    display: flex;
+    align-items: center;
+    gap: var(--space-s);
+}
+
 .settingsListSection h3,
 .detailEyebrow {
     margin: 0;
@@ -561,6 +567,11 @@
     .settingsFormRow,
     .providerSetupField {
         grid-template-columns: 1fr;
+        gap: var(--space-s);
+    }
+
+    .providerSetupField > label {
+        min-height: 0;
     }
 
     .settingsDetailActions {

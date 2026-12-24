@@ -4,6 +4,14 @@
     gap: 0;
 }
 
+/* Side panel size: the tokens the surface reads, one step down each. */
+.compact {
+    --text-xl: var(--text-s);
+    --text-2xl: var(--text-m);
+    --text-4xl: var(--text-l);
+    --text-5xl: var(--text-l);
+}
+
 /* The editable ProseMirror surface. The class is applied directly to the
  * `contenteditable` root by Tiptap (via `editorProps.attributes.class`). */
 .proseSurface {
@@ -12,6 +20,10 @@
     font-size: var(--text-xl);
     line-height: 1.65;
     outline: none;
+}
+
+.compact .proseSurface {
+    min-height: 96px;
 }
 
 .proseSurface:focus,

@@ -92,11 +92,15 @@ type InserterZone = 'search' | 'grid' | 'rail'
 
 const EMPTY_COMPONENTS: VisualComponent[] = []
 const EMPTY_LAYOUTS: SavedLayout[] = []
-const SECTIONS: readonly SectionDefinition[] = [
+const SITE_SECTIONS: readonly SectionDefinition[] = [
   { id: 'modules', name: 'Modules', accent: 'lilac', icon: AppGridPlusGlyphIcon },
   { id: 'layouts', name: 'Layouts', accent: 'sky', icon: LayoutSolidIcon },
   { id: 'components', name: 'Components', accent: 'mint', icon: BoxStackSolidIcon },
   { id: 'recent', name: 'Recent', accent: 'rose', icon: CalendarSolidIcon },
+]
+const EMAIL_SECTIONS: readonly SectionDefinition[] = [
+  { id: 'modules', name: 'Elements', accent: 'lilac', icon: AppGridPlusGlyphIcon },
+  { id: 'layouts', name: 'Ready-made sections', accent: 'sky', icon: LayoutSolidIcon },
 ]
 
 export function ModuleInserterDialog({
@@ -124,7 +128,10 @@ export function ModuleInserterDialog({
   const setActiveBreakpoint = useEditorStore((s) => s.setActiveBreakpoint)
   const canvasPage = useEditorStore(selectActiveCanvasPage)
   const insertionContext = useModuleInsertionContext()
+  const isEmail = insertionContext.surface === 'email'
+  const SECTIONS = isEmail ? EMAIL_SECTIONS : SITE_SECTIONS
   const {
+    customisable,
     isFavorite,
     toggleFavorite,
   } = useModuleInserterPreference()
@@ -352,7 +359,7 @@ export function ModuleInserterDialog({
 
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [backdropRef, items, onClose, phone, pickItem, section, selectedItem, selectedKey, view, zone])
+  }, [backdropRef, items, onClose, phone, pickItem, section, SECTIONS, selectedItem, selectedKey, view, zone])
 
   function updateView(next: InserterView) {
     setPrefs(writeModuleInserterView(next, phone))
@@ -523,7 +530,7 @@ export function ModuleInserterDialog({
 
           {selectedItem ? (
             <div className={styles.detail} data-accent={selectedItem.accent}>
-              <span className={styles.detailKind}>{selectedItem.kind}</span>
+              <span className={styles.detailKind}>{isEmail && selectedItem.kind === 'module' ? 'element' : selectedItem.kind}</span>
               <span className={styles.detailName}>
                 <span className={styles.tintDot} aria-hidden="true" />
                 {selectedItem.name}
@@ -545,7 +552,7 @@ export function ModuleInserterDialog({
               value={query}
               onValueChange={setQuery}
               onFocus={() => setZone('search')}
-              placeholder={phone ? `Search ${selectedSection.name.toLowerCase()}…` : 'Search every module, layout & component...'}
+              placeholder={phone ? `Search ${selectedSection.name.toLowerCase()}…` : isEmail ? 'Search elements and sections…' : 'Search every module, layout & component...'}
               aria-label={phone ? `Search ${selectedSection.name.toLowerCase()}` : 'Search modules'}
               className={styles.searchField}
             />
@@ -611,11 +618,9 @@ export function ModuleInserterDialog({
                         if (suppressClickRef.current) return
                         pickItem(item, undefined, 'click')
                       }}
-                      onToggleFavorite={() => {
-                        toggleFavorite(recentRefForItem(item))
-                      }}
+                      onToggleFavorite={customisable ? () => toggleFavorite(recentRefForItem(item)) : undefined}
                       onPointerDown={handlePointerDown}
-                      onContextMenu={handleItemContextMenu}
+                      onContextMenu={isEmail ? undefined : handleItemContextMenu}
                     />
                   </Fragment>
                 ))}

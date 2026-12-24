@@ -13,9 +13,9 @@ import {
   __resetMailQueuePauseForTesting,
   drainMailQueue,
   mailRetryDelayMs,
-  setMailTemplateSending,
   queueTemplateMail,
 } from '../../../server/mail/delivery'
+import { setMailTemplateSending } from '../../../server/mail/discard'
 import { __resetMasterKeyCacheForTesting } from '../../../server/secrets/masterKey'
 import { __resetSuspectRecipientsForTesting, MailNotConfiguredError, type MailCarrier } from '../../../server/mail/send'
 import { sendViaBrevo, sendViaMailgun, sendViaPostmark, sendViaResend } from '../../../server/mail/apiDrivers'

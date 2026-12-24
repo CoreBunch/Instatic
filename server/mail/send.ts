@@ -19,10 +19,12 @@ import type { DbClient } from '../db/client'
 import {
   MAIL_ADDRESS_PATTERN,
   getMailTemplateDefinition,
+  renderMailContent,
   renderMailTemplate,
   type MailActivityStatus,
   type MailDefaults,
   type MailDeliveryMode,
+  type RenderedMail,
 } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { recordMail } from './activity'
@@ -92,6 +94,8 @@ const carryMail: MailCarrier = (connector, sender, mail) => {
 
 export interface SendDeps {
   carrier?: MailCarrier
+  /** Who the email is from, when that is not the site's default sender. */
+  sender?: MailDefaults
   env?: Record<string, string | undefined>
 }
 
@@ -292,7 +296,7 @@ export async function sendSiteMail(db: DbClient, mail: SiteMail, deps: SendDeps 
     await recordMail(db, { kind: mail.kind, to: mail.to, subject: mail.subject, status: 'captured', body: mail.text })
     return 'captured'
   }
-  await deliver(db, defaults.defaultConnectorId, defaults, mail, deps.carrier ?? carryMail)
+  await deliver(db, defaults.defaultConnectorId, deps.sender ?? defaults, mail, deps.carrier ?? carryMail)
   return 'sent'
 }
 
@@ -331,11 +335,16 @@ export async function buildTemplateMail(
   if (!template) throw new Error(`unknown mail template "${input.key}"`)
   if (!template.sendingEnabled) throw new MailTemplateDisabledError()
   const values = { ...(await siteMailVariables(db)), ...input.variables }
-  let rendered = renderMailTemplate(template, values)
+  let rendered: RenderedMail = renderMailContent(template, {
+    key: input.key,
+    variables: template.variables,
+    values,
+    marketing: false,
+  })
   // The owner's wording cannot be sent as written: a link that does not
   // stand alone, a name in braces that is not a variable, or (for an email
   // already queued) a variable the email was queued without.
-  const wording = describeWordingProblem(rendered)
+  const wording = template.wordingProblem ?? describeWordingProblem(rendered)
   const lacks = when === 'deliver' && rendered.missing.length > 0
   let note: string | undefined
   if ((wording !== null || lacks) && template.customised) {

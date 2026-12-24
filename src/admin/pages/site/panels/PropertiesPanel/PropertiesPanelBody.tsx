@@ -20,6 +20,7 @@
  */
 import { useState } from 'react'
 import { EmptyState } from '@ui/components/EmptyState'
+import { useEditorStore } from '@site/store/store'
 import { useEditorPermissions } from '@site/editorPermissionsContext'
 import type { AnyModuleDefinition } from '@core/module-engine'
 import type { StyleRule, PageNode } from '@core/page-tree'
@@ -83,6 +84,8 @@ export function PropertiesPanelBody(props: PropertiesPanelBodyProps): React.Reac
     onFocusClassPicker,
   } = props
   const permissions = useEditorPermissions()
+  // Attributes, visibility rules and components belong to pages.
+  const isEmail = useEditorStore((s) => s.editorSurface === 'email')
   const [activeNodeView, setActiveNodeView] = useState<NodeInspectorView>('styles')
 
   // Selector multi-selection (Selectors panel checkboxes) takes priority — the
@@ -138,7 +141,7 @@ export function PropertiesPanelBody(props: PropertiesPanelBodyProps): React.Reac
   // ConvertToComponentButton is structural (it adds a new VC to the registry
   // and replaces the selected subtree with a ref) — gate on structure.
   const showConvertToComponent =
-    permissions.canEditStructure && canComponentizeNode(activeDocument, selectedNode)
+    !isEmail && permissions.canEditStructure && canComponentizeNode(activeDocument, selectedNode)
 
   // Any stored rule counts, a broken one too: it hides the element from everyone.
   const hasVisibilityRule =
@@ -146,7 +149,7 @@ export function PropertiesPanelBody(props: PropertiesPanelBodyProps): React.Reac
 
   return (
     <div className={styles.nodeArea}>
-      <nav className={styles.nodeViewSwitcher} aria-label="Element options">
+      {!isEmail && <nav className={styles.nodeViewSwitcher} aria-label="Element options">
         <Button
           variant="ghost"
           size="xs"
@@ -177,7 +180,7 @@ export function PropertiesPanelBody(props: PropertiesPanelBodyProps): React.Reac
             <span className={styles.nodeViewDot} role="img" aria-label="A rule is set" />
           )}
         </Button>
-      </nav>
+      </nav>}
 
       {/* ClassPicker — always visible to style-edit-capable callers. Hidden
           for content-only Clients. */}

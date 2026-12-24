@@ -8,7 +8,8 @@
  * email is sent or given up on.
  *
  * `lane` orders the queue: the core's own mail (0) always goes before a
- * plugin's (1), so a plugin's backlog can never hold up a sign-in link.
+ * plugin's (1), and both before a broadcast's (2), so neither a plugin's
+ * backlog nor a newsletter can ever hold up a sign-in link.
  * Within a lane, an email that has not been tried yet goes before one that is
  * waiting for a retry: a fresh sign-in link is never behind a stack of
  * retries.
@@ -24,7 +25,7 @@ import { safeParseJson } from '@core/utils/jsonValidate'
 import { isoDate, nowIso } from '@core/utils/isoDate'
 import { decryptSecret, encryptSecret, type EncryptedSecret } from '../secrets/encryption'
 import { loadMasterKey } from '../secrets/masterKey'
-import { CORE_MAIL_SOURCE } from './activity'
+import { CAMPAIGN_MAIL_SOURCE, CORE_MAIL_SOURCE, isPluginMailSource } from './activity'
 import { releaseBacklogSlot } from './limits'
 
 const QueuedPayloadSchema = Type.Object({
@@ -76,7 +77,7 @@ export interface QueuedMail {
   /** The template key. */
   kind: string
   to: string
-  /** `core`, or the id of the plugin that asked for the email. */
+  /** `core`, `campaign`, or the id of the plugin that asked for the email. */
   source: string
   /** The sender's own name for this email, handed back with the outcome. */
   reference: string | null
@@ -166,6 +167,12 @@ export interface EnqueueMailInput {
   installId?: string
 }
 
+/** The core's own mail goes first, then a plugin's, then broadcasts: see the head of this file. */
+function laneOf(source: string): number {
+  if (source === CORE_MAIL_SOURCE) return 0
+  return source === CAMPAIGN_MAIL_SOURCE ? 2 : 1
+}
+
 export async function enqueueMail(db: DbClient, input: EnqueueMailInput): Promise<void> {
   const source = input.source ?? CORE_MAIL_SOURCE
   const now = nowIso()
@@ -175,7 +182,7 @@ export async function enqueueMail(db: DbClient, input: EnqueueMailInput): Promis
       payload_ciphertext, payload_iv, attempts, next_attempt_at, deliver_before, created_at
     ) values (
       ${nanoid()}, ${input.outboxId}, ${input.kind}, ${input.to}, ${source}, ${input.reference ?? null},
-      ${input.memberId ?? null}, ${input.installId ?? null}, ${source === CORE_MAIL_SOURCE ? 0 : 1},
+      ${input.memberId ?? null}, ${input.installId ?? null}, ${laneOf(source)},
       ${input.payload.ciphertext}, ${input.payload.iv}, 0, ${now},
       ${new Date(input.deliverBefore).toISOString()}, ${now}
     )
@@ -362,7 +369,7 @@ export async function listAcceptedMail(db: DbClient): Promise<QueuedMail[]> {
  * same transaction, so the count never drifts from the rows.
  */
 export async function removeQueuedMail(db: DbClient, mail: Pick<QueuedMail, 'id' | 'source'>): Promise<void> {
-  if (mail.source === CORE_MAIL_SOURCE) {
+  if (!isPluginMailSource(mail.source)) {
     await db`delete from mail_queue where id = ${mail.id}`
     return
   }
@@ -380,7 +387,7 @@ export async function removeQueuedMail(db: DbClient, mail: Pick<QueuedMail, 'id'
 export async function rescheduleQueuedMail(
   db: DbClient,
   id: string,
-  retry: { attempts: number; nextAttemptAt: string; error: string },
+  retry: { attempts: number; nextAttemptAt: string; error: string | null },
 ): Promise<boolean> {
   const put = await db`
     update mail_queue

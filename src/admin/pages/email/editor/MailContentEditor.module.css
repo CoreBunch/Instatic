@@ -1,0 +1,281 @@
+.editor {
+  display: grid;
+  align-content: start;
+  gap: var(--space-px);
+  min-width: 0;
+}
+
+.fields {
+  display: grid;
+  gap: var(--space-2xl);
+  padding: var(--space-4xl);
+  border-radius: var(--card-radius);
+  background: var(--bg-surface-2);
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2xl);
+}
+
+.field > :first-child {
+  color: var(--text-muted);
+  font-size: var(--text-m);
+  font-weight: 600;
+}
+
+.fieldRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  min-width: 0;
+}
+
+.formats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-s) var(--space-l);
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-s);
+  line-height: 1.5;
+}
+
+/* ── Text ────────────────────────────────────────────────────────────────── */
+
+/* The Write / Live switch sits in the top-left corner (it positions itself),
+   exactly as on the post canvas. */
+.canvas {
+  position: relative;
+  min-height: 420px;
+  padding: var(--space-8xl) var(--space-2xl) var(--space-4xl);
+  border-radius: var(--card-radius);
+  background: var(--bg-surface-2);
+}
+
+/* Live: the ground an inbox gives an email, in both admin themes. */
+.canvas[data-mode="live"] {
+  background: var(--email-preview-surface);
+}
+
+.canvasTools,
+.designActions {
+  position: absolute;
+  top: var(--space-3xs);
+  right: var(--space-3xs);
+  z-index: 24;
+  display: flex;
+  gap: var(--space-4xs);
+  padding: var(--space-4xs);
+  border-radius: var(--panel-radius);
+  background: var(--bg-body);
+  box-shadow: 0 6px 18px var(--scrim-30);
+}
+
+.writeStage {
+  max-width: 680px;
+  margin: 0 auto;
+  color: var(--text-bright);
+}
+
+.emailStage {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+/* The email as it is laid out when sent. The editor reads its colours and
+   sizes from tokens, so the card restates them with the email's own. */
+.emailCard {
+  --text: var(--email-preview-text);
+  --text-muted: var(--email-preview-muted);
+  --text-subtle: var(--email-preview-muted);
+  --text-xl: 16px;
+  --text-m: 14px;
+  --text-2xl: 18px;
+  --text-4xl: 21px;
+  --text-5xl: 25px;
+  --border: var(--email-preview-rule);
+  --bg-surface-3: var(--email-preview-surface);
+  padding: var(--space-5xl);
+  background: var(--email-preview-card);
+  color: var(--email-preview-text);
+}
+
+.emailCard a {
+  color: var(--email-preview-link);
+}
+
+.emailFooter {
+  padding: var(--space-xl) var(--space-5xl) 0;
+  color: var(--email-preview-muted);
+  font-size: var(--text-s);
+  line-height: 1.5;
+}
+
+.emailFooter p {
+  margin: 0 0 var(--space-3xs);
+}
+
+/* ── Design ──────────────────────────────────────────────────────────────── */
+.designTile {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--card-radius);
+  background: var(--email-preview-surface);
+}
+
+.designFrame {
+  display: block;
+  width: 100%;
+  height: min(68vh, 680px);
+  border: 0;
+}
+
+.starters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+  gap: var(--space-px);
+}
+
+.starters .starter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  justify-content: stretch;
+  gap: var(--space-l);
+  width: 100%;
+  height: auto;
+  padding: var(--space-l);
+  border-radius: var(--card-radius);
+  background: var(--bg-surface-2);
+  text-align: start;
+  white-space: normal;
+}
+
+.starters .starter:hover {
+  background: var(--bg-surface-3);
+}
+
+/* The owner's own designs, above the ready-made ones. */
+.starterGroup { display: grid; gap: var(--space-px); }
+
+.starterGroup h3 {
+  margin: 0;
+  padding: var(--space-2xl) var(--space-l) var(--space-s);
+  color: var(--text-muted);
+  font-size: var(--text-s);
+  font-weight: 600;
+}
+
+.savedStarter { position: relative; display: grid; }
+
+.deleteStarter {
+  position: absolute;
+  top: var(--space-xl);
+  right: var(--space-xl);
+}
+
+.nameForm { display: grid; gap: var(--space-l); }
+.nameForm label { color: var(--text-muted); font-size: var(--text-s); }
+.nameForm button { justify-self: end; }
+
+/* A 640px email at a third of its size. */
+.starterSheet {
+  position: relative;
+  display: block;
+  height: 220px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--email-preview-surface);
+}
+
+.starterSheet iframe {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 640px;
+  height: 660px;
+  border: 0;
+  pointer-events: none;
+  transform: translateX(-50%) scale(0.34);
+  transform-origin: top center;
+}
+
+.starterText {
+  display: grid;
+  gap: var(--space-4xs);
+  color: var(--text-muted);
+  font-size: var(--text-s);
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.starterText strong {
+  color: var(--text-bright);
+  font-size: var(--text-m);
+  font-weight: 600;
+}
+
+/* ── What to look at ─────────────────────────────────────────────────────── */
+.issues {
+  display: grid;
+  gap: var(--space-s);
+  margin: 0;
+  padding: var(--space-2xl) var(--space-4xl);
+  border-radius: var(--card-radius);
+  background: var(--bg-surface-2);
+  color: var(--text);
+  font-size: var(--text-s);
+  line-height: 1.5;
+  list-style: none;
+}
+
+.issues li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-s);
+}
+
+.issues svg {
+  margin-top: 0.2em;
+  color: var(--warning-text);
+}
+
+.issues li[data-level="error"] svg {
+  color: var(--danger-text);
+}
+
+/* ── Preview and test ────────────────────────────────────────────────────── */
+.testDialog {
+  display: grid;
+  gap: var(--space-l);
+}
+
+.testForm {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-l);
+}
+
+.testForm label {
+  color: var(--text-muted);
+  font-size: var(--text-s);
+}
+
+@media (max-width: 560px) {
+  .field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-xs);
+  }
+
+  .testForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

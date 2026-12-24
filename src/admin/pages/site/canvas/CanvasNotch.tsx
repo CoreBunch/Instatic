@@ -148,7 +148,7 @@ interface FavoriteMenuState {
 
 function FavoriteNotchActions() {
   const insertModule = useInsertModule();
-  const { favorites, setFavorites, toggleFavorite } = useModuleInserterPreference();
+  const { favorites, customisable, setFavorites, toggleFavorite } = useModuleInserterPreference();
   const insertionContext = useModuleInsertionContext();
   const visualComponents = useEditorStore((s) => s.site?.visualComponents ?? EMPTY_COMPONENTS);
   const savedLayouts = useEditorStore((s) => s.site?.layouts ?? EMPTY_SAVED_LAYOUTS);
@@ -216,6 +216,7 @@ function FavoriteNotchActions() {
         if (!action) return null;
         return renderActionButton(action, {
           onContextMenu: (event) => {
+            if (!customisable) return;
             event.preventDefault();
             setMenu({ x: event.clientX, y: event.clientY, item });
           },

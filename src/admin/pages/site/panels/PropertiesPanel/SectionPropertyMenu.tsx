@@ -3,6 +3,7 @@ import type { CSSPropertyBag } from '@core/page-tree'
 import { Button } from '@ui/components/Button'
 import { ContextMenu, ContextMenuItem } from '@ui/components/ContextMenu'
 import { PlusIcon } from 'pixel-art-icons/icons/plus'
+import { useStartingStyles } from './startingStyles'
 import { cssPropertyLabel, getCSSPropertyDefaultValue } from './cssControlTypes'
 import { EFFECT_KINDS, EFFECT_LABELS, NEW_BLUR, NEW_SHADOW, changeShadow, readBlur, writeBlur } from './effectsModel'
 import { hasStyleValue } from './styleValueUtils'
@@ -17,6 +18,7 @@ interface SectionPropertyMenuProps {
 
 export function SectionPropertyMenu({ sectionTitle, properties, currentStyles, storedStyles, onAdd }: SectionPropertyMenuProps) {
   const [open, setOpen] = useState(false)
+  const { values: startingValues } = useStartingStyles()
   const trigger = useRef<HTMLButtonElement>(null)
   const available = properties.filter((prop) => !hasStyleValue(storedStyles[prop]))
   const label = `Add ${sectionTitle.toLowerCase()} property`
@@ -63,7 +65,7 @@ export function SectionPropertyMenu({ sectionTitle, properties, currentStyles, s
           {available.map((prop) => (
             <ContextMenuItem key={prop} onClick={() => {
               const inherited = currentStyles[prop]
-              onAdd(prop, hasStyleValue(inherited) ? inherited : getCSSPropertyDefaultValue(prop))
+              onAdd(prop, hasStyleValue(inherited) ? inherited : (startingValues[prop] ?? getCSSPropertyDefaultValue(prop)))
               setOpen(false)
             }}>
               {cssPropertyLabel(prop)}

@@ -9,6 +9,7 @@ import { TextAlignCenterIcon } from 'pixel-art-icons/icons/text-align-center'
 import { TextAlignJustifyIcon } from 'pixel-art-icons/icons/text-align-justify'
 import { LabeledControl } from './LayoutSection/LabeledControl'
 import { hasStyleValue } from './styleValueUtils'
+import { useStartingStyles } from './startingStyles'
 import styles from './StyleRuleComposer.module.css'
 
 interface MetricsProps {
@@ -21,19 +22,20 @@ interface MetricsProps {
 
 export function TypographyMetrics({ stored, current, onChange, onPreview, onClearPreview }: MetricsProps) {
   const tokens = useTypographyTokens()
+  const { values: starting } = useStartingStyles()
   return (
     <LabeledControl label="Size" isSet={hasStyleValue(stored.fontSize) || hasStyleValue(stored.lineHeight)}>
       <div className={styles.metricPair}>
         <div data-testid="css-property-row-fontSize">
           <TokenAwareInput adjustable minimum={0} aria-label="Font size" value={stored.fontSize == null ? undefined : String(stored.fontSize)}
-            placeholder={String(current.fontSize ?? '16px')} tokens={tokens}
+            placeholder={String(current.fontSize ?? starting.fontSize ?? '16px')} tokens={tokens}
             onCommit={(value) => onChange('fontSize', value)}
             onPreview={(value) => onPreview('fontSize', value)} onClearPreview={onClearPreview} />
         </div>
         <div data-testid="css-property-row-lineHeight">
           <NumericStyleInput onScrubPreview={(value) => onPreview('lineHeight', value)} onClearPreview={onClearPreview}
             increment={0.1} min={0} onAdjust={(value) => onChange('lineHeight', value)} fieldSize="sm" aria-label="Line height" unit="lh"
-            value={String(stored.lineHeight ?? '')} placeholder={String(current.lineHeight ?? '1.5')}
+            value={String(stored.lineHeight ?? '')} placeholder={String(current.lineHeight ?? starting.lineHeight ?? '1.5')}
             onChange={(event) => onChange('lineHeight', event.target.value || undefined)} />
         </div>
       </div>

@@ -28,6 +28,7 @@ import {
   ContextMenuSubmenu,
 } from '@ui/components/ContextMenu'
 import { useEditorStore, selectActiveCanvasPage } from '@site/store/store'
+import { selectCanPaste } from '@site/store/slices/clipboardSlice'
 import { useInsertModule } from '@site/hooks/useInsertModule'
 import { ModulePicker } from '@site/module-picker'
 import type { AnyModuleDefinition } from '@core/module-engine'
@@ -57,7 +58,7 @@ export function TreeBackgroundContextMenu({
 
   // Reactive boolean for the conditional Paste item — re-renders whenever
   // the clipboard entry transitions between null and non-null.
-  const canPaste = useEditorStore((s) => s.clipboardEntry !== null)
+  const canPaste = useEditorStore(selectCanPaste)
 
   useEffect(() => {
     firstItemRef.current?.focus()

@@ -50,6 +50,15 @@
     opacity: 0.5;
 }
 
+.barCell {
+    display: flex;
+    align-items: end;
+    height: 100%;
+}
+
+.barCell > span { flex: 1; }
+.barCell:hover > span { filter: brightness(1.25); }
+
 .bars span.barActive {
     opacity: 1;
 }

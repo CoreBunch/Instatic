@@ -23,6 +23,7 @@ await import('./richtextSanitizer')
 const { handleServerRequest } = await import('./router')
 const { activateInstalledServerPlugins } = await import('./plugins/runtime')
 const { startMailQueue, stopMailQueue } = await import('./mail/delivery')
+const { startCampaigns, stopCampaigns } = await import('./mail/campaigns/scheduler')
 const { flushBackgroundMail } = await import('./mail/background')
 const { mediaStorageRegistry } = await import('@core/plugins/mediaStorageRegistry')
 const { createCollabRelay } = await import('./collab/relay')
@@ -73,6 +74,7 @@ await activateInstalledServerPlugins(db, config.uploadsDir)
 // Outgoing email: start the queue worker, which first sends whatever a
 // previous process accepted but had not delivered.
 startMailQueue(db)
+startCampaigns(db)
 // An owner's edit of an email template that can no longer be sent as written
 // (the built-in wording is sent in its place) is named once at start.
 void import('./mail/templates')
@@ -262,6 +264,7 @@ async function shutdown(signal: string, exitCode = 0): Promise<void> {
   // Emails a request handed over a moment ago reach the queue first; then
   // the one being sent finishes. The rest waits in the queue.
   await flushBackgroundMail()
+  await stopCampaigns()
   await stopMailQueue()
   server.stop()
   process.exit(exitCode)

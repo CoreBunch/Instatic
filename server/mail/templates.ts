@@ -10,12 +10,15 @@ import '../richtextSanitizer'
 import {
   getMailTemplateDefinition,
   listMailTemplateDefinitions,
-  renderMailTemplate,
+  parseMailDesign,
+  renderMailContent,
   sampleMailVariables,
+  type MailContent,
+  type MailDesign,
   type MailTemplate,
   type MailTemplateDefinition,
-  type MailTemplateInput,
 } from '@core/mail'
+import { getErrorMessage } from '@core/utils/errorMessage'
 import { nowIso } from '@core/utils/isoDate'
 import { configuredPublicOrigin } from '../auth/security'
 import { MAIN_SCOPE } from '../branches/scope'
@@ -25,6 +28,23 @@ interface TemplateRow {
   template_key: string
   subject: string
   body_markdown: string
+  format: string
+  preheader: string
+  design_json: unknown
+}
+
+/** A template whose design was read and checked. */
+export type StoredMailTemplate = Omit<MailTemplate, 'design'> & { design: MailDesign | null }
+
+/** An unreadable design is no design: the email falls back to its text. */
+function readDesign(raw: unknown): MailDesign | null {
+  if (raw === null || raw === undefined) return null
+  try {
+    return parseMailDesign(raw)
+  } catch (err) {
+    console.error('[mail] a stored template design could not be read:', getErrorMessage(err, 'unknown error'))
+    return null
+  }
 }
 
 /** The values every template can use: the site's name and address. */
@@ -46,7 +66,16 @@ function toTemplate(
   row: TemplateRow | undefined,
   site: Record<string, string>,
   sendingEnabled: boolean,
-): MailTemplate {
+): StoredMailTemplate {
+  const design = readDesign(row?.design_json)
+  const format = row?.format === 'design' && design ? 'design' : 'text'
+  const wording = {
+    format,
+    subject: row?.subject ?? definition.defaultSubject,
+    preheader: row?.preheader ?? '',
+    body: row?.body_markdown ?? definition.defaultBody,
+    design,
+  } as const
   return {
     key: definition.key,
     label: definition.label,
@@ -55,13 +84,10 @@ function toTemplate(
     variables: definition.variables.map((variable) =>
       variable.name in site ? { ...variable, sample: site[variable.name] } : variable,
     ),
-    subject: row?.subject ?? definition.defaultSubject,
-    body: row?.body_markdown ?? definition.defaultBody,
+    ...wording,
     sendingEnabled,
     customised: row !== undefined,
-    wordingProblem: row
-      ? mailWordingProblem(definition, { subject: row.subject, body: row.body_markdown })
-      : null,
+    wordingProblem: row ? mailWordingProblem(definition, wording) : null,
   }
 }
 
@@ -73,13 +99,16 @@ function toTemplate(
  */
 export function mailWordingProblem(
   definition: MailTemplateDefinition,
-  wording: { subject: string; body: string },
+  wording: MailContent,
 ): string | null {
-  const rendered = renderMailTemplate(
-    { key: definition.key, variables: definition.variables, ...wording },
-    { 'site.name': 'Site', 'site.url': 'https://example.com', ...sampleMailVariables(definition.variables) },
-  )
-  return describeWordingProblem(rendered)
+  const rendered = renderMailContent(wording, {
+    key: definition.key,
+    variables: definition.variables,
+    values: { 'site.name': 'Site', 'site.url': 'https://example.com', ...sampleMailVariables(definition.variables) },
+    marketing: false,
+  })
+  const design = wording.format === 'design' ? rendered.issues.find((issue) => issue.level === 'error') : undefined
+  return describeWordingProblem(rendered) ?? design?.message ?? null
 }
 
 /** What is wrong with a rendered wording, in a sentence for the owner, or null when nothing is. */
@@ -102,8 +131,8 @@ export async function listUnusableTemplateEdits(db: DbClient): Promise<Array<{ k
   )
 }
 
-export async function listMailTemplates(db: DbClient): Promise<MailTemplate[]> {
-  const { rows } = await db<TemplateRow>`select template_key, subject, body_markdown from mail_templates`
+export async function listMailTemplates(db: DbClient): Promise<StoredMailTemplate[]> {
+  const { rows } = await db<TemplateRow>`select template_key, subject, body_markdown, format, preheader, design_json from mail_templates`
   const disabled = await db<{ template_key: string }>`select template_key from disabled_mail_templates`
   const disabledKeys = new Set(disabled.rows.map((row) => row.template_key))
   const byKey = new Map(rows.map((row) => [row.template_key, row]))
@@ -112,11 +141,11 @@ export async function listMailTemplates(db: DbClient): Promise<MailTemplate[]> {
 }
 
 /** A template by key, with the owner's edits applied. Null for a key not in the catalogue. */
-export async function getMailTemplate(db: DbClient, key: string): Promise<MailTemplate | null> {
+export async function getMailTemplate(db: DbClient, key: string): Promise<StoredMailTemplate | null> {
   const definition = getMailTemplateDefinition(key)
   if (!definition) return null
   const { rows } = await db<TemplateRow>`
-    select template_key, subject, body_markdown from mail_templates where template_key = ${key}
+    select template_key, subject, body_markdown, format, preheader, design_json from mail_templates where template_key = ${key}
   `
   const disabled = await db`select template_key from disabled_mail_templates where template_key = ${key}`
   return toTemplate(definition, rows[0], await siteMailVariables(db), disabled.rows.length === 0)
@@ -125,15 +154,18 @@ export async function getMailTemplate(db: DbClient, key: string): Promise<MailTe
 export async function saveMailTemplate(
   db: DbClient,
   key: string,
-  input: MailTemplateInput,
+  input: MailContent,
   actorUserId: string,
 ): Promise<void> {
   await db`
-    insert into mail_templates (template_key, subject, body_markdown, updated_by_user_id, updated_at)
-    values (${key}, ${input.subject.trim()}, ${input.body}, ${actorUserId}, ${nowIso()})
+    insert into mail_templates (template_key, subject, body_markdown, format, preheader, design_json, updated_by_user_id, updated_at)
+    values (${key}, ${input.subject.trim()}, ${input.body}, ${input.format}, ${input.preheader.trim()}, ${input.design}, ${actorUserId}, ${nowIso()})
     on conflict (template_key) do update set
       subject = excluded.subject,
       body_markdown = excluded.body_markdown,
+      format = excluded.format,
+      preheader = excluded.preheader,
+      design_json = excluded.design_json,
       updated_by_user_id = excluded.updated_by_user_id,
       updated_at = excluded.updated_at
   `

@@ -1,4 +1,4 @@
-import type { AnyModuleDefinition } from '@core/module-engine'
+import type { AnyModuleDefinition, EditorSurface } from '@core/module-engine'
 import type { SavedLayout } from '@core/layouts'
 import {
   DEFAULT_MODULE_INSERTER_PREFERENCE,
@@ -26,6 +26,8 @@ export interface RegistryModuleForInserter {
   name: string
   category: string
   description?: string
+  surfaces?: readonly EditorSurface[]
+  insertable?: boolean
 }
 
 interface BaseInserterItem {
@@ -86,6 +88,11 @@ const HIDDEN_MODULE_IDS = new Set([
 export const DEFAULT_MODULE_INSERTER_FAVORITES =
   DEFAULT_MODULE_INSERTER_PREFERENCE.favorites
 
+/** The quick inserts of the email builder. The saved favorites are the user's for pages. */
+export const EMAIL_INSERTER_FAVORITES: ModuleInserterItemRef[] = [
+  'email.section', 'email.columns', 'email.heading', 'email.text', 'email.image', 'email.button',
+].map((id) => ({ kind: 'module', id }))
+
 export function moduleAccentForCategory(category: string): ModuleInserterAccent {
   if (category === 'Forms') return 'mint'
   if (category === 'Media') return 'sky'
@@ -99,6 +106,8 @@ export function moduleAccentForCategory(category: string): ModuleInserterAccent 
  * (hidden / disabled-with-reason / insertable).
  */
 export interface ModuleInsertionContext {
+  /** Pages and emails each have their own modules. */
+  surface: EditorSurface
   /** The active document is a Visual Component definition tree. */
   isVCMode: boolean
   /** The open VC's id in VC mode; null in page mode. Feeds cycle checks. */
@@ -130,7 +139,8 @@ export function moduleAvailability(
   mod: RegistryModuleForInserter,
   context: ModuleInsertionContext,
 ): ModuleAvailability {
-  if (HIDDEN_MODULE_IDS.has(mod.id)) return { kind: 'hidden' }
+  if (HIDDEN_MODULE_IDS.has(mod.id) || mod.insertable === false) return { kind: 'hidden' }
+  if (!(mod.surfaces ?? ['site']).includes(context.surface)) return { kind: 'hidden' }
   if (mod.id === 'base.slot-outlet' && !context.isVCMode) return { kind: 'hidden' }
   if (mod.id === 'base.outlet') {
     if (context.isVCMode) {

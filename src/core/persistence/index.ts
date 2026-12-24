@@ -88,7 +88,9 @@ export {
   listCmsMembers,
   revokeCmsMemberTag,
   saveCmsMemberSettings,
+  allowCmsMemberEmails,
   signOutCmsMember,
+  stopCmsMemberEmails,
   suspendCmsMember,
   unsuspendCmsMember,
   type CmsMemberListQuery,
@@ -162,3 +164,4 @@ export {
   testCmsMailTemplate,
   type CmsMailActivityQuery,
 } from './cmsMail'
+export * from './cmsMailCampaigns'

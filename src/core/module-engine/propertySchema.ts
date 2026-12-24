@@ -44,7 +44,7 @@ const TextControlNormalizeSchema = Type.Literal('identifier')
  *   columns). Treated as structural and gated behind `site.structure.edit`.
  *
  * When omitted, the category is inferred from the control `type`:
- *   text / textarea / richtext / url / image / media → 'content'
+ *   text / textarea / richtext / markdown / url / image / media → 'content'
  *   everything else → 'layout'
  *
  * Module authors should override the default when the heuristic is wrong
@@ -163,6 +163,10 @@ export const PropertyControlSchema = Type.Recursive((Self) => Type.Union([
     { additionalProperties: false },
   ),
   Type.Object(
+    { ...PropertyControlBaseSchema, type: Type.Literal('markdown') },
+    { additionalProperties: false },
+  ),
+  Type.Object(
     { ...PropertyControlBaseSchema, type: Type.Literal('svg') },
     { additionalProperties: false },
   ),
@@ -208,6 +212,7 @@ const CONTENT_CONTROL_TYPES: ReadonlySet<PropertyControl['type']> = new Set([
   'text',
   'textarea',
   'richtext',
+  'markdown',
   'svg',
   'url',
   'image',

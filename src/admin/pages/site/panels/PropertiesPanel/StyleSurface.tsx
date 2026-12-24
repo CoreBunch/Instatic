@@ -36,13 +36,14 @@ import { ClassPropertyRow } from './ClassPropertyRow'
 import { StyleCategoryRail, MODULE_CATEGORY_ID } from './StyleCategoryRail'
 import { useScrollSpy } from './useScrollSpy'
 import {
-  CLASS_STYLE_SECTIONS,
+  orderedStyleSections,
   getCSSPropertyDefaultValue,
   getClassStyleSectionSetCounts,
 } from './cssControlTypes'
 import { useEditorPreference } from '@site/preferences/editorPreferences'
 import { useEditorPermissions } from '@site/editorPermissionsContext'
 import { EmptyState } from '@ui/components/EmptyState'
+import { StartingStylesContext, useStartingStylesOf } from './startingStyles'
 import styles from './StyleSurface.module.css'
 import sectionStyles from '@ui/components/Section/Section.module.css'
 
@@ -90,6 +91,7 @@ export function StyleSurface({
   // The section list scrolls independently of the category navigation.
   const scrollRef = useRef<HTMLDivElement>(null)
   const [styleQuery, setStyleQuery] = useState('')
+  const startingStyles = useStartingStylesOf(nodeId)
 
   // Active section + click-to-scroll behaviour (shared with SelectorInspector).
   const { activeId: activeAnchorId, scrollTo: handleSectionClick } = useScrollSpy(scrollRef, {
@@ -211,6 +213,7 @@ export function StyleSurface({
   const ModuleIcon = definition?.icon
 
   return (
+    <StartingStylesContext value={startingStyles}>
     <div className={styles.surface}>
       <div className={styles.railSticky}>
         <StyleCategoryRail
@@ -262,6 +265,7 @@ export function StyleSurface({
         </div>
       )}
     </div>
+    </StartingStylesContext>
   )
 }
 
@@ -276,9 +280,9 @@ interface LockedStylePreviewProps {
   onStyleInline?: () => void
 }
 
-const TEASER_SECTION = CLASS_STYLE_SECTIONS.find((s) => s.id === 'layout')!
-
 function LockedStylePreview({ onFocusClassPicker, onStyleInline }: LockedStylePreviewProps) {
+  const isEmail = useEditorStore((s) => s.editorSurface === 'email')
+  const teaser = orderedStyleSections(false, isEmail ? 'email' : 'site').find((s) => s.id === (isEmail ? 'typography' : 'layout'))!
   const noopChange = () => {}
   const noopRemove = () => {}
 
@@ -287,7 +291,7 @@ function LockedStylePreview({ onFocusClassPicker, onStyleInline }: LockedStylePr
       {/* Teaser wrapper: capped height with gradient fade */}
       <div className={styles.lockedPreviewTeaserWrapper} aria-hidden="true">
         <div className={styles.lockedPreviewTeaser}>
-          {TEASER_SECTION.properties.map((prop) => (
+          {teaser.properties.map((prop) => (
             <ClassPropertyRow
               key={String(prop)}
               property={prop}

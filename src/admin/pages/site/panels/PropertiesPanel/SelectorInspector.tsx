@@ -20,12 +20,10 @@ import { StyleCategoryRail } from './StyleCategoryRail'
 import { GeneratedUtilityLockedState } from './StyleSurface'
 import { useScrollSpy } from './useScrollSpy'
 import {
-  CLASS_STYLE_SECTIONS,
+  orderedStyleSections,
   getClassStyleSectionSetCounts,
 } from './cssControlTypes'
 import styles from './PropertiesPanel.module.css'
-
-const FIRST_STYLE_SECTION_ID = CLASS_STYLE_SECTIONS[0].id
 
 interface SelectorInspectorProps {
   cls: StyleRule
@@ -35,12 +33,13 @@ export function SelectorInspector({ cls }: SelectorInspectorProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [styleQuery, setStyleQuery] = useState('')
   const clearStyleQuery = () => setStyleQuery('')
+  const surface = useEditorStore((s) => s.editorSurface)
   const contextId = useEditorStore(selectStyleContextId)
   const selectorLabel = styleRuleSelector(cls)
 
   // Active section + click-to-scroll behaviour (shared with StyleSurface).
   const { activeId: activeAnchorId, scrollTo: handleSectionClick } = useScrollSpy(scrollRef, {
-    initialId: FIRST_STYLE_SECTION_ID,
+    initialId: orderedStyleSections(false, surface)[0].id,
   })
 
   if (isGeneratedClassLocked(cls)) {

@@ -7,9 +7,10 @@ import { useId, useState, type ReactNode, type FormEvent } from 'react'
 import { ChevronDownIcon } from 'pixel-art-icons/icons/chevron-down'
 import { ChevronRightIcon } from 'pixel-art-icons/icons/chevron-right'
 import { TrashSolidIcon } from 'pixel-art-icons/icons/trash-solid'
+import { MemberTagsInput, tagSuggestions } from '@admin/shared/AccessRuleEditor'
 import directory from '@admin/shared/Directory/Directory.module.css'
 import ld from '@admin/shared/ListDetail/ListDetail.module.css'
-import { isGrantableMemberTag, type MemberConnectedApp, type MemberDetail, type MemberTagGrant } from '@core/members'
+import type { MemberConnectedApp, MemberDetail, MemberTagGrant } from '@core/members'
 import { formatRelativeTimeAgo } from '@core/utils/relativeTime'
 import { Button } from '@ui/components/Button'
 import { Input } from '@ui/components/Input'
@@ -22,6 +23,8 @@ export interface MemberActions {
   suspend: () => void
   restore: () => void
   signOut: () => void
+  stopEmails: () => void
+  allowEmails: () => void
   downloadData: () => void
   remove: () => void
   resendInvitation: () => void
@@ -36,6 +39,7 @@ export function MemberDetailPanel({
   mailAvailable,
   inviteBlocked,
   busy,
+  tags,
   actions,
 }: {
   detail: MemberDetail
@@ -45,6 +49,8 @@ export function MemberDetailPanel({
   /** Why an invitation cannot be made right now (no invitation page, no public address), if it cannot. */
   inviteBlocked: string | undefined
   busy: boolean
+  /** Tags members have, to choose from. */
+  tags: ReadonlyArray<{ tag: string; count: number }>
   actions: MemberActions
 }) {
   const [addingTag, setAddingTag] = useState(false)
@@ -119,7 +125,7 @@ export function MemberDetailPanel({
             ))}
           </ul>
         )}
-        {canManage && addingTag && <AddTagForm busy={busy} onAdd={actions.grantTag} />}
+        {canManage && addingTag && <AddTagForm busy={busy} tags={tags} onAdd={actions.grantTag} />}
       </section>
 
       <section className={directory.section} aria-label="Account">
@@ -136,6 +142,10 @@ export function MemberDetailPanel({
           <div>
             <dt>Email address</dt>
             <dd>{detail.emailVerified ? 'Confirmed' : 'Not confirmed yet'}</dd>
+          </div>
+          <div>
+            <dt>Broadcasts</dt>
+            <dd>{broadcastsText(detail.email)}</dd>
           </div>
           {profileEntries.map(([key, value]) => (
             <div key={key}>
@@ -223,6 +233,8 @@ export function MemberDetailPanel({
             tooltip={detail.sessions.length === 0 ? 'Not signed in anywhere' : undefined} onClick={actions.signOut}>
             Sign out everywhere
           </Button>
+          {detail.email.suppressed && <Button variant="secondary" size="md" disabled={busy} onClick={actions.allowEmails}>Write to them again</Button>}
+          {detail.email.preference?.status === 'subscribed' && <Button variant="ghost" size="md" disabled={busy} onClick={actions.stopEmails}>Unsubscribe</Button>}
           {member.status === 'suspended' ? (
             <Button variant="ghost" size="md" disabled={busy} onClick={actions.restore}>Restore access</Button>
           ) : (
@@ -235,6 +247,13 @@ export function MemberDetailPanel({
       )}
     </>
   )
+}
+
+/** Whether broadcasts reach a member, and since when. */
+function broadcastsText({ preference, suppressed }: MemberDetail['email']): string {
+  if (suppressed) return 'Stopped: their address bounced or they reported spam'
+  if (!preference) return 'Never asked'
+  return `${preference.status === 'subscribed' ? 'Subscribed' : 'Unsubscribed'}, ${formatDate(preference.changedAt)}`
 }
 
 function DetailSection({ title, count, children }: { title: string; count: number; children: ReactNode }) {
@@ -268,40 +287,28 @@ function deviceLabel(userAgent: string | null): string {
   return system ? `${browser} on ${system}` : browser
 }
 
-function AddTagForm({ busy, onAdd }: { busy: boolean; onAdd: (tag: string, expiresAt: string | null) => void }) {
+function AddTagForm({ busy, tags, onAdd }: { busy: boolean; tags: ReadonlyArray<{ tag: string; count: number }>; onAdd: (tag: string, expiresAt: string | null) => void }) {
   const [tag, setTag] = useState('')
   const [until, setUntil] = useState('')
-  const tagId = useId()
   const untilId = useId()
-  const normalized = tag.trim().toLowerCase().replace(/\s+/g, '-')
-  const tagOk = isGrantableMemberTag(normalized)
   const today = new Date().toISOString().slice(0, 10)
   const untilOk = until === '' || until > today
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    if (!tagOk || !untilOk || busy) return
+    if (tag === '' || !untilOk || busy) return
     // A date means "through the end of that day", in the administrator's own time zone.
-    onAdd(normalized, until === '' ? null : new Date(`${until}T23:59:59`).toISOString())
+    onAdd(tag, until === '' ? null : new Date(`${until}T23:59:59`).toISOString())
     setTag('')
     setUntil('')
   }
 
   return (
     <form className={styles.addTag} onSubmit={handleSubmit}>
-      <label htmlFor={tagId}>
+      <div>
         Add a tag
-        <Input
-          id={tagId}
-          fieldSize="sm"
-          value={tag}
-          onChange={(event) => setTag(event.target.value)}
-          placeholder="pro"
-          invalid={tag !== '' && !tagOk}
-          autoCapitalize="none"
-          spellCheck={false}
-        />
-      </label>
+        <MemberTagsInput value={tag ? [tag] : []} onChange={(next) => setTag(next[0] ?? '')} maxTags={1} ariaLabel="Add a tag" suggestions={tagSuggestions(tags)} />
+      </div>
       <label htmlFor={untilId}>
         Until (optional)
         <Input
@@ -314,7 +321,7 @@ function AddTagForm({ busy, onAdd }: { busy: boolean; onAdd: (tag: string, expir
           onChange={(event) => setUntil(event.target.value)}
         />
       </label>
-      <Button type="submit" variant="secondary" size="sm" disabled={!tagOk || !untilOk} busy={busy}>Add</Button>
+      <Button type="submit" variant="secondary" size="sm" disabled={tag === '' || !untilOk} busy={busy}>Add</Button>
     </form>
   )
 }

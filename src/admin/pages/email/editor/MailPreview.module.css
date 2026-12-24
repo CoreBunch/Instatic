@@ -1,0 +1,73 @@
+.preview {
+  display: grid;
+  gap: var(--space-l);
+  min-width: 0;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+}
+
+.toggles {
+  display: flex;
+  gap: var(--space-3xs);
+}
+
+.window {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-px);
+  width: 100%;
+  height: min(64vh, 640px);
+  margin-inline: auto;
+  overflow: hidden;
+  border-radius: var(--panel-radius);
+  background: var(--border);
+}
+
+.window[data-view="phone"] {
+  width: min(100%, 375px);
+}
+
+.envelope {
+  display: grid;
+  gap: var(--space-4xs);
+  padding: var(--space-l) var(--space-2xl);
+  overflow-wrap: anywhere;
+  background: var(--bg-surface-3);
+  color: var(--text-muted);
+  font-size: var(--text-s);
+}
+
+.envelope strong {
+  color: var(--text-bright);
+  font-size: var(--text-m);
+  font-weight: 600;
+}
+
+.envelope small { font-size: inherit; }
+
+.frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--email-preview-surface);
+}
+
+.text {
+  margin: 0;
+  padding: var(--space-2xl);
+  overflow: auto;
+  background: var(--bg-surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-s);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

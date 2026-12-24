@@ -1,6 +1,6 @@
 import { useSyncExternalStore, type CSSProperties } from 'react'
 import { useEditorStore } from '@site/store/store'
-import type { LeftSidebarPanelId } from '@site/store/slices/uiSlice'
+import type { LeftSidebarPanelId } from '@site/store/slices/leftDock'
 import type { IconComponent } from 'pixel-art-icons/types'
 import { AiSettingsSolidIcon } from 'pixel-art-icons/icons/ai-settings-solid'
 import { DatabaseSolidIcon } from 'pixel-art-icons/icons/database-solid'
@@ -65,6 +65,8 @@ const PRIMARY_RAIL_ITEMS: PrimaryRailItem[] = [
   },
 ]
 
+const EMAIL_RAIL_IDS = new Set<LeftSidebarPanelId>(['explorer', 'selectors'])
+
 const GLOBAL_RAIL_ITEMS: PrimaryRailItem[] = [
   {
     id: 'agent',
@@ -75,7 +77,7 @@ const GLOBAL_RAIL_ITEMS: PrimaryRailItem[] = [
 ]
 
 interface PanelRailProps {
-  workspace?: 'site' | 'content' | 'media'
+  workspace?: 'site' | 'content' | 'media' | 'email'
   editable?: boolean
   canUseAiChat?: boolean
   railOnly?: boolean
@@ -114,12 +116,13 @@ export function PanelRail({
   // Subscribe to the plugin runtime so newly-registered panels appear in the
   // rail without a manual refresh. The runtime emits on every register/reset
   // — same channel toolbar buttons and commands already use.
-  const pluginPanels = useSyncExternalStore(
+  const registeredPanels = useSyncExternalStore(
     subscribePluginRuntime,
     getPluginPanelsSnapshot,
     () => SERVER_PLUGIN_PANELS_SNAPSHOT,
   )
 
+  const pluginPanels = workspace === 'email' ? SERVER_PLUGIN_PANELS_SNAPSHOT : registeredPanels
   const commands = useSyncExternalStore(subscribePluginRuntime, getDockCommands, () => NO_DOCK_COMMANDS)
   const dockCommands = editable && workspace === 'site' ? commands : NO_DOCK_COMMANDS
 
@@ -136,7 +139,9 @@ export function PanelRail({
   // only appear when the user can edit structure. The AI assistant follows
   // `ai.chat`, independent of editability.
   const READ_ONLY_RAIL_IDS = new Set<LeftSidebarPanelId>(['explorer'])
-  const visiblePrimaryItems = editable
+  const visiblePrimaryItems = workspace === 'email'
+    ? PRIMARY_RAIL_ITEMS.filter((item) => EMAIL_RAIL_IDS.has(item.id))
+    : editable
     ? PRIMARY_RAIL_ITEMS
     : PRIMARY_RAIL_ITEMS.filter((item) => READ_ONLY_RAIL_IDS.has(item.id))
   const visibleGlobalItems = canUseAiChat ? GLOBAL_RAIL_ITEMS : []

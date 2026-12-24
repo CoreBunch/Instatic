@@ -34,9 +34,13 @@ import {
   MailTestInputSchema,
   TEST_MAIL_TEMPLATE_KEY,
   getMailTemplateDefinition,
+  MailDesignError,
+  parseMailDesign,
   sampleMailVariables,
   type MailActivityPeriod,
   type MailActivityStatus,
+  type MailContent,
+  type MailContentInput,
   type MailOverview,
 } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
@@ -49,7 +53,8 @@ import {
   MailSecretUnreadableError,
   setMailConnectorSecret,
 } from '../../mail/connectors'
-import { setMailTemplateSending, wakeMailQueue } from '../../mail/delivery'
+import { wakeMailQueue } from '../../mail/delivery'
+import { setMailTemplateSending } from '../../mail/discard'
 import { getMailDefaults, saveMailDefaults } from '../../mail/defaults'
 import {
   buildTemplateMail,
@@ -88,14 +93,14 @@ async function readOverview(db: DbClient): Promise<MailOverview> {
 }
 
 /** Gate on `mail.manage`, and on step-up for the changes that repoint mail. */
-async function gate(req: Request, db: DbClient, stepUp: boolean): Promise<AuthUser | Response> {
+export async function gate(req: Request, db: DbClient, stepUp: boolean): Promise<AuthUser | Response> {
   const user = await requireCapability(req, db, 'mail.manage')
   if (user instanceof Response || !stepUp) return user
   return (await requireStepUp(req, db, user)) ?? user
 }
 
 /** A delivery failure as a response: a safe sentence for the ones we understand. */
-function deliveryFailure(err: unknown): Response {
+export function deliveryFailure(err: unknown): Response {
   if (
     err instanceof MailTemplateDisabledError ||
     err instanceof MailDeliveryError ||
@@ -106,6 +111,16 @@ function deliveryFailure(err: unknown): Response {
   }
   console.error('[mail]', getErrorMessage(err, 'Test email failed'))
   return jsonResponse({ error: 'The test email could not be sent.' }, { status: 500 })
+}
+
+/** A validated body as an email: its design is checked to be one the builder can open. */
+export function readMailContent(body: MailContentInput): MailContent | Response {
+  try {
+    return { ...body, design: body.design === null ? null : parseMailDesign(body.design) }
+  } catch (err) {
+    if (err instanceof MailDesignError) return badRequest(err.message)
+    throw err
+  }
 }
 
 // ─── Overview, connectors, defaults ────────────────────────────────────────
@@ -226,8 +241,10 @@ async function handleSaveTemplate(req: Request, db: DbClient, params: RouteParam
   const user = await gate(req, db, true)
   if (user instanceof Response) return user
   if (!getMailTemplateDefinition(params.key)) return notFound('Template')
-  const input = await readValidatedBody(req, MailTemplateInputSchema)
-  if (!input) return badRequest('A template needs a subject and a body')
+  const body = await readValidatedBody(req, MailTemplateInputSchema)
+  if (!body) return badRequest('A template needs a subject and a body')
+  const input = readMailContent(body)
+  if (input instanceof Response) return input
   const definition = getMailTemplateDefinition(params.key)
   // A wording that would send an email with a variable still in it is not saved.
   const problem = definition ? mailWordingProblem(definition, input) : null
@@ -298,7 +315,7 @@ async function handleTestTemplate(req: Request, db: DbClient, params: RouteParam
 
 // ─── Activity ──────────────────────────────────────────────────────────────
 
-const STATUSES: readonly MailActivityStatus[] = ['sent', 'failed', 'captured']
+const STATUSES: readonly MailActivityStatus[] = ['queued', 'sent', 'failed', 'captured']
 const PERIODS: readonly MailActivityPeriod[] = ['24h', '7d', '30d', 'all']
 
 async function handleActivity(req: Request, db: DbClient): Promise<Response> {

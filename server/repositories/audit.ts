@@ -68,6 +68,16 @@ const AuditActionSchema = Type.Union([
   Type.Literal('mail.defaults.update'),
   Type.Literal('mail.template.update'),
   Type.Literal('mail.template.reset'),
+  Type.Literal('mail.campaigns.settings'),
+  Type.Literal('mail.campaigns.test'),
+  Type.Literal('mail.broadcast.schedule'),
+  Type.Literal('mail.broadcast.pause'),
+  Type.Literal('mail.broadcast.resume'),
+  Type.Literal('mail.broadcast.stop'),
+  Type.Literal('mail.broadcast.delete'),
+  Type.Literal('mail.automation.activate'),
+  Type.Literal('mail.automation.pause'),
+  Type.Literal('mail.automation.delete'),
   // Site members — see docs/features/members.md.
   Type.Literal('member.invite'),
   // A plugin gave an address an account (`api.cms.members.ensure`); metadata names the plugin.
@@ -75,6 +85,8 @@ const AuditActionSchema = Type.Union([
   Type.Literal('member.suspend'),
   Type.Literal('member.unsuspend'),
   Type.Literal('member.signout'),
+  Type.Literal('member.email.stop'),
+  Type.Literal('member.email.allow'),
   // An administrator downloaded a member's data (GET /members/:id/export).
   Type.Literal('member.export'),
   Type.Literal('member.delete'),

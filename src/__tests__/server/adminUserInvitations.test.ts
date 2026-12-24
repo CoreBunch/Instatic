@@ -11,9 +11,15 @@ import { USER_INVITATION_MAIL_KEY, userInvitationAvailability } from '../../../s
 import { handleCmsRequest } from '../../../server/handlers/cms'
 import { createMailConnector } from '../../../server/mail/connectors'
 import { saveMailDefaults } from '../../../server/mail/defaults'
-import { drainMailQueue, queueTemplateMail, setMailTemplateSending } from '../../../server/mail/delivery'
+import { drainMailQueue, queueTemplateMail } from '../../../server/mail/delivery'
+import { setMailTemplateSending } from '../../../server/mail/discard'
 import { saveMailTemplate } from '../../../server/mail/templates'
 import { listAuditEvents } from '../../../server/repositories/audit'
+
+/** The wording an owner saves for a template, as plain text. */
+function textEdit(subject: string, body: string) {
+  return { format: 'text' as const, subject, preheader: '', body, design: null }
+}
 
 const IP = '203.0.113.91'
 
@@ -190,7 +196,7 @@ describe('admin user invitations', () => {
 
   it('queues a redeemable invitation only with a configured sender', async () => {
     await setUpEmail()
-    await saveMailTemplate(h.db, USER_INVITATION_MAIL_KEY, { subject: 'Invitation {link}', body: '[Accept]({link})' }, ownerId)
+    await saveMailTemplate(h.db, USER_INVITATION_MAIL_KEY, textEdit('Invitation {link}', '[Accept]({link})'), ownerId)
     const sent = await invite('email')
     expect(sent.status).toBe(201)
     expect(await sent.json()).toEqual({ queued: true })
@@ -209,7 +215,7 @@ describe('admin user invitations', () => {
 
   it('keeps every core link out of the activity log, whatever the subject says', async () => {
     await setUpEmail()
-    await saveMailTemplate(h.db, PASSWORD_RESET_MAIL_KEY, { subject: 'Reset {link}', body: '[Reset]({link})' }, ownerId)
+    await saveMailTemplate(h.db, PASSWORD_RESET_MAIL_KEY, textEdit('Reset {link}', '[Reset]({link})'), ownerId)
     const link = 'https://cms.example.com/admin/reset-password?token=secret-token-value'
     await queueTemplateMail(h.db, { key: PASSWORD_RESET_MAIL_KEY, to: email, variables: { link, 'user.email': email } })
     const outbox = await h.db<{ subject: string }>`select subject from mail_outbox where kind = ${PASSWORD_RESET_MAIL_KEY}`

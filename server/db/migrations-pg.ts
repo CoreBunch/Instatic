@@ -2037,4 +2037,186 @@ export const pgMigrations: Migration[] = [
       );
     `,
   },
+  {
+    // Broadcasts and automations: email a site sends to its members.
+    //
+    // `mail_templates` gains the canvas design an owner may build instead of
+    // writing Markdown (`format` = 'text' | 'design'). `campaigns_json` holds
+    // what only this kind of email needs: the postal address, its own sender,
+    // quiet hours, the site's time zone.
+    //
+    // `mail_deliveries` is one row per member per email, and is what makes a
+    // send survive a restart without mailing anyone twice: the two partial
+    // unique indexes allow one row per member for a broadcast, and one for
+    // each email step of an automation. A row's `send_at` is the member's own
+    // time when the timing is smart.
+    //
+    // `mail_preferences` is a member's answer about receiving such email, with
+    // where and in what words they gave it. No row means they were never
+    // asked. `mail_suppressions` holds addresses that bounced for good or
+    // complained, as a hash, so it outlives the member. `member_activity_hours`
+    // is at most one row per member per clock hour and is pruned: it is what
+    // smart timing learns from.
+    id: '054_email_broadcasts',
+    sql: `
+      alter table mail_templates add column if not exists format text not null default 'text';
+      alter table mail_templates add column if not exists preheader text not null default '';
+      alter table mail_templates add column if not exists design_json jsonb;
+
+      alter table mail_settings add column if not exists campaigns_json jsonb;
+
+      create table if not exists mail_broadcasts (
+        id text primary key,
+        name text not null,
+        status text not null default 'draft',
+        content_json jsonb not null,
+        audience_json jsonb not null,
+        timing_json jsonb not null,
+        revision integer not null default 1,
+        send_at timestamptz,
+        started_at timestamptz,
+        prepared_at timestamptz,
+        resumed_at timestamptz,
+        finished_at timestamptz,
+        last_error text,
+        created_by_user_id text references users(id) on delete set null,
+        created_at timestamptz not null,
+        updated_at timestamptz not null
+      );
+
+      create index if not exists mail_broadcasts_status_idx
+        on mail_broadcasts (status, send_at);
+
+      create table if not exists mail_automations (
+        id text primary key,
+        name text not null,
+        status text not null default 'draft',
+        trigger_json jsonb not null,
+        audience_json jsonb not null,
+        steps_json jsonb not null,
+        exit_tag text,
+        purpose text not null default 'marketing',
+        include_existing boolean not null default false,
+        revision integer not null default 1,
+        activated_at timestamptz,
+        last_error text,
+        created_by_user_id text references users(id) on delete set null,
+        created_at timestamptz not null,
+        updated_at timestamptz not null
+      );
+
+      create table if not exists mail_automation_runs (
+        id text primary key,
+        automation_id text not null references mail_automations(id) on delete cascade,
+        member_id text not null references members(id) on delete cascade,
+        status text not null default 'active',
+        step_id text,
+        next_at timestamptz not null,
+        exit_reason text,
+        created_at timestamptz not null,
+        updated_at timestamptz not null
+      );
+
+      create unique index if not exists mail_automation_runs_member_idx
+        on mail_automation_runs (automation_id, member_id);
+      create index if not exists mail_automation_runs_due_idx
+        on mail_automation_runs (status, next_at);
+
+      create table if not exists mail_deliveries (
+        id text primary key,
+        broadcast_id text references mail_broadcasts(id) on delete cascade,
+        automation_id text references mail_automations(id) on delete cascade,
+        step_id text,
+        member_id text not null references members(id) on delete cascade,
+        status text not null default 'pending',
+        reason text,
+        tier text not null default 'fixed',
+        send_at timestamptz not null,
+        sent_at timestamptz,
+        clicked_at timestamptz,
+        bounced_at timestamptz,
+        complained_at timestamptz,
+        unsubscribed_at timestamptz,
+        returned_at timestamptz,
+        provider_message_id text,
+        address_hash text,
+        created_at timestamptz not null
+      );
+
+      create unique index if not exists mail_deliveries_broadcast_member_idx
+        on mail_deliveries (broadcast_id, member_id) where broadcast_id is not null;
+      create unique index if not exists mail_deliveries_step_member_idx
+        on mail_deliveries (automation_id, step_id, member_id) where automation_id is not null;
+      create index if not exists mail_deliveries_due_idx
+        on mail_deliveries (status, send_at);
+      create index if not exists mail_deliveries_member_idx
+        on mail_deliveries (member_id, sent_at);
+      create index if not exists mail_deliveries_provider_idx
+        on mail_deliveries (provider_message_id) where provider_message_id is not null;
+
+      create table if not exists mail_designs (
+        id text primary key,
+        name text not null,
+        purpose text not null,
+        design_json jsonb not null,
+        created_by_user_id text references users(id) on delete set null,
+        created_at timestamptz not null
+      );
+
+      create table if not exists mail_links (
+        id text primary key,
+        owner_key text not null,
+        url text not null,
+        created_at timestamptz not null
+      );
+
+      create unique index if not exists mail_links_owner_url_idx
+        on mail_links (owner_key, url);
+
+      create table if not exists mail_link_clicks (
+        link_id text not null references mail_links(id) on delete cascade,
+        delivery_id text not null references mail_deliveries(id) on delete cascade,
+        clicked_at timestamptz not null,
+        primary key (link_id, delivery_id)
+      );
+
+      create index if not exists mail_link_clicks_delivery_idx
+        on mail_link_clicks (delivery_id);
+
+      create table if not exists mail_preferences (
+        member_id text primary key references members(id) on delete cascade,
+        status text not null,
+        source text not null,
+        wording text,
+        changed_at timestamptz not null
+      );
+
+      create table if not exists mail_suppressions (
+        address_hash text primary key,
+        member_id text references members(id) on delete set null,
+        reason text not null,
+        created_at timestamptz not null
+      );
+
+      create index if not exists mail_suppressions_member_idx
+        on mail_suppressions (member_id);
+
+      create table if not exists member_activity_hours (
+        member_id text not null references members(id) on delete cascade,
+        hour_at timestamptz not null,
+        weight real not null default 1,
+        primary key (member_id, hour_at)
+      );
+
+      create index if not exists member_activity_hours_at_idx
+        on member_activity_hours (hour_at);
+
+      -- Sign-ins already on record: smart timing knows something from the first day.
+      insert into member_activity_hours (member_id, hour_at, weight)
+      select distinct member_id, date_trunc('hour', created_at, 'UTC'), 1
+        from member_events
+       where kind in ('login', 'verified') and member_id in (select id from members where deleted_at is null)
+      on conflict do nothing;
+    `,
+  },
 ]

@@ -21,3 +21,4 @@ export {
   useParams,
   useInRouterContext,
 } from './routerHooks'
+export { askBeforeLeaving, useLeaveGuard } from './leaveGuard'

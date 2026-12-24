@@ -32,17 +32,19 @@
  *    handed to a provider again.
  *  - **Core mail first, new mail before retries.** See `claimNextDueMail`.
  */
-import { announceOutcome, type MailFailureReason } from './outcomes'
+import { announceOutcome } from './outcomes'
 import type { DbClient } from '../db/client'
 import { getMailTemplateDefinition } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
-import { CORE_MAIL_SOURCE, markMailSent, recordMail, updateMailProgress } from './activity'
+import { CAMPAIGN_MAIL_SOURCE, CORE_MAIL_SOURCE, hasMailSentSince, markMailSent, recordMail, updateMailProgress } from './activity'
 import { connectorPauseReason, pauseConnectorDelivery, takeConnectorProbe } from './connectors'
-import { pluginMailTemplateDefinitions } from '@core/plugins/manifestMail'
-import { getInstalledPlugin } from '../repositories/plugins'
 import { findMemberById } from '../members/repository'
+import { campaignRetryAt, returnUndeliverable } from './campaigns/compose'
+import { returnDelivery } from './campaigns/deliveries'
 import { getMailDefaults } from './defaults'
-import { releaseBacklogSlot, reserveBacklogSlot, reserveRecipientSlot } from './limits'
+import { settleCampaign } from './discard'
+import { prepareCampaign, prepareTemplate, type Attempt, type Returned, type Waiting } from './prepare'
+import { reserveBacklogSlot, reserveRecipientSlot } from './limits'
 import {
   backOffQueuedMail,
   claimExpiredMail,
@@ -55,7 +57,6 @@ import {
   enqueueMail,
   holdQueuedMail,
   listAcceptedMail,
-  listQueuedMailBy,
   markQueuedMailAccepted,
   QueuedMailUnreadableError,
   readQueuedVariables,
@@ -72,13 +73,9 @@ import {
   carryThroughConnector,
   MailNotConfiguredError,
   MailTemplateDisabledError,
-  MailTemplateInvalidError,
-  MailVariableMissingError,
   readyToSend,
-  type CarryOutcome,
   type SendDeps,
 } from './send'
-import type { MailRetry } from './smtpDriver'
 
 /** How often an idle worker looks for due retries, expired email and a lifted pause. */
 const TICK_INTERVAL_MS = 15_000
@@ -218,29 +215,6 @@ let pausedUntil = 0
 /** Set by `stopMailQueue`: the drain in progress finishes its email and returns. */
 let stopping = false
 
-type Attempt =
-  | { sent: true; outcome: Extract<CarryOutcome, { ok: true }>; note?: string }
-  | {
-      sent: false
-      /** The sentence for the activity log. */
-      message: string
-      retry: MailRetry
-      /** What the sender is told when this attempt is the email's last. */
-      reason: MailFailureReason
-      /** The connector to pause, when the failure was a connector's. */
-      connectorId?: string
-      outcome?: Extract<CarryOutcome, { ok: false }>
-    }
-
-/** Whether the plugin that queued `mail` is installed and its manifest still has the template. */
-async function senderStillDeclares(db: DbClient, mail: QueuedMail): Promise<boolean> {
-  const sender = await getInstalledPlugin(db, mail.source)
-  if (!sender) return false
-  // A manifest that cannot be read just now says nothing about the template.
-  if (sender.kind !== 'ok') return true
-  return pluginMailTemplateDefinitions(sender.plugin.manifest).some((definition) => definition.key === mail.kind)
-}
-
 /**
  * How long before the delivery margin the last try is due. The worker looks
  * every `TICK_INTERVAL_MS`, so the try must stay claimable for longer than
@@ -248,6 +222,9 @@ async function senderStillDeclares(db: DbClient, mail: QueuedMail): Promise<bool
  * found in and one of headroom for a drain that is busy with a slow send.
  */
 const LAST_TRY_LEAD_MS = 2 * TICK_INTERVAL_MS
+
+/** The last moment a try of `mail` is still of use. */
+const lastChanceOf = (mail: QueuedMail) => mail.deliverBefore - DELIVERY_MARGIN_MS - LAST_TRY_LEAD_MS
 
 /** How many emails one probe of a paused connector may try. */
 const PROBE_CANDIDATES = 3
@@ -258,7 +235,7 @@ function refusedForItsOwnReasons(attempt: Attempt): boolean {
 }
 
 /** Try one queued email once. */
-async function attemptQueuedMail(db: DbClient, mail: QueuedMail, deps: DrainDeps): Promise<Attempt> {
+async function attemptQueuedMail(db: DbClient, mail: QueuedMail, deps: DrainDeps): Promise<Attempt | Returned | Waiting> {
   let variables: Record<string, string>
   try {
     variables = await readQueuedVariables(mail)
@@ -287,57 +264,19 @@ async function attemptQueuedMail(db: DbClient, mail: QueuedMail, deps: DrainDeps
   if (!readyToSend(defaults)) {
     return { sent: false, message: new MailNotConfiguredError().message, retry: 'connector', reason: 'expired' }
   }
-  if (!getMailTemplateDefinition(mail.kind)) {
-    // A plugin's templates are in the catalogue only while it is enabled. If
-    // the plugin is still installed and still declares this template (it is
-    // disabled, being upgraded or restarting), the email waits for it. The
-    // template is gone for good only when the plugin is, or when an upgrade
-    // dropped it.
-    if (mail.source !== CORE_MAIL_SOURCE && (await senderStillDeclares(db, mail))) {
-      return {
-        sent: false,
-        message: 'Waiting: the plugin that sends this email is not active.',
-        retry: 'later',
-        reason: 'expired',
-      }
-    }
-    return {
-      sent: false,
-      message: 'The template of this email no longer exists: its plugin was removed or no longer declares it.',
-      retry: 'never',
-      reason: 'template_removed',
-    }
-  }
-  let rendered
-  try {
-    rendered = await buildTemplateMail(db, { key: mail.kind, to: mail.to, variables }, 'deliver')
-    assertSendable(rendered)
-  } catch (err) {
-    if (err instanceof MailTemplateDisabledError) {
-      return { sent: false, message: err.message, retry: 'never', reason: 'template_disabled' }
-    }
-    // The template no longer renders a sendable message. Another try would
-    // end the same way, and nothing is sent with a variable left in it.
-    return {
-      sent: false,
-      message: getErrorMessage(err, 'The email could not be prepared.'),
-      retry: 'never',
-      reason:
-        err instanceof MailTemplateInvalidError || err instanceof MailVariableMissingError
-          ? 'template_invalid'
-          : 'template_removed',
-    }
-  }
+  const prepared =
+    mail.source === CAMPAIGN_MAIL_SOURCE ? await prepareCampaign(db, mail, defaults, (deps.now ?? Date.now)(), lastChanceOf(mail)) : await prepareTemplate(db, mail, variables, defaults)
+  if (!('sender' in prepared)) return prepared
   const outcome = await carryThroughConnector(
     db,
     defaults.defaultConnectorId,
-    defaults,
-    rendered,
+    prepared.sender,
+    prepared.mail,
     deps.carrier,
     (deps.now ?? Date.now)(),
     !mail.suspect,
   )
-  if (outcome.ok) return { sent: true, outcome, note: rendered.note }
+  if (outcome.ok) return { sent: true, outcome, note: prepared.mail.note }
   return {
     sent: false,
     message: outcome.message,
@@ -356,14 +295,25 @@ type AfterAttempt = 'continue' | 'stop'
 async function settleQueuedMail(
   db: DbClient,
   mail: QueuedMail,
-  attempt: Attempt,
+  attempt: Attempt | Returned | Waiting,
   deps: DrainDeps,
 ): Promise<AfterAttempt> {
+  if ('returnTo' in attempt) {
+    await returnDelivery(db, { id: mail.id, outboxId: mail.outboxId, reference: attempt.returnTo })
+    return 'continue'
+  }
+  if ('waitUntil' in attempt) {
+    const nextAttemptAt = new Date(attempt.waitUntil).toISOString()
+    await rescheduleQueuedMail(db, mail.id, { attempts: mail.attempts, nextAttemptAt, error: mail.lastError })
+    await updateMailProgress(db, mail.outboxId, { status: 'queued', attempts: mail.attempts, nextAttemptAt })
+    return 'continue'
+  }
   const now = (deps.now ?? Date.now)()
   if (attempt.sent) {
     // First, and on its own: from here on this row is never sent again,
     // whatever becomes of the two writes below.
     await markQueuedMailAccepted(db, mail.id)
+    await settleCampaign(db, mail, { status: 'sent', providerMessageId: attempt.outcome.providerMessageId })
     await updateMailProgress(db, mail.outboxId, {
       status: 'sent',
       attempts: mail.attempts + 1,
@@ -402,20 +352,24 @@ async function settleQueuedMail(
   const delay = mailRetryDelayMs(attempts, (deps.random ?? Math.random)())
   if (attempt.retry === 'never') {
     await updateMailProgress(db, mail.outboxId, { ...seen, attempts, status: 'failed' })
+    // Not wanted any more is not a failure.
+    const status = attempt.reason === 'recipient_unavailable' ? 'skipped' : 'failed'
+    await settleCampaign(db, mail, { status, reason: attempt.message })
     await removeQueuedMail(db, mail)
     console.error(`[mail] gave up on a "${mail.kind}" email after ${attempts} attempt(s)`)
     announceOutcome(db, mail, 'failed', attempt.reason)
     return 'continue'
   }
-  // The last moment a try is still of use. A wait that would run past it is
-  // cut short to it, so the email gets its last try; only when that moment
-  // has itself passed is the email given up on.
-  const lastChance = mail.deliverBefore - DELIVERY_MARGIN_MS - LAST_TRY_LEAD_MS
+  // A wait that would run past the last chance is cut short to it, so the
+  // email gets its last try; only when that moment has itself passed is the
+  // email given up on.
+  const lastChance = lastChanceOf(mail)
   if (lastChance <= now) {
     await failExpiredMail(db, mail, { attempts, lastError: attempt.message, connector: seen.connector })
     return 'continue'
   }
-  const nextAttemptAt = new Date(Math.min(now + delay, lastChance)).toISOString()
+  const wanted = mail.source === CAMPAIGN_MAIL_SOURCE && mail.reference ? await campaignRetryAt(db, mail.reference, now + delay) : now + delay
+  const nextAttemptAt = new Date(Math.min(wanted, lastChance)).toISOString()
   // The queue first: a row that was removed meanwhile (its sender uninstalled,
   // its member deleted) must not leave the log saying "waiting" for ever.
   const put = await rescheduleQueuedMail(db, mail.id, { attempts, nextAttemptAt, error: attempt.message })
@@ -431,66 +385,6 @@ async function settleQueuedMail(
 
 const REMOVED_WHILE_SENDING = 'Removed from the queue while it was being sent.'
 
-/**
- * Take every queued email matching `column = value` out of the queue and log
- * it as failed with `error`: an uninstalled plugin's email, or a deleted
- * member's. One transaction, so the queue, the backlog counts and the log
- * agree. An email a worker has claimed (it is being handed over at this
- * moment) is left to that worker: it is logged as what really became of it,
- * and if it comes back for another try that try ends it, because its
- * template or its member is gone.
- */
-export async function discardQueuedMail(
-  db: DbClient,
-  column: 'source' | 'member_id',
-  value: string,
-  error: string,
-  reason: MailFailureReason | null,
-): Promise<void> {
-  const discarded = await db.transaction((tx) => removeWaitingMail(tx, column, value, error))
-  if (reason !== null) for (const mail of discarded) announceOutcome(db, mail, 'failed', reason)
-}
-
-export async function setMailTemplateSending(db: DbClient, key: string, enabled: boolean): Promise<void> {
-  if (enabled) {
-    await db`delete from disabled_mail_templates where template_key = ${key}`
-    return
-  }
-  const removed = await db.transaction(async (tx) => {
-    await tx`insert into disabled_mail_templates (template_key) values (${key}) on conflict (template_key) do nothing`
-    return removeWaitingMail(tx, 'kind', key, new MailTemplateDisabledError().message)
-  })
-  for (const mail of removed) announceOutcome(db, mail, 'failed', 'template_disabled')
-}
-
-async function removeWaitingMail(
-  tx: DbClient,
-  column: 'source' | 'member_id' | 'kind',
-  value: string,
-  error: string,
-): Promise<QueuedMail[]> {
-  const removed: QueuedMail[] = []
-  for (const mail of await listQueuedMailBy(tx, column, value)) {
-    const gone = await tx`delete from mail_queue where id = ${mail.id} and accepted_at is null and claimed_at is null`
-    if (gone.rowCount === 0) continue
-    if (mail.source !== CORE_MAIL_SOURCE) await releaseBacklogSlot(tx, mail.source)
-    await updateMailProgress(tx, mail.outboxId, { status: 'failed', attempts: mail.attempts, error })
-    removed.push(mail)
-  }
-  return removed
-}
-
-/** A deleted member is not written to: what was queued for them is dropped. */
-export async function discardQueuedMailForMember(db: DbClient, memberId: string): Promise<void> {
-  await discardQueuedMail(
-    db,
-    'member_id',
-    memberId,
-    'The member this email was for was deleted before it was sent.',
-    'recipient_unavailable',
-  )
-}
-
 /** The activity-log sentence of an email that ran out of time. */
 export function expiredMailMessage(lastError: string | null): string {
   const reason = 'Not sent: the time in which this email was of use ran out before it could be delivered.'
@@ -502,12 +396,28 @@ async function failExpiredMail(
   mail: QueuedMail,
   seen: { attempts: number; lastError: string | null; connector?: { id: string; label: string } },
 ): Promise<void> {
+  if (mail.source === CAMPAIGN_MAIL_SOURCE && mail.reference) {
+    const queuedAt = new Date(mail.deliverBefore - MAIL_DELIVERY_WINDOW_MS).toISOString()
+    const defaults = await getMailDefaults(db)
+    const returned = await returnUndeliverable(
+      db,
+      { id: mail.id, outboxId: mail.outboxId, reference: mail.reference },
+      {
+        connectorDown: !readyToSend(defaults) || (await connectorPauseReason(db, defaults.defaultConnectorId)) !== null,
+        attempts: seen.attempts,
+        sentMeanwhile: await hasMailSentSince(db, queuedAt),
+        lastError: seen.lastError,
+      },
+    )
+    if (returned) return
+  }
   await updateMailProgress(db, mail.outboxId, {
     status: 'failed',
     attempts: seen.attempts,
     connector: seen.connector,
     error: expiredMailMessage(seen.lastError),
   })
+  await settleCampaign(db, mail, { status: 'failed', reason: expiredMailMessage(seen.lastError) })
   await removeQueuedMail(db, mail)
   console.error(`[mail] a "${mail.kind}" email expired before it could be delivered`)
   announceOutcome(db, mail, 'failed', 'expired')
@@ -536,6 +446,7 @@ async function finishAcceptedMail(db: DbClient): Promise<void> {
   for (const row of await listAcceptedMail(db)) {
     try {
       await markMailSent(db, row.outboxId, row.attempts + 1)
+      await settleCampaign(db, row, { status: 'sent', providerMessageId: null })
       await removeQueuedMail(db, row)
       // The sender hears of it now: the pass that sent it never got this far.
       announceOutcome(db, row, 'sent', null)
@@ -578,7 +489,7 @@ export async function drainMailQueue(db: DbClient, deps: DrainDeps = {}): Promis
     if (!mail) break
     let next: AfterAttempt
     let accepted = acceptedUnrecorded.has(mail.id)
-    let attempt: Attempt
+    let attempt: Attempt | Returned | Waiting
     try {
       if (accepted) {
         // The provider already has this one: record it, do not send it.
@@ -592,7 +503,7 @@ export async function drainMailQueue(db: DbClient, deps: DrainDeps = {}): Promis
         // Not a delivery answer (the database, a bug): leave the email for a later try.
         attempt = { sent: false, message: getErrorMessage(err, 'Delivery failed'), retry: 'later', reason: 'expired' }
       }
-      accepted = attempt.sent
+      accepted = 'sent' in attempt && attempt.sent
       next = await settleQueuedMail(db, mail, attempt, deps)
       unrecordedAttempts.delete(mail.id)
     } catch (err) {
@@ -620,7 +531,7 @@ export async function drainMailQueue(db: DbClient, deps: DrainDeps = {}): Promis
         // Any other answer leaves the connector paused until the next turn.
         probed.push(mail.id)
         probesLeft -= 1
-        if (probesLeft === 0 || !refusedForItsOwnReasons(attempt)) break
+        if (probesLeft === 0 || ('sent' in attempt && !refusedForItsOwnReasons(attempt))) break
         continue
       }
     }

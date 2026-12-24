@@ -655,11 +655,18 @@
     line-height: 1.45;
 }
 
-.rowItem .itemDescription,
-.tileItem .itemDescription {
+.rowItem .itemDescription {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* Two lines, so a short sentence is readable without selecting the tile. */
+.tileItem .itemDescription {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
 }
 
 .empty {

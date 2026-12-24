@@ -51,7 +51,7 @@ export const TEST_MAIL_TEMPLATE_KEY = 'mail.test'
 registerMailTemplate({
   key: TEST_MAIL_TEMPLATE_KEY,
   label: 'Test email',
-  description: 'Sent when you press "Send test email" on a connector or a template.',
+  description: 'Sent when you press "Send test email" on a connector.',
   group: 'General',
   variables: [],
   defaultSubject: 'Test email from {site.name}',
