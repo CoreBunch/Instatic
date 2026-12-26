@@ -132,8 +132,8 @@ export function createConversationsPersister(
       // always has a text or tool-call row by this point; if a non-conforming
       // provider reports only usage, still resolve and return its wire cost but
       // do not invent a blank message in persisted conversation history.
-      // Driver-supplied cost wins (OpenRouter reports a native per-call USD
-      // cost). When absent (Anthropic, OpenAI) we price from the live
+      // Driver-supplied cost wins (OpenRouter and TrustedRouter report a native
+      // per-call cost). When absent (Anthropic, OpenAI) we price from the live
       // OpenRouter catalogue, cache-aware; Ollama is free. Token counts are
       // always trusted as reported by the driver.
       const costUsd = usage.costUsd ?? await resolveCostUsd(

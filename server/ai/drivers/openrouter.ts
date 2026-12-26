@@ -6,8 +6,8 @@
  * mapping + SSE translation with the OpenAI driver via `responses-shared.ts`;
  * this file owns only the OpenRouter-specific transport and two extras:
  *
- *   - the live `/api/v1/models` catalogue fetch (`listModels`), TypeBox-validated
- *     at the boundary, so the picker reflects OpenRouter's 400+ models; and
+ *   - the live `/api/v1/models` catalogue (`listModels`), fetched and validated
+ *     by `router-models-shared.ts`, so the picker reflects OpenRouter's 400+ models; and
  *   - native per-call USD cost: the shared translator passes `usage.cost`
  *     through as `costUsd`, so OpenRouter turns never need a `pricing.ts` entry.
  *
@@ -15,7 +15,6 @@
  * `parameters` directly — no Zod bridge.
  */
 
-import { Type, parseValue } from '@core/utils/typeboxHelpers'
 import type {
   AiAuthMode,
   AiProviderId,
@@ -24,17 +23,18 @@ import type {
 import type {
   AiProvider,
   AiProviderCapabilities,
-  AiProviderModel,
   AiResolvedCredential,
   AiStreamRequest,
 } from './types'
 import { runToolLoop } from './http/toolLoop'
 import { createResponsesAdapter } from './responses-shared'
+import { fetchRouterModels } from './router-models-shared'
 
 const SUPPORTED_AUTH_MODES: AiAuthMode[] = ['apiKey']
 
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
 const OPENROUTER_ENDPOINT = `${OPENROUTER_BASE_URL}/responses`
+const MODELS_SOURCE = { providerId: 'openrouter', baseUrl: OPENROUTER_BASE_URL } as const
 
 // Capabilities are per-model and only knowable after `listModels()` has hit
 // the catalog. The sync `capabilities()` accessor returns a permissive default
@@ -69,13 +69,13 @@ export const openrouterDriver: AiProvider = {
   },
 
   async resolveCapabilities(creds: AiResolvedCredential, modelId: string, signal: AbortSignal) {
-    const models = await fetchOpenRouterModels(creds, signal)
+    const models = await fetchRouterModels(MODELS_SOURCE, creds, signal)
     return models.find((model) => model.id === modelId)?.capabilities
       ?? DEFAULT_CAPABILITIES
   },
 
   async listModels(creds: AiResolvedCredential, signal?: AbortSignal) {
-    return fetchOpenRouterModels(creds, signal)
+    return fetchRouterModels(MODELS_SOURCE, creds, signal)
   },
 
   async *stream(req: AiStreamRequest): AsyncIterable<AiStreamEvent> {
@@ -92,90 +92,4 @@ export const openrouterDriver: AiProvider = {
     }
     yield* runToolLoop(openrouterAdapter, req)
   },
-}
-
-// ---------------------------------------------------------------------------
-// Live model catalogue
-// ---------------------------------------------------------------------------
-
-const OpenRouterModelSchema = Type.Object({
-  id: Type.String(),
-  name: Type.Optional(Type.String()),
-  architecture: Type.Optional(
-    Type.Object({
-      input_modalities: Type.Optional(Type.Array(Type.String())),
-    }),
-  ),
-  supported_parameters: Type.Optional(Type.Array(Type.String())),
-  context_length: Type.Optional(Type.Number()),
-  pricing: Type.Optional(
-    Type.Object(
-      {
-        prompt: Type.Optional(Type.String()),
-        completion: Type.Optional(Type.String()),
-      },
-      { additionalProperties: true },
-    ),
-  ),
-})
-
-const OpenRouterModelsResponseSchema = Type.Object({
-  data: Type.Array(OpenRouterModelSchema),
-})
-
-/** OpenRouter quotes prices per token as a decimal string; the picker shows
- *  per-million-token. Returns null for an absent/blank/non-finite value. */
-function perMTok(value: string | undefined): number | null {
-  if (value === undefined || value.trim() === '') return null
-  const perToken = Number(value)
-  if (!Number.isFinite(perToken)) return null
-  return perToken * 1_000_000
-}
-
-async function fetchOpenRouterModels(
-  creds: AiResolvedCredential,
-  signal?: AbortSignal,
-): Promise<AiProviderModel[]> {
-  const headers: Record<string, string> = {}
-  // The catalogue endpoint is public, but sending the bearer lets per-key
-  // availability (e.g. BYOK-only models) reflect in the list.
-  if (creds.apiKey) headers.Authorization = `Bearer ${creds.apiKey}`
-
-  const res = await fetch(`${OPENROUTER_BASE_URL}/models`, { headers, signal })
-  if (!res.ok) {
-    throw new Error(`[ai/openrouter] models request failed: ${res.status} ${res.statusText}`)
-  }
-
-  // Validate the external API body at the boundary (no `as` cast).
-  const parsed = parseValue(OpenRouterModelsResponseSchema, await res.json())
-
-  return parsed.data.map((model) => {
-    const params = model.supported_parameters ?? null
-    const modalities = model.architecture?.input_modalities ?? null
-    // OpenRouter publishes prices + context windows inline, so the picker is
-    // enriched straight from this fetch (Anthropic/OpenAI are enriched by the
-    // models handler from the shared catalogue instead — their APIs omit both).
-    const inputPerMTok = perMTok(model.pricing?.prompt)
-    const outputPerMTok = perMTok(model.pricing?.completion)
-    return {
-      id: model.id,
-      label: model.name ?? model.id,
-      capabilities: {
-        // When the catalogue declares parameters, honour the flag; when it
-        // omits them, assume tool-calling (the common case for OpenRouter
-        // chat models) rather than hiding the model from a tool-using scope.
-        toolCalling: params ? params.includes('tools') : true,
-        visionInput: modalities ? modalities.includes('image') : false,
-        toolResultImages: false,
-        promptCache: false,
-        streaming: true,
-      },
-      ...(inputPerMTok !== null && outputPerMTok !== null
-        ? { pricing: { inputPerMTok, outputPerMTok } }
-        : {}),
-      ...(model.context_length && Number.isFinite(model.context_length)
-        ? { contextWindow: model.context_length }
-        : {}),
-    }
-  })
 }

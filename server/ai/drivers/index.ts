@@ -12,6 +12,7 @@ import { anthropicDriver } from './anthropic'
 import { openaiDriver } from './openai'
 import { ollamaDriver } from './ollama'
 import { openrouterDriver } from './openrouter'
+import { trustedrouterDriver } from './trustedrouter'
 import { openaiCompatibleDriver } from './openaiCompatible'
 
 const DRIVERS: Record<AiProviderId, AiProvider> = {
@@ -19,6 +20,7 @@ const DRIVERS: Record<AiProviderId, AiProvider> = {
   openai: openaiDriver,
   ollama: ollamaDriver,
   openrouter: openrouterDriver,
+  trustedrouter: trustedrouterDriver,
   'openai-compatible': openaiCompatibleDriver,
 }
 
