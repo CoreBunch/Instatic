@@ -42,6 +42,7 @@ const API_KEY_PLACEHOLDER: Partial<Record<ProviderId, string>> = {
   anthropic: 'sk-ant-...',
   openai: 'sk-...',
   openrouter: 'sk-or-...',
+  trustedrouter: 'sk-tr-...',
   'openai-compatible': 'sk-... (optional)',
 }
 

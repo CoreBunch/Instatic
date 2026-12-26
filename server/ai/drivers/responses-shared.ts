@@ -1,10 +1,10 @@
 /**
  * Shared OpenAI-Responses translation layer for the direct HTTP drivers.
  *
- * Both `openai.ts` and `openrouter.ts` speak the OpenAI **Responses** wire
- * protocol (`POST /v1/responses`), so the message mapping, tool declaration,
+ * `openai.ts`, `openrouter.ts` and `trustedrouter.ts` speak the OpenAI
+ * **Responses** wire protocol (`POST /v1/responses`), so the message mapping, tool declaration,
  * SSE→AiStreamEvent translation, and the `ProviderAdapter` that drives
- * `runToolLoop` live here once. The two drivers differ only in endpoint,
+ * `runToolLoop` live here once. The drivers differ only in endpoint,
  * auth headers, model catalogue, and (OpenRouter only) native cost — those
  * stay in their own files.
  *
@@ -183,6 +183,8 @@ const ResponsesUsageSchema = Type.Object(
     output_tokens: Type.Optional(Type.Number()),
     // OpenRouter-only native USD cost; OpenAI omits it.
     cost: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
+    // TrustedRouter-only native cost, in millionths of a dollar.
+    total_cost_microdollars: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
     input_tokens_details: Type.Optional(
       Type.Object({ cached_tokens: Type.Optional(Type.Number()) }, { additionalProperties: true }),
     ),
@@ -219,6 +221,12 @@ const ResponsesEventSchema = Type.Object(
 // ---------------------------------------------------------------------------
 // SSE translator — one per API call in the loop
 // ---------------------------------------------------------------------------
+
+function nativeCostUsd(usage: Static<typeof ResponsesUsageSchema> | undefined): number | undefined {
+  if (typeof usage?.cost === 'number') return usage.cost
+  if (typeof usage?.total_cost_microdollars === 'number') return usage.total_cost_microdollars / 1_000_000
+  return undefined
+}
 
 /** A function call the model emitted this turn, in stream order. */
 interface PendingCall {
@@ -270,10 +278,10 @@ export class ResponsesTurnTranslator implements TurnTranslator<ResponsesTurn> {
           promptTokens: usage?.input_tokens ?? 0,
           completionTokens: usage?.output_tokens ?? 0,
           cacheReadTokens: usage?.input_tokens_details?.cached_tokens,
-          // OpenRouter reports native USD cost — pass it through so the
-          // persister skips the static price table. OpenAI omits it (undefined
-          // ⇒ priced by pricing.ts).
-          costUsd: typeof usage?.cost === 'number' ? usage.cost : undefined,
+          // OpenRouter and TrustedRouter report a native cost — pass it through
+          // so the persister skips the static price table. OpenAI omits it
+          // (undefined ⇒ priced by pricing.ts).
+          costUsd: nativeCostUsd(usage),
         }
         return []
       }
@@ -319,7 +327,7 @@ export class ResponsesTurnTranslator implements TurnTranslator<ResponsesTurn> {
 }
 
 // ---------------------------------------------------------------------------
-// Adapter factory — openai + openrouter share everything but transport
+// Adapter factory — openai + openrouter + trustedrouter share everything but transport
 // ---------------------------------------------------------------------------
 
 interface ResponsesAdapterOptions {

@@ -167,7 +167,7 @@ The CLI can also [check a branch as a visitor](docs/features/service-accounts.md
 
 ### API connectors and MCP
 
-**[API connectors](docs/features/agent.md#providers)** let you choose the models behind Instatic’s [built-in agent](docs/features/agent.md). Open **AI → API** to connect Anthropic (Claude), OpenAI, OpenRouter, a local Ollama server or an OpenAI-compatible endpoint. Under **AI → Defaults** you can pick different models for the Site editor and Content.
+**[API connectors](docs/features/agent.md#providers)** let you choose the models behind Instatic’s [built-in agent](docs/features/agent.md). Open **AI → API** to connect Anthropic (Claude), OpenAI, OpenRouter, TrustedRouter, a local Ollama server or an OpenAI-compatible endpoint. Under **AI → Defaults** you can pick different models for the Site editor and Content.
 
 The Site agent turns HTML into native layers you can edit on the canvas. The Content agent reads your collection fields and edits entries alongside you. In 1.0 they have 36 Site tools and 15 Content tools, subject to your permissions.
 
