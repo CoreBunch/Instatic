@@ -2,11 +2,11 @@
  * Shared OpenAI-Responses translation layer for the direct HTTP drivers.
  *
  * `openai.ts`, `openrouter.ts` and `trustedrouter.ts` speak the OpenAI
- * **Responses** wire protocol (`POST /v1/responses`), so the message mapping, tool declaration,
- * SSE→AiStreamEvent translation, and the `ProviderAdapter` that drives
- * `runToolLoop` live here once. The drivers differ only in endpoint,
- * auth headers, model catalogue, and (OpenRouter only) native cost — those
- * stay in their own files.
+ * **Responses** wire protocol (`POST /v1/responses`), so the message mapping,
+ * tool declaration, SSE→AiStreamEvent translation, and the `ProviderAdapter`
+ * that drives `runToolLoop` live here once. The drivers differ only in
+ * endpoint, headers and model catalogue — those stay in their own files. The
+ * routers also report a native cost, which the translator reads when present.
  *
  * Tools are declared with their canonical TypeBox `inputSchema` as the JSON
  * Schema `parameters` directly — TypeBox schemas ARE JSON Schema, and the
