@@ -4,7 +4,7 @@ import {
   campaignMailVariables,
   renderMailContent,
   sampleMailVariables,
-  type AutomationPurpose,
+  type CampaignPurpose,
   type CampaignOverview,
   type MailContent,
   type MailTemplateVariable,
@@ -18,7 +18,7 @@ export interface CampaignMail {
   render: (content: MailContent) => RenderedMailContent
 }
 
-export function campaignMail(overview: CampaignOverview, purpose: AutomationPurpose): CampaignMail {
+export function campaignMail(overview: CampaignOverview, purpose: CampaignPurpose): CampaignMail {
   const known: Record<string, string> = {
     'site.name': overview.siteName,
     'site.url': overview.origin ?? window.location.origin,

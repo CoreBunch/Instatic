@@ -1,6 +1,7 @@
 /** `/admin/api/cms/mail/automations`: the routes are listed in `mailCampaigns.ts`. */
 import {
   audienceProblem,
+  blockersFor,
   AutomationCreateSchema,
   AutomationInputSchema,
   CAMPAIGN_BLOCKER_SENTENCES,
@@ -74,7 +75,8 @@ async function automationProblem(
   if (automation.steps.length === 0) return 'Add at least one step.'
   const unfinished = audienceProblem(automation.audience)
   if (unfinished) return unfinished
-  const [blocker] = await campaignBlockers(db, automation.purpose, origin)
+  const emails = automation.steps.flatMap((step) => (step.type === 'email' ? [step.content] : []))
+  const [blocker] = blockersFor(await campaignBlockers(db, origin), automation.purpose, emails)
   if (blocker || !origin) return CAMPAIGN_BLOCKER_SENTENCES[blocker ?? 'public_address']
   let email = 0
   for (const step of automation.steps) {

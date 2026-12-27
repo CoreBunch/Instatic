@@ -5,7 +5,7 @@
  */
 import type { DbClient } from '../db/client'
 import { jsonBooleanLiteral, jsonFieldTyped } from '../db/jsonExtract'
-import type { Audience, AudienceCondition, AutomationTrigger, ExclusionReason } from '@core/mail'
+import type { Audience, AudienceCondition, AutomationTrigger, CampaignPurpose, ExclusionReason } from '@core/mail'
 import { EXCLUSION_REASONS } from '@core/mail'
 import { isoDate, nowIso } from '@core/utils/isoDate'
 import { sqlParameters, type SqlParameters } from './sqlParameters'
@@ -14,8 +14,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 /** What decides, apart from the audience, who may be written to. */
 interface MailEligibility {
-  /** `service` email is about the member's own account and needs no consent. */
-  purpose: 'marketing' | 'service'
+  /** `service` email is about the site or the member's own account and needs no consent. */
+  purpose: CampaignPurpose
   includeUnasked: boolean
 }
 
@@ -132,6 +132,26 @@ export interface AudienceMember {
   createdAt: number
 }
 
+/**
+ * Subscribe the members of an audience who were never asked, because an
+ * administrator says that they agreed. Exactly those `countAudience` reports
+ * as `not_asked`: whoever said no stays unsubscribed.
+ */
+export async function subscribeUnasked(db: DbClient, audience: Audience, now: number): Promise<number> {
+  const params = sqlParameters(db)
+  const at = params.add(nowIso())
+  const where = audienceSql(audience, params, db, now)
+  const { rows } = await db.unsafe(
+    `insert into mail_preferences (member_id, status, source, changed_at)
+     select m.id, 'subscribed', 'admin', ${at} ${FROM}
+      where m.deleted_at is null and ${where} and ${exclusionSql({ purpose: 'marketing', includeUnasked: false })} = 'not_asked'
+     on conflict (member_id) do nothing
+     returning member_id`,
+    params.values,
+  )
+  return rows.length
+}
+
 /** One page of the members who will be written to, in id order. Pass the last id to get the next page. */
 export async function listAudience(
   db: DbClient,
@@ -198,7 +218,8 @@ export async function listAutomationEntrants(
       if (since) where.push(`m.email_verified_at >= ${params.add(since)}`)
       break
     case 'subscribed':
-      where.push(`p.status = 'subscribed'`)
+      // Agreeing is something the member does: an administrator who puts a whole list on record sets nothing off.
+      where.push(`p.status = 'subscribed' and p.source <> 'admin'`)
       if (since) where.push(`p.changed_at >= ${params.add(since)}`)
       break
     case 'tagged': {

@@ -177,6 +177,8 @@ export function auditTitle(
       return 'The settings of emails to members were updated'
     case 'mail.campaigns.test':
       return `A test email was sent to ${mailName}`
+    case 'mail.campaigns.subscribe':
+      return `${mailName} members were subscribed to email`
     case 'mail.broadcast.schedule':
       return `Broadcast ${mailName} was scheduled`
     case 'mail.broadcast.pause':
@@ -203,6 +205,8 @@ export function auditTitle(
       return `Member ${member} was restored`
     case 'member.export':
       return `Member ${member}'s data was downloaded`
+    case 'member.email.start':
+      return `Member ${member} was subscribed to email`
     case 'member.email.stop':
       return `Member ${member} was unsubscribed from email`
     case 'member.email.allow':

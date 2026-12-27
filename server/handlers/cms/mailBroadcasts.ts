@@ -1,6 +1,7 @@
 /** `/admin/api/cms/mail/broadcasts`: the routes are listed in `mailCampaigns.ts`. */
 import {
   audienceProblem,
+  blockersFor,
   BroadcastCreateSchema,
   BroadcastInputSchema,
   CAMPAIGN_BLOCKER_SENTENCES,
@@ -59,7 +60,7 @@ async function handleCreateBroadcast(req: Request, db: DbClient): Promise<Respon
   if (!input) return badRequest('Invalid broadcast')
   const content = input.content ? readMailContent(input.content) : EMPTY_MAIL_CONTENT
   if (content instanceof Response) return content
-  return broadcastResponse(db, await createBroadcast(db, { name: input.name, content, audience: input.audience ?? EVERYONE }, user.id), 201)
+  return broadcastResponse(db, await createBroadcast(db, { name: input.name, content, audience: input.audience ?? EVERYONE, purpose: input.purpose }, user.id), 201)
 }
 
 async function handleGetBroadcast(req: Request, db: DbClient, params: RouteParams): Promise<Response> {
@@ -119,15 +120,15 @@ async function scheduleReviewed(req: Request, db: DbClient, user: AuthUser, broa
   // What is checked here must be what goes out.
   if (input.revision !== broadcast.revision) return conflict(BROADCAST_CHANGED)
   const origin = await linkOrigin(req, db)
-  const [blocker] = await campaignBlockers(db, 'marketing', origin)
+  const [blocker] = blockersFor(await campaignBlockers(db, origin), broadcast.purpose, [broadcast.content])
   if (blocker || !origin) return refused(CAMPAIGN_BLOCKER_SENTENCES[blocker ?? 'public_address'])
-  const problem = audienceProblem(broadcast.audience) ?? (await contentProblem(db, broadcast.content, 'marketing', origin))
+  const problem = audienceProblem(broadcast.audience) ?? (await contentProblem(db, broadcast.content, broadcast.purpose, origin))
   if (problem) return refused(problem)
   const now = Date.now()
   const sendAt = broadcastStart(broadcast.timing, now)
   if (sendAt < now) return refused('The chosen time has passed. Pick a later one.')
   const { includeUnasked } = await getCampaignSettings(db)
-  const { eligible } = await countAudience(db, broadcast.audience, { purpose: 'marketing', includeUnasked }, now)
+  const { eligible } = await countAudience(db, broadcast.audience, { purpose: broadcast.purpose, includeUnasked }, now)
   // A broadcast for later may be waiting for its members; one that leaves now has none to wait for.
   if (eligible === 0 && sendAt - now <= SEND_NOW_DELAY_MS) return refused('Nobody would receive this broadcast. Change who it is for.')
   await rememberLinkOrigin(db, origin, user.id)
@@ -142,7 +143,7 @@ async function handleBroadcastAction(req: Request, db: DbClient, params: RoutePa
   if (user instanceof Response) return user
   const broadcast = await getBroadcast(db, params.id)
   if (!broadcast) return notFound('Broadcast')
-  const { id, name, content, audience } = broadcast
+  const { id, name, content, audience, purpose } = broadcast
   if (broadcast.unreadable && ['schedule', 'resume', 'duplicate'].includes(params.action)) return refused(UNREADABLE_BROADCAST)
   const changed = conflict('This broadcast has moved on. Reload to see where it is.')
   switch (params.action) {
@@ -159,7 +160,7 @@ async function handleBroadcastAction(req: Request, db: DbClient, params: RoutePa
       await audit(req, db, user, 'mail.broadcast.pause', id, name)
       break
     case 'resume': {
-      const [blocker] = await campaignBlockers(db, 'marketing', await linkOrigin(req, db))
+      const [blocker] = blockersFor(await campaignBlockers(db, await linkOrigin(req, db)), purpose, [content])
       if (blocker) return refused(CAMPAIGN_BLOCKER_SENTENCES[blocker])
       if (!(await resumeBroadcast(db, id))) return changed
       await audit(req, db, user, 'mail.broadcast.resume', id, name)
@@ -171,7 +172,7 @@ async function handleBroadcastAction(req: Request, db: DbClient, params: RoutePa
       await audit(req, db, user, 'mail.broadcast.stop', id, name)
       break
     case 'duplicate':
-      return broadcastResponse(db, await createBroadcast(db, { name: copyName(name), content, audience }, user.id), 201)
+      return broadcastResponse(db, await createBroadcast(db, { name: copyName(name), content, audience, purpose }, user.id), 201)
     case 'follow-up':
       return broadcastResponse(
         db,
@@ -180,6 +181,7 @@ async function handleBroadcastAction(req: Request, db: DbClient, params: RoutePa
           {
             name: copyName(name, 'follow-up'),
             content,
+            purpose,
             audience: {
               match: 'all',
               conditions: [{ field: 'broadcast', op: 'notClicked', broadcastId: id }],

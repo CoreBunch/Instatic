@@ -7,6 +7,7 @@ import type {
   BroadcastStatus,
   BroadcastSummary,
   BroadcastTiming,
+  CampaignPurpose,
   CampaignStats,
   DeliveryStatus,
 } from '@core/mail'
@@ -116,6 +117,10 @@ function conditionPhrase(condition: AudienceCondition, names: AudienceNames): st
     }
   }
 }
+
+/** Who a broadcast with no conditions is for. */
+export const broadcastEveryone = (purpose: CampaignPurpose) =>
+  purpose === 'marketing' ? 'Everyone who agreed to receive email from you' : 'Every member with a confirmed address'
 
 export function audienceSentence(audience: Audience, names: AudienceNames, everyone = 'Everyone'): string {
   if (audience.conditions.length === 0) return everyone

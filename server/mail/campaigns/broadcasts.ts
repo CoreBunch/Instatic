@@ -18,6 +18,7 @@ import {
   type BroadcastStatus,
   type BroadcastSummary,
   type BroadcastTiming,
+  type CampaignPurpose,
   type MailContent,
 } from '@core/mail'
 import { isoDate, isoDateOrNull, nowIso } from '@core/utils/isoDate'
@@ -33,6 +34,7 @@ interface BroadcastRow {
   content_json: unknown
   audience_json: unknown
   timing_json: unknown
+  purpose: string
   revision: number
   send_at: Date | string | null
   started_at: Date | string | null
@@ -41,7 +43,7 @@ interface BroadcastRow {
   updated_at: Date | string
 }
 
-const COLUMNS = `id, name, status, content_json, audience_json, timing_json, revision, send_at, started_at, finished_at, last_error, updated_at`
+const COLUMNS = `id, name, status, content_json, audience_json, timing_json, purpose, revision, send_at, started_at, finished_at, last_error, updated_at`
 const STATUSES: readonly BroadcastStatus[] = ['draft', 'scheduled', 'sending', 'paused', 'sent', 'cancelled']
 /** "Send now" waits this long, so that it can still be taken back. */
 export const SEND_NOW_DELAY_MS = 10_000
@@ -71,6 +73,7 @@ function toBroadcast(row: BroadcastRow): StoredBroadcast {
     updatedAt: isoDate(row.updated_at),
     content,
     audience: readJsonColumn(AudienceSchema, row.audience_json, EVERYONE),
+    purpose: row.purpose === 'service' ? 'service' : 'marketing',
     revision: Number(row.revision),
     unreadable,
   }
@@ -80,7 +83,7 @@ export async function listBroadcasts(db: DbClient): Promise<BroadcastSummary[]> 
   const { rows } = await db.unsafe<BroadcastRow>(`select ${COLUMNS} from mail_broadcasts order by updated_at desc, id`)
   const stats = await listCampaignStats(db)
   return rows.map((row) => {
-    const { content: _content, audience: _audience, revision: _revision, unreadable: _unreadable, ...summary } = toBroadcast(row)
+    const { content: _content, audience: _audience, purpose: _purpose, revision: _revision, unreadable: _unreadable, ...summary } = toBroadcast(row)
     return { ...summary, stats: stats.get(row.id) ?? NO_STATS }
   })
 }
@@ -102,14 +105,14 @@ export async function getBroadcast(db: DbClient, id: string): Promise<(StoredBro
 
 export async function createBroadcast(
   db: DbClient,
-  input: { name: string; content: MailContent; audience: Audience; timing?: BroadcastTiming },
+  input: { name: string; content: MailContent; audience: Audience; purpose?: CampaignPurpose; timing?: BroadcastTiming },
   actorUserId: string,
 ): Promise<string> {
   const id = nanoid()
   const now = nowIso()
   await db`
-    insert into mail_broadcasts (id, name, content_json, audience_json, timing_json, created_by_user_id, created_at, updated_at)
-    values (${id}, ${input.name.trim() || 'Untitled broadcast'}, ${input.content}, ${input.audience}, ${input.timing ?? { mode: 'now' }}, ${actorUserId}, ${now}, ${now})
+    insert into mail_broadcasts (id, name, content_json, audience_json, timing_json, purpose, created_by_user_id, created_at, updated_at)
+    values (${id}, ${input.name.trim() || 'Untitled broadcast'}, ${input.content}, ${input.audience}, ${input.timing ?? { mode: 'now' }}, ${input.purpose ?? 'marketing'}, ${actorUserId}, ${now}, ${now})
   `
   return id
 }
@@ -118,12 +121,12 @@ export async function createBroadcast(
 export async function saveBroadcast(
   db: DbClient,
   id: string,
-  input: { name: string; content: MailContent; audience: Audience; timing: BroadcastTiming; revision: number },
+  input: { name: string; content: MailContent; audience: Audience; purpose: CampaignPurpose; timing: BroadcastTiming; revision: number },
 ): Promise<boolean> {
   const { rowCount } = await db`
     update mail_broadcasts
        set name = ${input.name.trim() || 'Untitled broadcast'}, content_json = ${input.content}, audience_json = ${input.audience},
-           timing_json = ${input.timing}, revision = revision + 1, updated_at = ${nowIso()}
+           timing_json = ${input.timing}, purpose = ${input.purpose}, revision = revision + 1, updated_at = ${nowIso()}
      where id = ${id} and status = 'draft' and revision = ${input.revision}
   `
   return rowCount > 0

@@ -75,7 +75,7 @@ export function EmailPage() {
             ))}
           </TabList>
           <TabPanel value="broadcasts">
-            <BroadcastsTab overview={campaigns.data} error={campaigns.error} openId={openId} onOpen={setOpenId} onOpenSetup={open} />
+            <BroadcastsTab overview={campaigns.data} error={campaigns.error} openId={openId} onOpen={setOpenId} onOpenSetup={open} onConsentChanged={campaigns.refresh} />
           </TabPanel>
           <TabPanel value="automations">
             <AutomationsTab overview={campaigns.data} error={campaigns.error} openId={openId} onOpen={setOpenId} onOpenSetup={open} />

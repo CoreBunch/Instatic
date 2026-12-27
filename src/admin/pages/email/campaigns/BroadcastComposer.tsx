@@ -5,13 +5,14 @@ import { useConfirmAction } from '@admin/shared/dialogs/ConfirmDeleteDialog'
 import { StepUpCancelledMessage, useStepUp } from '@admin/shared/StepUp'
 import { Alert } from '@ui/components/Alert'
 import { Button } from '@ui/components/Button'
+import { SegmentedControl } from '@ui/components/SegmentedControl'
 import { pushToast } from '@ui/components/Toast'
 import { CalendarSolidIcon } from 'pixel-art-icons/icons/calendar-solid'
 import { EyeSolidIcon } from 'pixel-art-icons/icons/eye-solid'
 import { MailSolidIcon } from 'pixel-art-icons/icons/mail-solid'
 import { SendSolidIcon } from 'pixel-art-icons/icons/send-solid'
 import { UsersSolidIcon } from 'pixel-art-icons/icons/users-solid'
-import type { AudienceCount, CampaignOverview, MailContent } from '@core/mail'
+import { audienceProblem, blockersFor, offersUnsubscribe, type AudienceCount, type CampaignBlocker, type CampaignOverview, type CampaignPurpose, type MailContent } from '@core/mail'
 import { scheduleCmsBroadcast, sendCmsMailContentTest, type CmsBroadcast } from '@core/persistence'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { WorkspaceSection } from '@admin/shared/SettingsWorkspace/WorkspaceSection'
@@ -24,11 +25,12 @@ import { AudienceCountTile } from './AudienceCountTile'
 import { AudienceEditor, type AudienceOptions } from './AudienceEditor'
 import { Blockers, type SetupSection } from './Blockers'
 import { campaignMail } from './campaignMail'
-import { audienceSentence, broadcastStatus, plural, timingSentence } from './labels'
+import { audienceSentence, broadcastEveryone, broadcastStatus, plural, timingSentence } from './labels'
 import { StepTile, type RailStep } from './StepRail'
 import { smartSentence, timingProblem } from './timing'
+import { SubscribeMembersButton } from './SubscribeMembersButton'
 import { TimingEditor } from './TimingEditor'
-import { useAudienceCount } from './useAudienceCount'
+import { unaskedIn, useAudienceCount } from './useAudienceCount'
 import { useBroadcastDraft, type BroadcastDraft, type SaveState } from './useBroadcastDraft'
 import styles from './Campaigns.module.css'
 
@@ -43,7 +45,7 @@ function saveNote(save: SaveState): string {
   }
 }
 
-export function BroadcastComposer({ broadcast, overview, options, onBack, onChanged, onReload, onOpenSetup }: {
+export function BroadcastComposer({ broadcast, overview, options, onBack, onChanged, onReload, onOpenSetup, onConsentChanged }: {
   broadcast: CmsBroadcast
   overview: CampaignOverview
   options: AudienceOptions
@@ -52,6 +54,8 @@ export function BroadcastComposer({ broadcast, overview, options, onBack, onChan
   onChanged: (broadcast: CmsBroadcast) => void
   onReload: () => void
   onOpenSetup: (section: SetupSection) => void
+  /** Members were subscribed. */
+  onConsentChanged: () => void
 }) {
   const { runStepUp } = useStepUp()
   const confirmAction = useConfirmAction()
@@ -59,14 +63,17 @@ export function BroadcastComposer({ broadcast, overview, options, onBack, onChan
   const [step, setStep] = useState<Step>('email')
   const [testing, setTesting] = useState(false)
   const [sending, setSending] = useState(false)
-  const { count, counting, error: countError, retry: countAgain } = useAudienceCount(draft.audience, 'marketing', draft.timing)
+  const { count, counting, error: countError, refresh: recount } = useAudienceCount(draft.audience, draft.purpose, draft.timing)
 
-  const mail = campaignMail(overview, 'marketing')
+  const mail = campaignMail(overview, draft.purpose)
   const names = { profile: options.profile, broadcasts: options.broadcasts }
   const mailProblems = mail.render(draft.content).issues.filter((issue) => issue.level === 'error').map((issue) => issue.message)
   const whenProblem = timingProblem(draft.timing)
   const nobody = count?.eligible === 0 && draft.timing.mode === 'now'
-  const audienceText = audienceSentence(draft.audience, names)
+  const audienceText = audienceSentence(draft.audience, names, broadcastEveryone(draft.purpose))
+  const blockers = blockersFor(overview.blockers, draft.purpose, [draft.content])
+  // Counting again helps only when it was the counting that failed.
+  const countAgain = countError && !audienceProblem(draft.audience) ? recount : undefined
 
   const steps: RailStep[] = [
     { id: 'email', icon: <MailSolidIcon size={16} />, title: 'Email', summary: draft.content.subject || 'No subject yet', state: mailProblems.length > 0 ? 'problem' : 'done', accent: 'var(--accent-3)' },
@@ -83,7 +90,7 @@ export function BroadcastComposer({ broadcast, overview, options, onBack, onChan
     ...(countError ? [countError] : nobody ? ['Nobody would receive this broadcast. Change who it is for.'] : []),
     ...(whenProblem ? [whenProblem] : []),
   ]
-  const canSend = overview.blockers.length === 0 && problems.length === 0 && count !== null && !counting
+  const canSend = blockers.length === 0 && problems.length === 0 && count !== null && !counting
 
   async function handleSend() {
     setSending(true)
@@ -150,7 +157,7 @@ export function BroadcastComposer({ broadcast, overview, options, onBack, onChan
                   onChange={(content) => change({ content })}
                   variables={mail.variables}
                   render={mail.render}
-                  footer={<BroadcastFooter overview={overview} />}
+                  footer={draft.purpose === 'marketing' ? <BroadcastFooter overview={overview} /> : <p>{overview.siteName}</p>}
                   from={mail.from}
                   test={{ send: sendCmsMailContentTest, blocked: (content) => testBlocked(content, overview) }}
                   status={saveNote(save)}
@@ -160,14 +167,34 @@ export function BroadcastComposer({ broadcast, overview, options, onBack, onChan
                 <div className={styles.split}>
                   <section className={styles.tile}>
                     <h2>Who is it for?</h2>
+                    <SegmentedControl<CampaignPurpose>
+                      aria-label="Who may get it"
+                      value={draft.purpose}
+                      onChange={(purpose) => change({ purpose })}
+                      options={[{ value: 'marketing', label: 'Subscribers' }, { value: 'service', label: 'All members' }]}
+                    />
+                    <p className={styles.hint}>
+                      {draft.purpose === 'marketing'
+                        ? 'For news and offers. Goes to members who agreed to receive email from you, with your postal address and a link to unsubscribe.'
+                        : 'For news every member needs, such as a change to your service, prices or terms. It also goes to members who unsubscribed or were never asked, so keep offers out of it.'}
+                    </p>
+                    {draft.purpose === 'service' && offersUnsubscribe(draft.content) && (
+                      <Alert tone="info">Your design ends with the small print of a news email, with a link to unsubscribe. Change its footer to suit an email that everyone gets.</Alert>
+                    )}
                     <AudienceEditor
                       audience={draft.audience}
                       onChange={(audience) => change({ audience })}
                       options={options}
-                      everyone="Everyone who agreed to receive email from you."
+                      everyone={`${broadcastEveryone(draft.purpose)}.`}
                     />
                   </section>
-                  <AudienceCountTile count={count} counting={counting} error={countError} retry={countAgain} />
+                  <AudienceCountTile
+                    count={count}
+                    counting={counting}
+                    error={countError}
+                    retry={countAgain}
+                    action={count && !counting && !countError && <SubscribeMembersButton count={unaskedIn(count)} audience={draft.audience} onDone={() => { recount(); onConsentChanged() }} />}
+                  />
                 </div>
               )}
               {step === 'timing' && (
@@ -176,11 +203,11 @@ export function BroadcastComposer({ broadcast, overview, options, onBack, onChan
               {step === 'review' && (
                 <Review
                   draft={draft}
-                  overview={overview}
+                  blockers={blockers}
                   count={count}
                   audience={audienceText}
                   problems={problems}
-              countAgain={countAgain}
+                  countAgain={countAgain}
                   from={mail.from}
                   preview={<MailPreview rendered={mail.render(draft.content)} from={mail.from} />}
                   sending={sending}
@@ -225,9 +252,9 @@ export function BroadcastFooter({ overview }: { overview: CampaignOverview }) {
   )
 }
 
-function Review({ draft, overview, count, audience, problems, countAgain, from, preview, sending, canSend, onSend, onOpenSetup }: {
+function Review({ draft, blockers, count, audience, problems, countAgain, from, preview, sending, canSend, onSend, onOpenSetup }: {
   draft: BroadcastDraft
-  overview: CampaignOverview
+  blockers: readonly CampaignBlocker[]
   count: AudienceCount | null
   audience: string
   problems: readonly string[]
@@ -261,7 +288,7 @@ function Review({ draft, overview, count, audience, problems, countAgain, from, 
             </dd>
           </div>
         </dl>
-        <Blockers blockers={overview.blockers} onOpen={onOpenSetup} />
+        <Blockers blockers={blockers} onOpen={onOpenSetup} />
         {problems.length > 0 && (
           <Alert tone="warning" role="status" action={countAgain && <Button type="button" variant="secondary" size="sm" onClick={countAgain}>Count again</Button>}>
             <strong>To fix before it can be sent</strong>

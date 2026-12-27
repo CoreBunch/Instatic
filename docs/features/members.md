@@ -219,6 +219,7 @@ The API is `server/handlers/cms/members.ts` under `/admin/api/cms/members`. It d
 | POST | `/members/invite` | Create an invited member and email a link | manage |
 | POST | `/members/:id/suspend`, `/unsuspend` | Block or restore sign-in | manage |
 | POST | `/members/:id/sign-out` | End every session | manage |
+| POST | `/members/:id/start-emails`, `/stop-emails`, `/allow-emails` | Subscribe (refused when they unsubscribed themselves), unsubscribe, clear an address that bounced | manage |
 | GET | `/members/:id/export` | Everything held about the member, plugins' sections included, as a download | manage |
 | DELETE | `/members/:id/apps/:grantId` | Sign the member out of one app | manage |
 | POST / DELETE | `/members/:id/tags` | Grant a tag (source `admin`, optional end) / withdraw one source's grant | manage |
@@ -230,13 +231,13 @@ The API is `server/handlers/cms/members.ts` under `/admin/api/cms/members`. It d
 - **Suspension** takes effect on the next request (`findMemberSession` requires an active member). Sessions and unused tokens are also ended for good, so restoring a member does not bring an old session back.
 - **Search** matches the address and the profile text. `%` and `_` are plain characters.
 - **Settings** are validated beyond the schema: field ids must be unique and must not be a name the member forms use (`email`, `password`, `token`, `request`, `decision`, `connection`, `currentPassword`, `newPassword`). A link page must be a site path.
-- **Audit:** `member.invite`, `member.create` (a plugin gave an address an account; no actor, `pluginId` in the metadata), `member.suspend`, `member.unsuspend`, `member.signout`, `member.export`, `member.app.disconnect`, `member.delete`, `member.tag.grant`, `member.tag.revoke`, `member.settings.update`, each with the member's address in the metadata, since the audit trail cannot look a member up by id.
+- **Audit:** `member.invite`, `member.create` (a plugin gave an address an account; no actor, `pluginId` in the metadata), `member.suspend`, `member.unsuspend`, `member.signout`, `member.email.start`, `member.email.stop`, `member.email.allow`, `member.export`, `member.app.disconnect`, `member.delete`, `member.tag.grant`, `member.tag.revoke`, `member.settings.update`, each with the member's address in the metadata, since the audit trail cannot look a member up by id.
 
 The binding picker lists one `member.profile.<id>` entry per profile field (`loadMemberProfileFields`); an editor who may not read member settings gets the built-in list.
 
 ## Email preferences
 
-Whether a member receives broadcasts is not part of the account: `mail_preferences` (one row per member who was asked) and `mail_suppressions` (addresses that bounced or complained), both only in `server/members/mailPreferences.ts`. A sign-up form asks with a field named `email_updates`. The `email/subscribe` and `email/unsubscribe` actions work from the link in an email without signing in, on the page chosen as `emailPreferences` in the member settings. The member panel shows the answer, when and how it was given, and lets an admin stop the emails. Rules: [email-campaigns.md](email-campaigns.md).
+Whether a member receives broadcasts is not part of the account: `mail_preferences` (one row per member who was asked) and `mail_suppressions` (addresses that bounced or complained), both only in `server/members/mailPreferences.ts`. A sign-up form asks with a field named `email_updates`. The `email/subscribe` and `email/unsubscribe` actions work from the link in an email without signing in, on the page chosen as `emailPreferences` in the member settings. The member panel shows the answer, when and how it was given, and lets an admin stop the emails, or subscribe a member who agreed in some other way. Rules: [email-campaigns.md](email-campaigns.md).
 
 ## Plugins
 

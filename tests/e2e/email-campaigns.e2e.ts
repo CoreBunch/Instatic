@@ -11,6 +11,17 @@ import { OWNER } from './helpers'
  */
 test('owner designs a broadcast and sets up an automation (ADMIN-019)', async ({ page }) => {
   test.slow()
+  // A class of the site, written the way a page's class is: the browser has to work out what it comes to.
+  await page.route('**/admin/api/cms/mail/site-styles', (route) => route.fulfill({
+    json: {
+      classes: [{
+        id: 'brand', name: 'brand-title', kind: 'class', selector: '.brand-title', order: 0,
+        styles: { color: 'var(--brand)', fontSize: 'clamp(1rem, 5vw, 4rem)' }, contextStyles: { phone: { textAlign: 'center' } }, createdAt: 0, updatedAt: 0,
+      }],
+      contexts: [{ id: 'phone', media: '(max-width: 480px)' }],
+      css: ':root{--brand:rgb(18 52 86)}.brand-title{color:var(--brand);font-size:clamp(1rem,5vw,4rem)}@media (max-width:480px){.brand-title{text-align:center}}',
+    },
+  }))
   await page.goto('/admin/email')
   await page.getByTestId('new-broadcast').first().click()
   const composer = page.getByTestId('broadcast-composer')
@@ -27,6 +38,13 @@ test('owner designs a broadcast and sets up an automation (ADMIN-019)', async ({
   await canvas.getByRole('heading', { name: 'A headline worth opening' }).click()
   await builder.getByRole('textbox', { name: 'Text', exact: true }).fill('Changed on the canvas')
   await expect(canvas.getByRole('heading', { name: 'Changed on the canvas' })).toBeVisible()
+  const heading = canvas.getByRole('heading', { name: 'Changed on the canvas' })
+  await builder.getByPlaceholder('Add or create selector...').fill('brand-title')
+  await page.getByRole('menuitem', { name: '.brand-title', exact: true }).click()
+  await expect(heading).toHaveCSS('color', 'rgb(18, 52, 86)')
+  await expect(heading).toHaveCSS('font-size', '34px')
+  const phone = page.locator('[data-testid="canvas-frame-mobile"] iframe').contentFrame()
+  await expect(phone.getByRole('heading', { name: 'Changed on the canvas' })).toHaveCSS('text-align', 'center')
   await page.screenshot({ path: '.tmp/evidence/email-builder.png' })
   await builder.getByRole('button', { name: 'Done' }).click()
   await expect(builder).toBeHidden()
@@ -34,7 +52,7 @@ test('owner designs a broadcast and sets up an automation (ADMIN-019)', async ({
   await page.getByRole('button', { name: 'Preview and test' }).click()
   const preview = page.getByRole('dialog', { name: 'Preview and test' })
   await expect(preview.getByText(`A letter from ${OWNER.siteName}`)).toBeVisible()
-  await expect(preview.locator('iframe').first().contentFrame().getByText('Changed on the canvas')).toBeVisible()
+  await expect(preview.locator('iframe').first().contentFrame().getByText('Changed on the canvas')).toHaveCSS('color', 'rgb(18, 52, 86)')
   await page.keyboard.press('Escape')
 
   // ── Who gets it, and what is still missing ───────────────────────────────
@@ -43,6 +61,11 @@ test('owner designs a broadcast and sets up an automation (ADMIN-019)', async ({
   await expect(page.getByRole('button', { name: 'Add condition' })).toBeVisible()
   await page.getByTestId('campaign-step-review').click()
   await expect(page.getByText('Your postal address is missing.', { exact: false }).first()).toBeVisible()
+  // An email about the site goes to every member, and needs no postal address.
+  await page.getByTestId('campaign-step-audience').click()
+  await page.getByRole('button', { name: 'All members' }).click()
+  await page.getByTestId('campaign-step-review').click()
+  await expect(page.getByText('Your postal address is missing.', { exact: false })).toHaveCount(0)
   await expect(page.getByTestId('broadcast-send')).toBeDisabled()
 
   // It was saved along the way.

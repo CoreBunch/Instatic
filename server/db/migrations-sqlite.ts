@@ -2436,4 +2436,12 @@ export const sqliteMigrations: Migration[] = [
       end;
     `,
   },
+  {
+    // A broadcast can go to every member (`service`), not only to those who
+    // agreed to receive news.
+    id: '056_broadcast_purpose',
+    sql: `
+      alter table mail_broadcasts add column purpose text not null default 'marketing';
+    `,
+  },
 ]

@@ -25,7 +25,8 @@ const narrow = { paddingLeft: '20px', paddingRight: '20px' }
 /**
  * The classes the starting points and ready-made blocks are drawn with. Their
  * ids are fixed, so a block added to an email takes on the look its author
- * already gave that class, and changing `button` changes every button.
+ * already gave that class, and changing `email-button` changes every button.
+ * Their names start with `email-`, which leaves `button` to the site's own.
  */
 const MAIL_CLASSES = {
   header: { styles: pad('28px', '32px', '12px'), mobile: narrow },
@@ -53,7 +54,7 @@ function classRules(names: Iterable<MailClassName>): Record<string, StyleRule> {
     const { styles, mobile }: { styles: Record<string, string>; mobile?: Record<string, string> } = MAIL_CLASSES[name]
     const id = classId(name)
     rules[id] = {
-      id, name, kind: 'class', selector: `.${name}`, order, styles: { ...styles },
+      id, name: `email-${name}`, kind: 'class', selector: `.email-${name}`, order, styles: { ...styles },
       contextStyles: mobile ? { [MAIL_MOBILE_CONTEXT]: { ...mobile } } : {}, createdAt: 0, updatedAt: 0,
     }
   }

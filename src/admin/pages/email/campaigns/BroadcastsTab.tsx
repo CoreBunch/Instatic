@@ -31,27 +31,30 @@ import styles from './Campaigns.module.css'
 /** Fewer than this are seen at a glance. */
 const SEARCH_FROM = 8
 
-export function BroadcastsTab({ overview, error, openId, onOpen, onOpenSetup }: {
+export function BroadcastsTab({ overview, error, openId, onOpen, onOpenSetup, onConsentChanged }: {
   overview: CampaignOverview | null
   error: string | null
   openId: string | null
   onOpen: (id: string | null) => void
   onOpenSetup: (section: SetupSection) => void
+  /** Members were subscribed: the overview counts them. */
+  onConsentChanged: () => void
 }) {
   const list = useAsyncResource((signal) => listCmsBroadcasts(signal), [openId], { fallbackError: 'Could not load the broadcasts.' })
   if (error ?? list.error) return <Alert tone="danger">{error ?? list.error}</Alert>
   if (!overview || !list.data) return <EmptyState variant="centered" title="Loading…" />
   return openId === null
     ? <BroadcastList overview={overview} broadcasts={list.data} onOpen={onOpen} onOpenSetup={onOpenSetup} onChanged={list.refresh} />
-    : <OpenBroadcast key={openId} id={openId} overview={overview} broadcasts={list.data} onOpen={onOpen} onOpenSetup={onOpenSetup} />
+    : <OpenBroadcast key={openId} id={openId} overview={overview} broadcasts={list.data} onOpen={onOpen} onOpenSetup={onOpenSetup} onConsentChanged={onConsentChanged} />
 }
 
-function OpenBroadcast({ id, overview, broadcasts, onOpen, onOpenSetup }: {
+function OpenBroadcast({ id, overview, broadcasts, onOpen, onOpenSetup, onConsentChanged }: {
   id: string
   overview: CampaignOverview
   broadcasts: BroadcastSummary[]
   onOpen: (id: string | null) => void
   onOpenSetup: (section: SetupSection) => void
+  onConsentChanged: () => void
 }) {
   const loaded = useAsyncResource((signal) => getCmsBroadcast(id, signal), [id], { fallbackError: 'Could not load the broadcast.' })
   // What an action or a refresh returned, newer than what was loaded.
@@ -84,6 +87,7 @@ function OpenBroadcast({ id, overview, broadcasts, onOpen, onOpenSetup }: {
           })
         }}
         onOpenSetup={onOpenSetup}
+        onConsentChanged={onConsentChanged}
       />
     )
   }

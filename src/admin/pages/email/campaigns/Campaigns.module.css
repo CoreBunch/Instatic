@@ -366,6 +366,8 @@
 
 .exclusions b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
 
+.subscribe { display: grid; justify-items: start; gap: var(--space-s); }
+
 /* ── Timing ──────────────────────────────────────────────────────────────── */
 
 .panel { display: grid; gap: var(--space-px); }

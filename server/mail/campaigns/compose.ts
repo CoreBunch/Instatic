@@ -10,7 +10,7 @@ import {
   EXCLUSION_LABELS,
   MailValueJoinedError,
   renderMailContent,
-  type AutomationPurpose,
+  type CampaignPurpose,
   type CampaignSettings,
   type MailContent,
   type MailDefaults,
@@ -36,7 +36,7 @@ import { clickUrl, unsubscribeUrl } from './tokens'
 interface DeliverySource {
   kind: string
   name: string
-  purpose: AutomationPurpose
+  purpose: CampaignPurpose
   content: MailContent
   /** Whoever holds this tag has left the automation. */
   exitTag: string | null
@@ -48,7 +48,7 @@ async function readDeliverySource(db: DbClient, delivery: DeliveryRecord): Promi
     return broadcast && {
       kind: CAMPAIGN_MAIL_KINDS.broadcast,
       name: broadcast.name,
-      purpose: 'marketing',
+      purpose: broadcast.purpose,
       content: broadcast.content,
       exitTag: null,
     }
@@ -121,7 +121,7 @@ function memberValues(member: MemberRecord): Record<string, string> {
 /** Render an email the way `member` gets it. Without a delivery (a preview, a test) links are not counted. */
 export async function renderForMember(
   db: DbClient,
-  input: { content: MailContent; purpose: AutomationPurpose; member: MemberRecord | null; deliveryId: string | null; origin: string },
+  input: { content: MailContent; purpose: CampaignPurpose; member: MemberRecord | null; deliveryId: string | null; origin: string },
   context: CampaignContext = campaignContext(db),
 ): Promise<RenderedMailContent> {
   const { member, deliveryId, origin } = input
@@ -147,7 +147,7 @@ export async function renderForMember(
 }
 
 /** Why an email cannot be sent to anyone as it is written, or null. */
-export async function contentProblem(db: DbClient, content: MailContent, purpose: AutomationPurpose, origin: string): Promise<string | null> {
+export async function contentProblem(db: DbClient, content: MailContent, purpose: CampaignPurpose, origin: string): Promise<string | null> {
   const rendered = await tryRender(db, { content, purpose, member: null, deliveryId: null, origin }, campaignContext(db))
   return 'problem' in rendered ? rendered.problem : null
 }
@@ -247,9 +247,10 @@ export async function prepareCampaignMail(
       subject: rendered.subject,
       text: rendered.text,
       html: rendered.html,
+      // To a list, whatever it is about: Postmark wants every such email in this stream.
+      ...(source.purpose === 'marketing' || delivery.broadcastId !== null ? { stream: 'broadcast' as const } : {}),
       ...(source.purpose === 'marketing'
         ? {
-            stream: 'broadcast',
             headers: {
               'List-Unsubscribe': `<${unsubscribeUrl(origin, { memberId: member.id, deliveryId })}>`,
               'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',

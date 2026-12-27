@@ -9,7 +9,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useLeaveGuard } from '@admin/lib/routing'
 import { useConfirmAction } from '@admin/shared/dialogs/ConfirmDeleteDialog'
 import { ApiError } from '@core/http'
-import type { Audience, BroadcastTiming, MailContent } from '@core/mail'
+import type { Audience, BroadcastTiming, CampaignPurpose, MailContent } from '@core/mail'
 import { saveCmsBroadcast, type CmsBroadcast } from '@core/persistence'
 import { getErrorMessage } from '@core/utils/errorMessage'
 
@@ -17,6 +17,7 @@ export interface BroadcastDraft {
   name: string
   content: MailContent
   audience: Audience
+  purpose: CampaignPurpose
   timing: BroadcastTiming
 }
 
@@ -26,7 +27,7 @@ const SAVE_DELAY_MS = 900
 
 export function useBroadcastDraft(broadcast: CmsBroadcast) {
   const [draft, setDraft] = useState<BroadcastDraft>({
-    name: broadcast.name, content: broadcast.content, audience: broadcast.audience, timing: broadcast.timing,
+    name: broadcast.name, content: broadcast.content, audience: broadcast.audience, purpose: broadcast.purpose, timing: broadcast.timing,
   })
   const [save, setSave] = useState<SaveState>({ status: 'saved' })
   const confirmAction = useConfirmAction()

@@ -71,6 +71,7 @@ const AuditActionSchema = Type.Union([
   Type.Literal('mail.template.reset'),
   Type.Literal('mail.campaigns.settings'),
   Type.Literal('mail.campaigns.test'),
+  Type.Literal('mail.campaigns.subscribe'),
   Type.Literal('mail.broadcast.schedule'),
   Type.Literal('mail.broadcast.pause'),
   Type.Literal('mail.broadcast.resume'),
@@ -86,6 +87,7 @@ const AuditActionSchema = Type.Union([
   Type.Literal('member.suspend'),
   Type.Literal('member.unsuspend'),
   Type.Literal('member.signout'),
+  Type.Literal('member.email.start'),
   Type.Literal('member.email.stop'),
   Type.Literal('member.email.allow'),
   // An administrator downloaded a member's data (GET /members/:id/export).

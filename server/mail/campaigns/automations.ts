@@ -18,7 +18,7 @@ import {
   type Audience,
   type Automation,
   type AutomationCreate,
-  type AutomationPurpose,
+  type CampaignPurpose,
   type AutomationStep,
   changesMemberTags,
   type AutomationSummary,
@@ -58,7 +58,7 @@ export interface StoredAutomation {
   steps: StoredStep[]
   exitTag: string | null
   includeExisting: boolean
-  purpose: AutomationPurpose
+  purpose: CampaignPurpose
   revision: number
   activatedAt: string | null
   lastError: string | null

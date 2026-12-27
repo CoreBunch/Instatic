@@ -113,7 +113,7 @@ export async function listDueDeliveries(
        left join mail_automations a on a.id = d.automation_id
       where d.status = 'pending' and d.send_at <= ${due}
         and (b.status = 'sending' or a.status = 'active')
-        ${waiting.marketing ? `and a.purpose = 'service'` : ''}
+        ${waiting.marketing ? `and coalesce(b.purpose, a.purpose) = 'service'` : ''}
         ${waiting.quiet ? `and b.id is not null and ${jsonField('timing_json', 'mode', db.dialect).sql} <> 'smart'` : ''}
       order by d.send_at, d.id
       limit ${params.add(limit)}`,

@@ -90,6 +90,7 @@ export {
   saveCmsMemberSettings,
   allowCmsMemberEmails,
   signOutCmsMember,
+  startCmsMemberEmails,
   stopCmsMemberEmails,
   suspendCmsMember,
   unsuspendCmsMember,

@@ -2,7 +2,7 @@ import { Type } from '@core/utils/typeboxHelpers'
 import {
   AutomationCreateSchema, AutomationInputSchema, BroadcastCreateSchema, BroadcastInputSchema, CampaignSettingsSchema,
   MailConnectorInputSchema, MailConnectorSecretInputSchema, MailConnectorSpeedInputSchema, MailContentTestSchema, MailDefaultsSchema,
-  MailTemplateInputSchema, MailTemplateSendingSchema, MailTestInputSchema, SavedMailDesignInputSchema,
+  MailTemplateInputSchema, MailTemplateSendingSchema, MailTestInputSchema, SavedMailDesignInputSchema, SubscribeAudienceSchema,
 } from '@core/mail'
 import { CreateMemberAppBodySchema, MemberInviteInputSchema, MemberSettingsSchema, MemberTagInputSchema, MemberTagRemoveInputSchema } from '@core/members'
 import { AudienceRequestSchema } from '../../handlers/cms/mailCampaigns'
@@ -34,6 +34,7 @@ export const adminOperations = [
   op('DELETE', 'members/:id', manage, 'Delete a site member'),
   op('POST', 'members/:id/suspend', manage, 'Suspend a site member'),
   op('POST', 'members/:id/unsuspend', manage, 'Restore sign-in for a suspended site member'),
+  op('POST', 'members/:id/start-emails', manage, 'Subscribe a site member who agreed to receive email. Refused when they unsubscribed themselves'),
   op('POST', 'members/:id/stop-emails', manage, 'Unsubscribe a site member from broadcasts and marketing automations'),
   op('POST', 'members/:id/allow-emails', manage, 'Write again to a site member whose address bounced or complained'),
   op('POST', 'members/:id/sign-out', manage, 'End all sessions for a site member'),
@@ -66,6 +67,7 @@ export const adminOperations = [
   op('GET', 'mail/campaigns/history', mail, 'Read new subscribers, emails sent and clicks for each of the last 30 days'),
   op('PUT', 'mail/campaigns/settings', mail, 'Save the postal address, quiet hours and other campaign settings', { bodySchema: CampaignSettingsSchema }),
   op('POST', 'mail/campaigns/audience', mail, 'Count the members an audience reaches and why others are left out', { bodySchema: AudienceRequestSchema }),
+  op('POST', 'mail/campaigns/subscribe', [[mail], [manage]], 'Subscribe the members of an audience who were never asked, because they agreed some other way', { bodySchema: SubscribeAudienceSchema }),
   op('POST', 'mail/campaigns/test', mail, 'Send a test of a broadcast or automation email', { bodySchema: MailContentTestSchema }),
   op('GET', 'mail/broadcasts', mail, 'List broadcasts'),
   op('POST', 'mail/broadcasts', mail, 'Create a broadcast draft', { bodySchema: BroadcastCreateSchema }),
@@ -81,6 +83,7 @@ export const adminOperations = [
   op('DELETE', 'mail/automations/:id', mail, 'Delete an automation that is switched off'),
   op('POST', 'mail/automations/:id/:action', mail, 'activate (needs the revision), pause or duplicate', { bodySchema: revision }),
   op('GET', 'mail/designs', mail, 'List designs saved to start other emails from'),
+  op('GET', 'mail/site-styles', mail, 'Read the site’s classes, and the CSS their values depend on, for use in an email'),
   op('POST', 'mail/designs', mail, 'Save a design to start other emails from', { bodySchema: SavedMailDesignInputSchema }),
   op('DELETE', 'mail/designs/:id', mail, 'Delete a saved design'),
 ]

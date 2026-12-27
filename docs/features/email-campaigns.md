@@ -7,10 +7,10 @@ Email a site sends to its members: one email to many (**broadcasts**), emails th
 ## TL;DR
 
 - **One content shape.** `MailContent` (`src/core/mail/content.ts`): `format` (`text` or `design`), `subject`, `preheader`, a Markdown `body` and a `design`. Templates, broadcasts and automation emails all store it, and `renderMailContent` is the only renderer, on the server and in every preview.
-- **Consent is separate from the account.** Marketing email goes only to members whose `mail_preferences` row says `subscribed`. No row means never asked, which is not a yes.
+- **Consent is separate from the account.** `marketing` email goes only to members whose `mail_preferences` row says `subscribed`. No row means never asked, which is not a yes. `service` email, a broadcast to all members included, goes to every active member with a confirmed address. See "Who gets it".
 - **One planner.** Every email to a member is a `mail_deliveries` row first. A unique index per broadcast and member, and per automation step and member, is what makes sending safe to repeat.
 - **Rendered when it leaves.** Consent, suppression, tags and the campaign's state are checked again at that moment.
-- **Capability:** `mail.manage`. Scheduling, resuming and switching on also need step-up. An automation that gives or takes away member tags also needs `members.manage` to save, copy or switch on, because a tag can open restricted pages; pausing it does not.
+- **Capability:** `mail.manage`. Scheduling, resuming and switching on also need step-up. An automation that gives or takes away member tags also needs `members.manage` to save, copy or switch on, because a tag can open restricted pages; pausing it does not. So does subscribing members.
 
 ---
 
@@ -21,8 +21,10 @@ src/core/mail/
 ├── content.ts                 — MailContent, renderMailContent, the small print a broadcast must carry
 ├── campaigns.ts               — wire shapes of broadcasts, automations, audiences; audienceProblem
 ├── filling.ts                 — where a variable's value may go in a text, an address or an attribute
-└── design/                    — schema, compile (tree → table HTML and text), styles, arrange, build (starters, blocks)
+└── design/                    — schema, compile (tree → table HTML and text), styles, arrange, build (starters, blocks),
+                                 siteClasses (the site's classes in an email)
 server/mail/designs.ts         — designs saved to start other emails from
+server/mail/siteStyles.ts      — the site's classes for the builder, with the CSS they depend on
 server/mail/campaigns/
 ├── scheduler.ts               — the campaign clock
 ├── broadcasts.ts              — mail_broadcasts and its states
@@ -48,11 +50,34 @@ src/admin/pages/email/
 └── campaigns/                 — broadcasts, automations, audience, timing, report
 ```
 
-Tables (migration `054_email_broadcasts`): `mail_broadcasts`, `mail_automations`, `mail_automation_runs`, `mail_deliveries`, `mail_links`, `mail_link_clicks`, `mail_preferences`, `mail_suppressions`, `mail_designs`, `member_activity_hours`. Migration `055_email_sending_scale` adds `mail_provider_reports` and the two tables below.
+Tables (migration `054_email_broadcasts`): `mail_broadcasts`, `mail_automations`, `mail_automation_runs`, `mail_deliveries`, `mail_links`, `mail_link_clicks`, `mail_preferences`, `mail_suppressions`, `mail_designs`, `member_activity_hours`. Migration `055_email_sending_scale` adds `mail_provider_reports` and the two tables below. Migration `056_broadcast_purpose` adds `mail_broadcasts.purpose`.
 
 **Totals are kept, not counted.** Triggers on `mail_deliveries` keep `mail_delivery_totals` (per campaign and step) and `mail_delivery_hours` (per hour sent and clicked), so lists, reports and charts cost the same however much was ever sent. A transaction that settles several deliveries takes them in `inTotalsOrder`, or two of them can block each other on Postgres. Never write to these two tables; only deleting a campaign removes its row (`forgetCampaignStats`). A new number in `CampaignStats` needs a column, a change to all three triggers and a backfill in a new migration.
 
 The lists of broadcasts and automations open with four numbers (`campaigns/campaignStats.tsx`). `GET mail/campaigns/history` feeds their charts: thirty days in the site's time zone (`CAMPAIGN_HISTORY_DAYS`). Clicks are those on emails sent in the same days, so the click rate is a true share. "New" counts members who said yes in that time and still receive email.
+
+---
+
+## Who gets it
+
+Every broadcast and automation has a `purpose` (`CampaignPurposeSchema`), and `exclusionSql` in `audience.ts` is the one place that turns it into who is left out.
+
+| | `marketing` (Subscribers) | `service` (All members) |
+|---|---|---|
+| For | news and offers | the site or service itself, or the member's own account |
+| Never asked | left out, unless the `includeUnasked` setting is on | included |
+| Unsubscribed | left out | included |
+| Suppressed, unconfirmed or suspended | left out | left out |
+| Postal address, unsubscribe link and page, `List-Unsubscribe` | required | not needed (`blockersFor`); an email that has the link anyway needs the page |
+
+A broadcast of either purpose goes to the provider's `broadcast` stream: Postmark asks for that for anything sent to a list.
+
+**An administrator can put members on the list.** Two routes, both behind `members.manage`, both recorded with source `admin` and audited:
+
+- `POST mail/campaigns/subscribe` takes an audience and subscribes those in it who were never asked (`subscribeUnasked`), exactly the ones the count calls `not_asked`. It is offered beside that count in the composer and in Email → Settings (`SubscribeMembersButton`).
+- `POST members/:id/start-emails` subscribes one member, on their panel under Users.
+
+Neither touches a member who unsubscribed themselves (`canSubscribeMember`). An automation with the trigger "agrees to receive email" never starts for a member an administrator subscribed, so putting a list on record welcomes nobody.
 
 ---
 
@@ -78,7 +103,7 @@ draft → scheduled → sending → sent
 - The audience is worked out when it starts, not when it is scheduled.
 - It pauses by itself, with the reason in `last_error`, when its content no longer renders or when too many addresses bounce or complain. Bounces are counted from the last resume.
 - An email whose day (`MAIL_DELIVERY_WINDOW_MS`) runs out keeps its place when the connection was at fault: the connector is paused or not set, the email was never tried, or the site sent nothing at all in that time (this guess is made once per email, `returned_at`). While nothing can be sent the campaign is paused with the last error (`returnUndeliverable`). Otherwise it is that member's failure.
-- "Duplicate" makes a draft of any broadcast. "Write to those who did not click" on a report makes one whose audience is those members.
+- "Duplicate" makes a draft of any broadcast, for the same purpose. "Write to those who did not click" on a report makes one whose audience is those members.
 - A broadcast that another audience refers to cannot be deleted (`broadcastUsedBy`).
 
 ## Automations
@@ -90,7 +115,6 @@ A trigger, an optional audience, and a straight list of steps: email, wait, tag,
 - `mail.manage` without `members.read` can still learn things about members: a report lists addresses, and an audience condition on a profile field answers with a count. Give it to people who may know your members.
 - An edit affects steps not yet reached. Removing the step a member stands at moves them to the next one, with its wait in full.
 - `includeExisting: false` counts from `activated_at`, which starts again when the trigger changes.
-- `purpose: 'service'` may be sent without marketing consent and is only for email about the account itself. Suppressed addresses are never written to, whatever the purpose.
 
 ## Timing
 
@@ -106,10 +130,10 @@ Smart timing is a histogram of `member_activity_hours`, not a prediction. A memb
 ## Consent, unsubscribing and suppression
 
 - A sign-up form can ask with a field named `email_updates`; its value is stored as the wording agreed to. The answer travels in the verification token and counts only once the address is proven in the same browser. A signed-in member changes it with the `email/subscribe` and `email/unsubscribe` forms; the profile form ignores the field.
-- Every broadcast carries `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058) and a visible link. `POST /_instatic/email/unsubscribe/<token>` unsubscribes. `GET` never does, because mail scanners follow links; it leads to the owner's page.
+- Every marketing email carries `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058) and a visible link. `POST /_instatic/email/unsubscribe/<token>` unsubscribes. `GET` never does, because mail scanners follow links; it leads to the owner's page.
 - An email's link can take back the "no" that was given through it, and only that one: an email may have been passed on, so it cannot undo a "no" said elsewhere without signing in (`isAnswerOfLink`). Once the broadcast is deleted there is no record of who used its links, so its links can still unsubscribe but no longer undo it.
 - **No built-in page.** That page is the `emailPreferences` slot in the member settings, built by the owner with the matching member form. With none chosen, or the page unpublished, the visible link has nowhere to go, so scheduling is blocked until there is one.
-- A broadcast without a postal address (campaign settings), an unsubscribe link or a preferences page is not sent. A text email gets the missing small print by itself; a design must have it visible on every screen.
+- Marketing email without a postal address (campaign settings), an unsubscribe link or a preferences page is not sent. A text email gets the missing small print by itself; a design must have it visible on every screen.
 - A permanent bounce or a complaint suppresses the **address** (stored as a hash), so it survives a change of address, a deleted account and a new sign-up.
 
 ## Links and provider reports
@@ -129,6 +153,8 @@ Smart timing is a histogram of `member_activity_hours`, not a prediction. A memb
 - What an unstyled module looks like is one table, `MAIL_MODULE_STYLES`. The canvas (`mailCanvasCss`) and the compiler both read it. `mailModuleTakes` says which properties survive in mail clients; the properties panel offers only those.
 - "Preview and test" shows the compiled email with its sender, subject and preview text, and sends a test. For a broadcast or automation that is what is on the canvas; for a template it is the saved version.
 - "Save as starting point" keeps a copy of a design in `mail_designs` (at most `MAX_SAVED_DESIGNS`), offered under "Your designs" when an email of the same purpose is started.
+- **The site's classes** are in the class picker beside the email's own. `GET mail/site-styles` sends every class that stands on its own (`.card`, not `.card:hover` or `.card .title`), framework utilities included, from the draft on the main branch. `builder/siteClasses.ts` has the browser work out what each comes to at 680 and 375 pixels, in a hidden frame, so `var()`, `clamp()`, `rem`, `color-mix()` and breakpoints become plain values. Properties with no email form are left out, and a class with none left is not offered.
+- An email keeps only the site classes it uses, as they were when it was designed (ids `site:<id>`). A later change to the site does not reach into it, and editing such a class in the builder changes that email alone. A class of the email's own wins over a site class with the same name; the ready-made ones start with `email-` to stay out of the way.
 - `compile.ts` writes nested tables with inline styles, Outlook conditionals, and a media query only for what differs on a phone.
 
 **Adding an email module:** its id in `MAIL_MODULE_IDS`, its look in `MAIL_MODULE_STYLES`, its output in `compile.ts`, its canvas editor and settings in `src/modules/email/`, and a case in `src/__tests__/mail/mailDesign.test.ts`.

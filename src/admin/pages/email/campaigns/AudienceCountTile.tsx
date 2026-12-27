@@ -1,16 +1,19 @@
 /** How many members an email goes to, and why the others are left out. */
+import type { ReactNode } from 'react'
 import { Button } from '@ui/components/Button'
 import { StackedBar } from '@ui/components/charts'
 import { EXCLUSION_LABELS, type AudienceCount } from '@core/mail'
 import { plural } from './labels'
 import styles from './Campaigns.module.css'
 
-export function AudienceCountTile({ count, counting, error, retry }: {
+export function AudienceCountTile({ count, counting, error, retry, action }: {
   count: AudienceCount | null
   counting: boolean
   error: string | null
   /** Count again, when it was the counting that failed. */
   retry?: () => void
+  /** What can be done about those left out. */
+  action?: ReactNode
 }) {
   const left = count ? count.matched - count.eligible : 0
   return (
@@ -44,6 +47,7 @@ export function AudienceCountTile({ count, counting, error, retry }: {
                   </dd>
                 ))}
               </dl>
+              {action}
             </>
           )}
           {left === 0 && count.matched > 0 && <p className={styles.hint}>Nobody is left out: {plural(count.matched, 'member')} matched.</p>}

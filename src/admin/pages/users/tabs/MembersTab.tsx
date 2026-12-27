@@ -36,6 +36,7 @@ import {
   saveCmsMemberSettings,
   allowCmsMemberEmails,
   signOutCmsMember,
+  startCmsMemberEmails,
   stopCmsMemberEmails,
   suspendCmsMember,
   unsuspendCmsMember,
@@ -216,10 +217,17 @@ export function MembersTab({ canManage }: { canManage: boolean }) {
           commit: () => void run(() => suspendCmsMember(member.id), 'The member could not be suspended', `${who} is suspended`),
         }),
       restore: () => void run(() => unsuspendCmsMember(member.id), 'The member could not be restored', `${who} can sign in again`),
+      startEmails: () =>
+        confirmAction({
+          title: `Subscribe ${who}?`,
+          description: 'They get broadcasts with news and offers from now on, and can unsubscribe themselves. Do this only if they agreed to it.',
+          confirmLabel: 'They agreed, subscribe',
+          commit: () => void run(() => startCmsMemberEmails(member.id), 'The member could not be subscribed', `${who} is subscribed`),
+        }),
       stopEmails: () =>
         confirmAction({
           title: `Unsubscribe ${who}?`,
-          description: 'They get no more broadcasts, and only they can subscribe again. Emails about their account still reach them.',
+          description: 'They get no more news and offers. Emails about their account, and broadcasts to all members, still reach them.',
           confirmLabel: 'Unsubscribe',
           commit: () => void run(() => stopCmsMemberEmails(member.id), 'The member could not be unsubscribed', `${who} is unsubscribed`),
         }),

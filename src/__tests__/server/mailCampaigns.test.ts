@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { DEFAULT_MEMBER_SETTINGS } from '@core/members'
 import { DEFAULT_CAMPAIGN_SETTINGS, mailStarters, parseMailDesign, type AutomationCreate } from '@core/mail'
 import { createCapabilityTestHarness, readJson, type CapabilityTestHarness } from '../helpers/capabilityHarness'
+import { MAIN_SCOPE } from '../../../server/branches/scope'
+import { getDraftSite, saveDraftSite } from '../../../server/repositories/site'
 import { publishMemberPages } from '../helpers/memberPages'
 import { createMailConnector } from '../../../server/mail/connectors'
 import { getMailDefaults, saveMailDefaults } from '../../../server/mail/defaults'
@@ -208,6 +210,69 @@ describe('broadcasts and automations', () => {
     expect((await api('POST', `broadcasts/${broken.id}/schedule`, { revision: 1 }, 422)).error).toContain('{nobody}')
     const empty = await draft({ audience: { match: 'all', conditions: [{ field: 'tag', op: 'has', tag: 'vip' }] } })
     expect((await api('POST', `broadcasts/${empty.id}/schedule`, { revision: 1 }, 422)).error).toContain('Nobody')
+  })
+
+  it('sends a broadcast about the site to every member, whatever they said about news', async () => {
+    await member('Ada')
+    await member('Bob', 'unsubscribed')
+    await member('Cy', null)
+    const suspended = await member('Dan')
+    await h.db`update members set status = 'suspended' where id = ${suspended}`
+    // Neither a postal address nor a page to unsubscribe on is needed.
+    await saveCampaignSettings(h.db, { ...DEFAULT_CAMPAIGN_SETTINGS, quietFrom: 0, quietTo: 0 }, userId)
+    await publishMemberPages(h.db, {})
+    await saveMemberSettings(h.db, DEFAULT_MEMBER_SETTINGS)
+    const news = await draft()
+    expect((await api('POST', `broadcasts/${news.id}/schedule`, { revision: 1 }, 422)).error).toContain('postal address')
+    const terms = await draft({ purpose: 'service' })
+    await api('POST', `broadcasts/${terms.id}/schedule`, { revision: 1 }, 200)
+    await turn()
+    await turn()
+    expect(sent.map((mail) => mail.to).sort()).toEqual(['ada@example.com', 'bob@example.com', 'cy@example.com'])
+    expect([sent[0]!.stream, sent[0]!.headers?.['List-Unsubscribe'], sent[0]!.text!.includes('Unsubscribe')]).toEqual(['broadcast', undefined, false])
+    const { broadcast: copy } = await api('POST', `broadcasts/${terms.id}/duplicate`, undefined, 201)
+    expect(copy.purpose).toBe('service')
+    // One that offers a way out needs the page it leads to.
+    const linked = await draft({ purpose: 'service', content: { ...TEXT, body: 'Terms. [Unsubscribe]({unsubscribe.link})' } })
+    expect((await api('POST', `broadcasts/${linked.id}/schedule`, { revision: 1 }, 422)).error).toContain('page')
+  })
+
+  it('subscribes members who were never asked, and nobody who said no', async () => {
+    const ada = await member('Ada', null)
+    const bob = await member('Bob', null)
+    const cy = await member('Cy', 'unsubscribed')
+    await giveMemberTag(h.db, ada, 'vip', 'admin')
+    await giveMemberTag(h.db, cy, 'vip', 'admin')
+    const welcome = (await api('POST', 'automations', { ...automation(), trigger: { on: 'subscribed' } }, 201)).automation
+    await api('POST', `automations/${welcome.id}/activate`, { revision: welcome.revision }, 200)
+    const vip = { match: 'all', conditions: [{ field: 'tag', op: 'has', tag: 'vip' }] }
+
+    const editor = await h.createRoleUser({ name: 'Newsletter', slug: 'newsletter', capabilities: ['mail.manage'] })
+    expect((await h.cms('/admin/api/cms/mail/campaigns/subscribe', { method: 'POST', cookie: editor.cookie, json: { audience: vip } })).status).toBe(403)
+    await api('POST', 'campaigns/subscribe', { audience: { match: 'all', conditions: [{ field: 'tag', op: 'has', tag: '' }] } }, 400)
+
+    expect(await api('POST', 'campaigns/subscribe', { audience: vip }, 200)).toEqual({ subscribed: 1 })
+    expect(await api('POST', 'campaigns/subscribe', { audience: vip }, 200)).toEqual({ subscribed: 0 })
+    const { rows } = await h.db<{ member_id: string; status: string; source: string }>`select member_id, status, source from mail_preferences`
+    expect(Object.fromEntries(rows.map((row) => [row.member_id, row.status]))).toEqual({ [ada]: 'subscribed', [cy]: 'unsubscribed' })
+    // They did not just agree: nothing that welcomes a new subscriber starts.
+    await turn()
+    expect(sent).toEqual([])
+    expect(await setMailPreference(h.db, { memberId: bob, status: 'subscribed', source: 'form' })).toBe(true)
+    await turn()
+    expect(sent.map((mail) => mail.to)).toEqual(['bob@example.com'])
+  })
+
+  it('subscribes one member by hand, unless they unsubscribed themselves', async () => {
+    const change = (id: string, action: string) => h.cms(`/admin/api/cms/members/${id}/${action}`, { method: 'POST', cookie })
+    const ada = await member('Ada', null)
+    expect((await change(ada, 'start-emails')).status).toBe(200)
+    expect(await eligible()).toBe(1)
+    expect((await change(ada, 'stop-emails')).status).toBe(200)
+    expect((await change(ada, 'start-emails')).status).toBe(200)
+    await setMailPreference(h.db, { memberId: ada, status: 'unsubscribed', source: 'one_click' })
+    expect((await change(ada, 'start-emails')).status).toBe(409)
+    expect(await eligible()).toBe(0)
   })
 
   it('pauses with what is left, resumes, and never sends twice', async () => {
@@ -698,8 +763,8 @@ describe('broadcasts and automations', () => {
     // Opening a draft and saving it does not make it one for everyone.
     const unsent = await draft()
     await h.db`update mail_broadcasts set timing_json = ${{ mode: 'someday' }} where id = ${unsent.id}`
-    const { name, content, audience, timing, revision } = await read(unsent.id)
-    await api('PUT', `broadcasts/${unsent.id}`, { name, content, audience, timing, revision }, 422)
+    const { name, content, audience, purpose, timing, revision } = await read(unsent.id)
+    await api('PUT', `broadcasts/${unsent.id}`, { name, content, audience, purpose, timing, revision }, 422)
     expect((await h.db`select status, step_id from mail_automation_runs`).rows).toEqual([{ status: 'active', step_id: 'w' }, { status: 'active', step_id: 'w' }])
   })
 
@@ -727,6 +792,21 @@ describe('broadcasts and automations', () => {
     const { steps } = before
     expect(await saveAutomation(h.db, before, { ...automation({ includeExisting: false }), steps, revision })).toBe(false)
     expect((await getAutomation(h.db, id))!.activatedAt).not.toBeNull()
+  })
+
+  it('hands the builder the classes of the site that stand on their own, with what they refer to', async () => {
+    const site = (await getDraftSite(h.db, MAIN_SCOPE))!
+    const rule = (id: string, selector: string, order: number, styles: Record<string, unknown>, kind: 'class' | 'ambient' = 'class') =>
+      ({ id, name: id, kind, selector, order, styles, contextStyles: {}, createdAt: 0, updatedAt: 0 })
+    const rules = [
+      rule('cta', '.cta', 2, { color: 'var(--brand)' }), rule('lead', '.lead', 1, { fontSize: '2rem' }),
+      rule('hover', '.cta:hover', 3, { color: 'red' }), rule('root', ':root', 0, { '--brand': '#123456' }, 'ambient'),
+    ]
+    await saveDraftSite(h.db, MAIN_SCOPE, { ...site, styleRules: Object.fromEntries(rules.map((item) => [item.id, item])) })
+    const styles = await api('GET', 'site-styles', undefined, 200)
+    expect(styles.classes.map((item: CmsJson) => item.id)).toEqual(['lead', 'cta'])
+    expect(styles.css).toContain('--brand: #123456')
+    expect(styles.contexts.length).toBe(site.breakpoints.length)
   })
 
   it('keeps designs to start other emails from', async () => {

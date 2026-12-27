@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import '@modules/base'
 import '@modules/email'
-import { mailStarters } from '@core/mail'
+import { mailStarters, siteMailClass } from '@core/mail'
+import type { StyleRule } from '@core/page-tree'
 import { borrowEditorWorkspace } from '@admin/pages/email/builder/editorWorkspace'
 import { mailDesignFromSite, siteFromMailDesign } from '@admin/pages/email/builder/mailSite'
 import { useEditorStore } from '@site/store/store'
@@ -12,12 +13,33 @@ const design = () => mailStarters('broadcast', '', () => `n${(count += 1)}`).fin
 describe('an email in the editor store', () => {
   const store = () => useEditorStore.getState()
   const nodes = () => store().site!.pages[0].nodes
-  beforeEach(() => store().loadSite(siteFromMailDesign(design(), 'Northlight', 'broadcast'), 'email'))
+  beforeEach(() => store().loadSite(siteFromMailDesign(design(), 'Northlight', 'broadcast', []), 'email'))
   afterEach(() => store().clearSite())
 
   it('comes out as it went in', () => {
     const own = design()
-    expect(mailDesignFromSite(siteFromMailDesign(own, 'Northlight', 'broadcast'))).toEqual(own)
+    expect(mailDesignFromSite(siteFromMailDesign(own, 'Northlight', 'broadcast', []))).toEqual(own)
+  })
+
+  it('offers the classes of the site, and keeps only those it uses', () => {
+    const rule = (name: string): StyleRule => ({ id: name, name, kind: 'class', selector: `.${name}`, order: 3, styles: {}, contextStyles: {}, createdAt: 0, updatedAt: 0 })
+    const cta = siteMailClass(rule('cta'), 0, { color: 'rgb(18, 52, 86)', paddingTop: '14px', width: 'auto' }, { color: 'rgb(18, 52, 86)', paddingTop: '10px' })!
+    expect([cta.styles, cta.contextStyles]).toEqual([{ color: '#123456', paddingTop: '14px' }, { mobile: { paddingTop: '10px' } }])
+    expect(siteMailClass(rule('grid'), 1, { width: 'auto' }, {})).toBeNull()
+    // The email's own class of that name stays what it is.
+    const clash = siteMailClass(rule('email-button'), 2, { color: 'rgb(0, 0, 0)' }, {})!
+    const own = design()
+    const site = siteFromMailDesign(own, 'Northlight', 'broadcast', [cta, clash])
+    expect([cta.id in site.styleRules, clash.id in site.styleRules]).toEqual([true, false])
+    expect(mailDesignFromSite(site)).toEqual(own)
+
+    store().loadSite(site, 'email')
+    store().addNodeClass(store().site!.pages[0].rootNodeId, cta.id)
+    const kept = mailDesignFromSite(store().site!)
+    expect(kept.styleRules[cta.id]).toEqual(cta)
+    // Opened again after the site changed: the email looks as it did.
+    const changed = { ...cta, styles: { color: '#ffffff' } }
+    expect(siteFromMailDesign(kept, 'Northlight', 'broadcast', [changed]).styleRules[cta.id].styles).toEqual(cta.styles)
   })
 
   it('refuses what no email can hold, and changes nothing', () => {
@@ -35,7 +57,7 @@ describe('an email in the editor store', () => {
     store().toggleBreakpointCollapsed('mobile')
     store().setPropertiesPanelMode('floating')
     useEditorStore.setState({ selectedSelectorClassIds: ['gone'] })
-    const giveBack = borrowEditorWorkspace(() => false, () => store().loadSite(siteFromMailDesign(design(), 'Northlight', 'broadcast'), 'email'))
+    const giveBack = borrowEditorWorkspace(() => false, () => store().loadSite(siteFromMailDesign(design(), 'Northlight', 'broadcast', []), 'email'))
     expect([store().activeBreakpointId, store().collapsedBreakpointIds, store().selectedSelectorClassIds, store().propertiesPanelMode]).toEqual(['desktop', [], [], 'docked'])
     store().toggleBreakpointCollapsed('mobile')
     store().setActiveBreakpoint('mobile')

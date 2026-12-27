@@ -13,6 +13,7 @@ import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors } from 
 import { useMobileViewport } from '@admin/lib/mobileViewport'
 import { useDebouncedValue } from '@admin/lib/useDebouncedValue'
 import type { MailActivityStatus, MailDesign, MailDesignPurpose, MailTemplateVariable, RenderedMailContent } from '@core/mail'
+import type { StyleRule } from '@core/page-tree'
 import { CanvasRoot } from '@site/canvas'
 import { EditorPermissionsProvider } from '@site/EditorPermissionsProvider'
 import { isNarrowEditorChromeViewport, useNarrowEditorChrome } from '@site/layout/responsiveChrome'
@@ -30,6 +31,7 @@ import { WarningDiamondSolidIcon } from 'pixel-art-icons/icons/warning-diamond-s
 import { SendTestDialog } from '../editor/SendTestDialog'
 import { borrowEditorWorkspace } from './editorWorkspace'
 import { mailDesignFromSite, siteFromMailDesign } from './mailSite'
+import { useSiteClasses } from './siteClasses'
 import styles from './EmailBuilder.module.css'
 
 // The body of the email is a page's body; everything in it is an email module.
@@ -60,7 +62,8 @@ export function EmailBuilder({ design, name, purpose, variables, render, from, t
   // The canvas fills in `{site.name}` by itself, from the site it is given.
   const siteName = variables.find((variable) => variable.name === 'site.name')?.sample ?? ''
   const overlay = useRef<HTMLDivElement>(null)
-  const ready = useMailInEditor(design, siteName, purpose, onChange, overlay)
+  const siteClasses = useSiteClasses()
+  const ready = useMailInEditor(design, siteName, purpose, siteClasses, onChange, overlay)
   const phone = useMobileViewport()
   const narrow = useNarrowEditorChrome()
   const inspectorVisible = useEditorStore(selectPropertiesPanelVisible)
@@ -96,13 +99,16 @@ export function EmailBuilder({ design, name, purpose, variables, render, from, t
 }
 
 /** Put the email in the editor store for as long as the builder is open. */
-function useMailInEditor(design: MailDesign, siteName: string, purpose: MailDesignPurpose, onChange: (design: MailDesign) => void, overlay: RefObject<HTMLElement | null>): boolean {
+function useMailInEditor(design: MailDesign, siteName: string, purpose: MailDesignPurpose, siteClasses: readonly StyleRule[] | null, onChange: (design: MailDesign) => void, overlay: RefObject<HTMLElement | null>): boolean {
   const ready = useEditorStore((s) => s.editorSurface === 'email' && s.site !== null)
   const opened = useRef(design)
   const report = useEffectEvent(onChange)
-  const siteOf = useEffectEvent(() => siteFromMailDesign(opened.current, siteName, purpose))
+  const siteOf = useEffectEvent(() => siteFromMailDesign(opened.current, siteName, purpose, siteClasses ?? []))
+
+  const loaded = siteClasses !== null
 
   useEffect(() => {
+    if (!loaded) return
     const giveBack = borrowEditorWorkspace(isNarrowEditorChromeViewport, () => useEditorStore.getState().loadSite(siteOf(), 'email'))
 
     const read = () => {
@@ -135,7 +141,7 @@ function useMailInEditor(design: MailDesign, siteName: string, purpose: MailDesi
       back?.focus({ preventScroll: true })
       giveBack()
     }
-  }, [overlay])
+  }, [overlay, loaded])
 
   return ready
 }

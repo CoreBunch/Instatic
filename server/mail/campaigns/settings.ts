@@ -70,14 +70,12 @@ export function campaignSender(settings: CampaignSettings, defaults: MailDefault
   }
 }
 
-/** What stands in the way of sending. `origin` is the address links can be built from right now, if any. */
-export async function campaignBlockers(db: DbClient, purpose: 'marketing' | 'service', origin: string | null): Promise<CampaignBlocker[]> {
+/** What stands in the way of sending marketing email; `blockersFor` says which of it counts for another kind. `origin` is the address links can be built from right now, if any. */
+export async function campaignBlockers(db: DbClient, origin: string | null): Promise<CampaignBlocker[]> {
   const blockers: CampaignBlocker[] = []
   if (mailDeliveryMode(await getMailDefaults(db)) === 'off') blockers.push('sender')
   if (!origin) blockers.push('public_address')
-  if (purpose === 'marketing') {
-    if ((await getCampaignSettings(db)).postalAddress.trim() === '') blockers.push('postal_address')
-    if (!(await getMemberPagePaths(db)).emailPreferences) blockers.push('preferences_page')
-  }
+  if ((await getCampaignSettings(db)).postalAddress.trim() === '') blockers.push('postal_address')
+  if (!(await getMemberPagePaths(db)).emailPreferences) blockers.push('preferences_page')
   return blockers
 }

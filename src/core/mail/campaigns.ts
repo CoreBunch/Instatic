@@ -8,13 +8,21 @@
 import { Type, type Static } from '@sinclair/typebox'
 import { MEMBER_TAG_PATTERN, type MemberProfileField } from '@core/members'
 import { COMMON_MAIL_VARIABLES } from './catalog'
-import { MailContentSchema, OneLine, UNSUBSCRIBE_VARIABLE } from './content'
+import { MailContentSchema, OneLine, UNSUBSCRIBE_VARIABLE, type MailContent } from './content'
 import { MailDesignSchema } from './design'
 import { MailAddressSchema, type MailTemplateVariable } from './schemas'
 
 const Nullable = <T extends Parameters<typeof Type.Union>[0][number]>(schema: T) => Type.Union([schema, Type.Null()])
 const strict = { additionalProperties: false }
 const Id = Type.String({ minLength: 1, maxLength: 64 })
+
+/**
+ * `marketing` goes only to members who agreed to receive email. `service` is
+ * about the site, or the member's own account, and goes to every member with
+ * a confirmed address, whatever they said about news.
+ */
+export const CampaignPurposeSchema = Type.Union([Type.Literal('marketing'), Type.Literal('service')])
+export type CampaignPurpose = Static<typeof CampaignPurposeSchema>
 
 // ─── Audience ──────────────────────────────────────────────────────────────
 
@@ -146,6 +154,7 @@ export const BroadcastSchema = Type.Object({
   ...BroadcastSummarySchema.properties,
   content: MailContentSchema,
   audience: AudienceSchema,
+  purpose: CampaignPurposeSchema,
   /** Send it back when saving: a save from a stale copy is refused. */
   revision: Type.Integer(),
 })
@@ -156,6 +165,7 @@ export const BroadcastInputSchema = Type.Object(
     name: OneLine(120),
     content: MailContentSchema,
     audience: AudienceSchema,
+    purpose: CampaignPurposeSchema,
     timing: BroadcastTimingSchema,
     revision: Type.Integer({ minimum: 1 }),
   },
@@ -163,7 +173,7 @@ export const BroadcastInputSchema = Type.Object(
 )
 export type BroadcastInput = Static<typeof BroadcastInputSchema>
 export const BroadcastCreateSchema = Type.Object(
-  { name: OneLine(120), content: Type.Optional(MailContentSchema), audience: Type.Optional(AudienceSchema) },
+  { name: OneLine(120), content: Type.Optional(MailContentSchema), audience: Type.Optional(AudienceSchema), purpose: Type.Optional(CampaignPurposeSchema) },
   strict,
 )
 
@@ -232,14 +242,6 @@ export type AutomationStep = Static<typeof AutomationStepSchema>
 export const AutomationStatusSchema = Type.Union([Type.Literal('draft'), Type.Literal('active'), Type.Literal('paused')])
 export type AutomationStatus = Static<typeof AutomationStatusSchema>
 
-/**
- * `marketing` goes only to members who agreed to receive email. `service` is
- * about the member's own account (a welcome, how to get started) and goes to
- * every member with a confirmed address.
- */
-export const AutomationPurposeSchema = Type.Union([Type.Literal('marketing'), Type.Literal('service')])
-export type AutomationPurpose = Static<typeof AutomationPurposeSchema>
-
 const AutomationFields = {
   name: OneLine(120),
   trigger: AutomationTriggerSchema,
@@ -250,7 +252,7 @@ const AutomationFields = {
   exitTag: Nullable(Type.String({ pattern: MEMBER_TAG_PATTERN })),
   /** Also take in members the trigger already holds for when it is switched on. */
   includeExisting: Type.Boolean(),
-  purpose: AutomationPurposeSchema,
+  purpose: CampaignPurposeSchema,
 }
 
 export const AutomationInputSchema = Type.Object({ ...AutomationFields, revision: Type.Integer({ minimum: 1 }) }, strict)
@@ -337,6 +339,22 @@ export const CAMPAIGN_BLOCKER_SENTENCES: Record<CampaignBlocker, string> = {
   postal_address: 'Your postal address is missing. Every broadcast must carry one.',
   preferences_page: 'There is no published page for unsubscribing. Choose one under Members, Settings.',
 }
+
+/** An email that offers a way to unsubscribe needs the page it leads to, whatever it is for. */
+export function offersUnsubscribe(content: MailContent): boolean {
+  return /\{(unsubscribe|preferences)\.link/.test(JSON.stringify(content))
+}
+
+/** The blockers that count for this email. One about the site or an account needs no postal address and no way out. */
+export function blockersFor(blockers: readonly CampaignBlocker[], purpose: CampaignPurpose, contents: readonly MailContent[]): CampaignBlocker[] {
+  if (purpose === 'marketing') return [...blockers]
+  const linked = contents.some(offersUnsubscribe)
+  return blockers.filter((blocker) => blocker === 'sender' || blocker === 'public_address' || (blocker === 'preferences_page' && linked))
+}
+
+/** Members who were never asked, and match, agree through the administrator who says so. */
+export const SubscribeAudienceSchema = Type.Object({ audience: AudienceSchema }, strict)
+export const SubscribeAudienceResponseSchema = Type.Object({ subscribed: Type.Integer() })
 
 export const CampaignOverviewSchema = Type.Object({
   settings: CampaignSettingsSchema,

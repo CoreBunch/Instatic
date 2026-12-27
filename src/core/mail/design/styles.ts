@@ -245,7 +245,7 @@ const KEYWORDS: Readonly<Record<string, RegExp>> = {
 }
 
 /** One declaration as an email carries it, or null when the property or value has no email form. */
-function mailValue(name: string, value: string): string | null {
+export function mailValue(name: string, value: string): string | null {
   if (!MAIL_STYLE_PROPERTIES.has(name)) return null
   if (name in KEYWORDS) return KEYWORDS[name].test(value) ? value : null
   if (name === 'color' || name === 'backgroundColor' || name.endsWith('Color')) {

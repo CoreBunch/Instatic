@@ -2422,4 +2422,12 @@ export const pgMigrations: Migration[] = [
         for each statement execute function mail_deliveries_changed();
     `,
   },
+  {
+    // A broadcast can go to every member (`service`), not only to those who
+    // agreed to receive news.
+    id: '056_broadcast_purpose',
+    sql: `
+      alter table mail_broadcasts add column if not exists purpose text not null default 'marketing';
+    `,
+  },
 ]

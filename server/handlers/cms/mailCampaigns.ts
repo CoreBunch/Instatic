@@ -6,6 +6,7 @@
  *   GET    campaigns/history               the last thirty days, day by day
  *   PUT    campaigns/settings              (step-up)
  *   POST   campaigns/audience              who an audience is, and who is left out and why
+ *   POST   campaigns/subscribe             subscribe the members of an audience who were never asked
  *   POST   campaigns/test                  send one email with sample values (step-up, except to oneself)
  *   GET    broadcasts                      every broadcast with its totals
  *   POST   broadcasts                      a new draft
@@ -24,21 +25,25 @@
  * must not be able to write to everyone.
  *
  * A member tag can open restricted pages, so an automation that changes tags
- * also needs `members.manage`, like changing one by hand.
+ * also needs `members.manage`, like changing one by hand. So does subscribing
+ * members.
  */
 import { Type } from '@sinclair/typebox'
 import {
+  audienceProblem,
   AudienceSchema,
   CAMPAIGN_BLOCKER_SENTENCES,
+  CampaignPurposeSchema,
   CampaignSettingsSchema,
   EMPTY_MAIL_CONTENT,
   EVERYONE,
   MailContentTestSchema,
   SavedMailDesignInputSchema,
+  SubscribeAudienceSchema,
   type AudienceCount,
   type CampaignOverview,
 } from '@core/mail'
-import { requireStepUp } from '../../auth/authz'
+import { requireStepUp, userHasCapability } from '../../auth/authz'
 import { RateLimiter } from '../../auth/rateLimit'
 import type { DbClient } from '../../db/client'
 import { badRequest, jsonResponse, readValidatedBody } from '../../http'
@@ -52,8 +57,9 @@ import { getMailConnector } from '../../mail/connectors'
 import { getMailDefaults } from '../../mail/defaults'
 import { deleteMailDesign, listMailDesigns, MAX_SAVED_DESIGNS, saveMailDesign } from '../../mail/designs'
 import { sendSiteMail } from '../../mail/send'
+import { readMailSiteStyles } from '../../mail/siteStyles'
 import { siteMailVariables } from '../../mail/templates'
-import { countActiveTags, countAudience, countConsent, listAudience } from '../../members/audience'
+import { countActiveTags, countAudience, countConsent, listAudience, subscribeUnasked } from '../../members/audience'
 import { getMemberPagePaths } from '../../members/pages'
 import { getMemberSettings } from '../../members/repository'
 import { deliveryFailure, gate, readMailContent } from './mail'
@@ -75,7 +81,7 @@ async function readOverview(req: Request, db: DbClient): Promise<CampaignOvervie
     settings,
     sender: { fromAddress, fromName },
     reach: eligible,
-    blockers: await campaignBlockers(db, 'marketing', origin),
+    blockers: await campaignBlockers(db, origin),
     consent: await countConsent(db),
     profileFields: (await getMemberSettings(db)).profileFields.map(({ id, label, type }) => ({ id, label, checkbox: type === 'checkbox' })),
     tags: await countActiveTags(db),
@@ -123,7 +129,7 @@ async function handleSaveSettings(req: Request, db: DbClient): Promise<Response>
 export const AudienceRequestSchema = Type.Object(
   {
     audience: AudienceSchema,
-    purpose: Type.Union([Type.Literal('marketing'), Type.Literal('service')]),
+    purpose: CampaignPurposeSchema,
     /** Also work out when each would be sent, for smart timing. */
     smart: Type.Optional(Type.Object({ at: Type.Union([Type.String(), Type.Null()]), windowHours: Type.Integer({ minimum: 6, maximum: 48 }) })),
   },
@@ -157,6 +163,17 @@ async function handleAudience(req: Request, db: DbClient): Promise<Response> {
     timing.fixed = Math.max(0, counted.eligible - timing.personal - timing.site)
   } else timing.fixed = counted.eligible
   return jsonResponse({ count: { ...counted, timing } })
+}
+
+async function handleSubscribe(req: Request, db: DbClient): Promise<Response> {
+  const user = await gate(req, db, false)
+  if (user instanceof Response) return user
+  if (!userHasCapability(user, 'members.manage')) return jsonResponse({ error: 'Only someone who can manage members can subscribe them.' }, { status: 403 })
+  const input = await readValidatedBody(req, SubscribeAudienceSchema)
+  if (!input || audienceProblem(input.audience)) return badRequest('Invalid audience')
+  const subscribed = await subscribeUnasked(db, input.audience, Date.now())
+  if (subscribed > 0) await audit(req, db, user, 'mail.campaigns.subscribe', undefined, String(subscribed))
+  return jsonResponse({ subscribed })
 }
 
 /**
@@ -198,6 +215,12 @@ async function handleTest(req: Request, db: DbClient): Promise<Response> {
 
 // ─── Saved designs ─────────────────────────────────────────────────────────
 
+async function handleSiteStyles(req: Request, db: DbClient): Promise<Response> {
+  const user = await gate(req, db, false)
+  if (user instanceof Response) return user
+  return jsonResponse(await readMailSiteStyles(db))
+}
+
 async function handleListDesigns(req: Request, db: DbClient): Promise<Response> {
   const user = await gate(req, db, false)
   return user instanceof Response ? user : jsonResponse({ designs: await listMailDesigns(db) })
@@ -229,10 +252,12 @@ export const MAIL_CAMPAIGN_ROUTES: Route<[]>[] = [
   { method: 'GET', pattern: `${PREFIX}/campaigns/history`, handler: handleHistory },
   { method: 'PUT', pattern: `${PREFIX}/campaigns/settings`, handler: handleSaveSettings },
   { method: 'POST', pattern: `${PREFIX}/campaigns/audience`, handler: handleAudience },
+  { method: 'POST', pattern: `${PREFIX}/campaigns/subscribe`, handler: handleSubscribe },
   { method: 'POST', pattern: `${PREFIX}/campaigns/test`, handler: handleTest },
   ...MAIL_BROADCAST_ROUTES,
   ...MAIL_AUTOMATION_ROUTES,
   { method: 'GET', pattern: `${PREFIX}/designs`, handler: handleListDesigns },
+  { method: 'GET', pattern: `${PREFIX}/site-styles`, handler: handleSiteStyles },
   { method: 'POST', pattern: `${PREFIX}/designs`, handler: handleSaveDesign },
   { method: 'DELETE', pattern: DESIGN, handler: handleDeleteDesign },
 ]

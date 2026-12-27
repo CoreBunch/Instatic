@@ -15,7 +15,7 @@
  * queue, not this file, does the sending, with its retries and its pause for
  * a broken connector.
  */
-import { CAMPAIGN_BLOCKER_SENTENCES, type CampaignSettings, type MailDefaults } from '@core/mail'
+import { blockersFor, CAMPAIGN_BLOCKER_SENTENCES, type CampaignSettings, type MailDefaults } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { isoDate, nowIso } from '@core/utils/isoDate'
 import type { DbClient } from '../../db/client'
@@ -89,7 +89,7 @@ async function prepareBroadcast(db: DbClient, id: string, planner: TimingPlanner
     const members = await listAudience(
       db,
       broadcast.audience,
-      { purpose: 'marketing', includeUnasked: settings.includeUnasked },
+      { purpose: broadcast.purpose, includeUnasked: settings.includeUnasked },
       { after, limit: pageSize, now },
     )
     const times =
@@ -119,12 +119,16 @@ async function prepareBroadcast(db: DbClient, id: string, planner: TimingPlanner
   await db`update mail_broadcasts set prepared_at = ${nowIso()} where id = ${id}`
 }
 
-/** Something a broadcast cannot go without went missing while it was being sent: stop, and say what. */
+/** Something a broadcast cannot go without went missing while it was being sent: stop, and say what. True when no marketing email can go. */
 async function pauseBlockedBroadcasts(db: DbClient): Promise<boolean> {
-  const missing = await campaignBlockers(db, 'marketing', await campaignLinkOrigin(db))
+  const missing = await campaignBlockers(db, await campaignLinkOrigin(db))
   if (missing.length === 0) return false
   const { rows } = await db<{ id: string }>`select id from mail_broadcasts where status = 'sending'`
-  for (const { id } of rows) await pauseBroadcast(db, id, CAMPAIGN_BLOCKER_SENTENCES[missing[0]])
+  for (const { id } of rows) {
+    const broadcast = await readBroadcast(db, id)
+    const [blocker] = broadcast ? blockersFor(missing, broadcast.purpose, [broadcast.content]) : []
+    if (blocker) await pauseBroadcast(db, id, CAMPAIGN_BLOCKER_SENTENCES[blocker])
+  }
   return true
 }
 

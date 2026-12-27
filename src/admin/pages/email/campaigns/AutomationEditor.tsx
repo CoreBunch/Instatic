@@ -29,7 +29,7 @@ import { TargetSolidIcon } from 'pixel-art-icons/icons/target-solid'
 import { TrashSolidIcon } from 'pixel-art-icons/icons/trash-solid'
 import { ZapSolidIcon } from 'pixel-art-icons/icons/zap-solid'
 import { ApiError } from '@core/http'
-import { audienceProblem, changesMemberTags, EVERYONE, TAG_STEPS_NEED_MEMBERS, type AutomationTrigger, type CampaignOverview } from '@core/mail'
+import { audienceProblem, blockersFor, changesMemberTags, EVERYONE, TAG_STEPS_NEED_MEMBERS, type AutomationTrigger, type CampaignOverview } from '@core/mail'
 import { activateCmsAutomation, pauseCmsAutomation, saveCmsAutomation, sendCmsMailContentTest, type CmsAutomation, type CmsAutomationDraft, type CmsAutomationStep } from '@core/persistence'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { WorkspaceSection } from '@admin/shared/SettingsWorkspace/WorkspaceSection'
@@ -119,8 +119,7 @@ export function AutomationEditor({ automation: loaded, overview, options, onBack
   useLeaveGuard(dirty, (leave) => confirmAction({ title: 'Leave without saving?', description: 'Your changes to this automation are lost.', confirmLabel: 'Leave', commit: leave }))
   const running = automation.status === 'active'
   const step = draft.steps.find((item) => item.id === selected) ?? null
-  // Emails about the member's own account need no postal address and no way to unsubscribe.
-  const blockers = draft.purpose === 'marketing' ? overview.blockers : overview.blockers.filter((blocker) => blocker === 'sender' || blocker === 'public_address')
+  const blockers = blockersFor(overview.blockers, draft.purpose, draft.steps.flatMap((item) => (item.type === 'email' ? [item.content] : [])))
 
   const triggerProblem = draft.trigger.on === 'tagged' && draft.trigger.tag === '' ? 'Choose the tag that starts it.' : audienceProblem(draft.audience)
   const problems = new Map(draft.steps.map((item) => [item.id, stepProblem(item, mail)]))

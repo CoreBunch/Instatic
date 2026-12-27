@@ -15,14 +15,16 @@ import {
   BroadcastsResponseSchema,
   CampaignHistoryResponseSchema,
   CampaignOverviewResponseSchema,
+  MailSiteStylesSchema,
   MailTestResponseSchema,
   parseMailDesign,
   SavedMailDesignsResponseSchema,
+  SubscribeAudienceResponseSchema,
   type Audience,
   type AudienceCount,
   type Automation,
   type AutomationCreate,
-  type AutomationPurpose,
+  type CampaignPurpose,
   type AutomationStep,
   type AutomationSummary,
   type Broadcast,
@@ -37,6 +39,7 @@ import {
   type MailContentInput,
   type MailDesign,
   type MailDesignPurpose,
+  type MailSiteStyles,
 } from '@core/mail'
 
 const PATH = '/admin/api/cms/mail'
@@ -74,10 +77,15 @@ export async function saveCmsCampaignSettings(settings: CampaignSettings): Promi
 }
 
 export async function countCmsAudience(
-  input: { audience: Audience; purpose: AutomationPurpose; smart?: { at: string | null; windowHours: number } },
+  input: { audience: Audience; purpose: CampaignPurpose; smart?: { at: string | null; windowHours: number } },
   signal?: AbortSignal,
 ): Promise<AudienceCount> {
   return (await call('POST', 'campaigns/audience', AudienceCountResponseSchema, 'Could not count the audience', input, signal)).count
+}
+
+/** Subscribe the members of an audience who were never asked. Answers with how many that were. */
+export async function subscribeCmsAudience(audience: Audience): Promise<number> {
+  return (await call('POST', 'campaigns/subscribe', SubscribeAudienceResponseSchema, 'The members could not be subscribed', { audience })).subscribed
 }
 
 export async function sendCmsMailContentTest(to: string, content: MailContent): Promise<MailActivityStatus> {
@@ -98,7 +106,7 @@ export async function getCmsBroadcast(id: string, signal?: AbortSignal): Promise
 
 export async function saveCmsBroadcast(
   id: string,
-  input: { name: string; content: MailContent; audience: Audience; timing: BroadcastTiming; revision: number },
+  input: { name: string; content: MailContent; audience: Audience; purpose: CampaignPurpose; timing: BroadcastTiming; revision: number },
 ): Promise<CmsBroadcast> {
   return readBroadcast(await call('PUT', `broadcasts/${segment(id)}`, BroadcastResponseSchema, 'Could not save the broadcast', input))
 }
@@ -175,4 +183,8 @@ export async function saveCmsMailDesign(input: { name: string; purpose: MailDesi
 
 export async function deleteCmsMailDesign(id: string): Promise<CmsSavedMailDesign[]> {
   return readDesigns(await call('DELETE', `designs/${segment(id)}`, SavedMailDesignsResponseSchema, 'Could not delete the design'))
+}
+
+export function getCmsMailSiteStyles(signal?: AbortSignal): Promise<MailSiteStyles> {
+  return call('GET', 'site-styles', MailSiteStylesSchema, 'Could not load the site’s classes', undefined, signal)
 }
