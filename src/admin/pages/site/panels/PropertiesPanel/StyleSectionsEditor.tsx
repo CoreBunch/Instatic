@@ -14,7 +14,7 @@
 
 import { lazy, Suspense, useState } from 'react'
 import type { CSSPropertyBag } from '@core/page-tree'
-import type { EditorSurface } from '@core/module-engine'
+import type { EditorSurface } from '@site/store/slices/site/types'
 import { useEditorStore } from '@site/store/store'
 import { ClassPropertyRow } from './ClassPropertyRow'
 import { Section } from '@ui/components/Section'
@@ -40,7 +40,6 @@ import {
 } from './cssControlTypes'
 import { hasStyleValue } from './styleValueUtils'
 import { useEditorPreference } from '@site/preferences/editorPreferences'
-import { useStartingStyles } from './startingStyles'
 import styles from './StyleRuleComposer.module.css'
 import sectionStyles from '@ui/components/Section/Section.module.css'
 
@@ -115,8 +114,7 @@ export function StyleSectionsEditor({
   onClearPreview,
 }: StyleSectionsEditorProps) {
   const surface = useEditorStore((s) => s.editorSurface)
-  const { takes } = useStartingStyles()
-  const visibleStyleSections = getVisibleStyleSections(styleQuery, textElement, surface, takes)
+  const visibleStyleSections = getVisibleStyleSections(styleQuery, textElement, surface)
 
   // Default open/closed state for every section, from the user preference.
   const sectionsExpanded = useEditorPreference('propertiesSectionsExpanded')
@@ -127,7 +125,6 @@ export function StyleSectionsEditor({
         <div key={section.id} data-style-section={section.id}>
           <StyleSectionGroup
             key={sectionKey}
-            surface={surface}
             onChangeMany={onChangeMany}
             searching={Boolean(styleQuery.trim())}
             section={section}
@@ -169,7 +166,6 @@ export function StyleSectionsEditor({
 // ---------------------------------------------------------------------------
 
 interface StyleSectionGroupProps {
-  surface: EditorSurface
   searching: boolean
   section: ClassStyleSectionDefinition
   currentStyles: Record<string, unknown>
@@ -187,7 +183,6 @@ interface StyleSectionGroupProps {
 }
 
 function StyleSectionGroup({
-  surface,
   searching,
   section,
   currentStyles,
@@ -202,10 +197,9 @@ function StyleSectionGroup({
   onPreview,
   onClearPreview,
 }: StyleSectionGroupProps) {
-  const { values: startingValues } = useStartingStyles()
   const [pending, setPending] = useState<keyof CSSPropertyBag>()
   const standing = STANDING_ROWS[section.id]
-  const extras = section.id === LAYOUT_SECTION_ID ? EXTRA_LAYOUT_PROPERTIES
+  const extras = section.id === LAYOUT_SECTION_ID ? EXTRA_LAYOUT_PROPERTIES.filter((prop) => section.properties.includes(prop))
     : standing ? section.properties.filter((prop) => !standing.includes(prop) && !BORDER_CONTROLS.has(prop)) : []
   const rows = standing ? [
     ...standing.filter((prop) => section.properties.includes(prop)),
@@ -251,8 +245,6 @@ function StyleSectionGroup({
             <span className={styles.spacingLabel}>Spacing</span>
             <SpacingBoxControl
               key={activeTab}
-              // Outlook ignores margins on the sides of an element.
-              marginSides={surface === 'email' ? 'vertical' : 'all'}
               storedStyles={storedStyles}
               currentStyles={currentStyles}
               onChange={onChange}
@@ -287,7 +279,7 @@ function StyleSectionGroup({
             onPreview={onPreview}
             onClearPreview={onClearPreview}
           />
-        ) : section.id === 'size' && surface === 'site' && rows.some((prop) => prop === 'width' || prop === 'height') ? (
+        ) : section.id === 'size' && rows.some((prop) => prop === 'width' || prop === 'height') ? (
           <SizeSection
             currentStyles={currentStyles}
             storedStyles={storedStyles}
@@ -312,7 +304,7 @@ function StyleSectionGroup({
             if (prop === 'boxShadow' && !hasCustomShadow(currentStyles[prop])) return null
             if ((prop === 'filter' || prop === 'backdropFilter') && /^blur\([^()]*\)$/i.test(String(currentStyles[prop]))) return null
           }
-          if (section.id === 'size' && surface === 'site' && (prop === 'width' || prop === 'height')) return null
+          if (section.id === 'size' && (prop === 'width' || prop === 'height')) return null
           if (prop === 'fontSize' || prop === 'lineHeight') {
             if (prop === 'lineHeight' && rows.includes('fontSize')) return null
             return <TypographyMetrics key="metrics" stored={storedStyles} current={currentStyles}
@@ -343,7 +335,7 @@ function StyleSectionGroup({
           const currentValue = currentStyles[prop]
           const fallbackValue = hasStyleValue(currentValue)
             ? currentValue
-            : (startingValues[prop] ?? getCSSPropertyDefaultValue(prop))
+            : getCSSPropertyDefaultValue(prop)
 
           return (
             <ClassPropertyRow
@@ -380,18 +372,16 @@ function StyleSectionGroup({
 // Section filtering by search query
 // ---------------------------------------------------------------------------
 
-function getVisibleStyleSections(query: string, textElement: boolean, surface: EditorSurface, takes: (property: string) => boolean): ReadonlyArray<ClassStyleSectionDefinition> {
+function getVisibleStyleSections(query: string, textElement: boolean, surface: EditorSurface): ReadonlyArray<ClassStyleSectionDefinition> {
   const normalizedQuery = query.trim().toLowerCase()
 
   return orderedStyleSections(textElement, surface).map((section) => ({
     ...section,
     properties: section.properties.filter(
       (prop) =>
-        takes(prop) && (
-          !normalizedQuery ||
-          sectionMatchesQuery(section, normalizedQuery) ||
-          propertyMatchesQuery(prop, normalizedQuery)
-        ),
+        !normalizedQuery ||
+        sectionMatchesQuery(section, normalizedQuery) ||
+        propertyMatchesQuery(prop, normalizedQuery),
     ),
   })).filter((section) => section.properties.length > 0)
 }

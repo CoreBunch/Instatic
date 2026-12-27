@@ -7,6 +7,7 @@ export {
   mailValueProblem,
   MailValueJoinedError,
   MailRendererUnavailableError,
+  showMailValues,
   unknownMailVariables,
   type MailVariables,
 } from './filling'

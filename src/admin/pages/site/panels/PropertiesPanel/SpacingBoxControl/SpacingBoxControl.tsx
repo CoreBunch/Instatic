@@ -50,7 +50,6 @@ import { CloseIcon } from 'pixel-art-icons/icons/close'
 import { cn } from '@ui/cn'
 import { TokenAwareInput } from '@site/property-controls/TokenAwareInput'
 import { useSpacingTokens, type Token } from '@site/property-controls/tokenUtils'
-import { useStartingStyles } from '../startingStyles'
 import styles from './SpacingBoxControl.module.css'
 
 // ---------------------------------------------------------------------------
@@ -58,7 +57,6 @@ import styles from './SpacingBoxControl.module.css'
 // ---------------------------------------------------------------------------
 
 const SIDES = ['top', 'right', 'bottom', 'left'] as const
-const VERTICAL_SIDES = ['top', 'bottom'] as const
 type Side = (typeof SIDES)[number]
 type Box = 'padding' | 'margin'
 
@@ -78,8 +76,6 @@ interface SpacingBoxControlProps {
    * a higher-specificity rule and is NOT committed to history.
    */
   onPreview?: (patch: Partial<CSSPropertyBag>) => void
-  /** Which sides of the margin can be set. Defaults to all four. */
-  marginSides?: 'all' | 'vertical'
   /** Clear any active preview. Called on hover-leave / menu close. */
   onClearPreview?: () => void
 }
@@ -150,18 +146,15 @@ export function SpacingBoxControl({
   onRemove,
   onPreview,
   onClearPreview,
-  marginSides = 'all',
 }: SpacingBoxControlProps) {
-  const sidesOf = (box: Box): readonly Side[] => (box === 'margin' && marginSides === 'vertical' ? VERTICAL_SIDES : SIDES)
   const tokens = useSpacingTokens()
 
   // ── Per-box state ──────────────────────────────────────────────────────
   const padding = computeBoxState(storedStyles, 'padding')
   const margin = computeBoxState(storedStyles, 'margin')
 
-  const inForce = { ...useStartingStyles().values, ...currentStyles }
-  const paddingFallback = computeBoxState(inForce, 'padding')
-  const marginFallback = computeBoxState(inForce, 'margin')
+  const paddingFallback = computeBoxState(currentStyles, 'padding')
+  const marginFallback = computeBoxState(currentStyles, 'margin')
 
   // ── Linked-mode toggles (UI state) ─────────────────────────────────────
   // Empty boxes start split: the first side edit should not fan out.
@@ -185,7 +178,7 @@ export function SpacingBoxControl({
   const applyValue = (box: Box, side: Side | 'all', resolved: string | undefined) => {
     const isLinked = box === 'padding' ? paddingLinked : marginLinked
     const sidesToWrite: Side[] =
-      side === 'all' || isLinked ? [...sidesOf(box)] : [side]
+      side === 'all' || isLinked ? [...SIDES] : [side]
 
     for (const s of sidesToWrite) {
       onChange(sideKey(box, s), resolved)
@@ -213,7 +206,7 @@ export function SpacingBoxControl({
     const preferredSide = focused?.box === box ? focused.side : null
     const sourceSide = pickSyncSourceSide(state, preferredSide)
     const value = state.effective[sourceSide] || fallback.effective[sourceSide] || undefined
-    for (const side of sidesOf(box)) onChange(sideKey(box, side), value)
+    for (const side of SIDES) onChange(sideKey(box, side), value)
     setLinked(true)
   }
 
@@ -228,7 +221,7 @@ export function SpacingBoxControl({
   const previewValue = (box: Box, side: Side, resolved: string | undefined) => {
     if (!onPreview) return
     const isLinked = box === 'padding' ? paddingLinked : marginLinked
-    const sidesToWrite: Side[] = isLinked ? [...sidesOf(box)] : [side]
+    const sidesToWrite: Side[] = isLinked ? [...SIDES] : [side]
     const patch: Partial<CSSPropertyBag> = {}
     for (const s of sidesToWrite) {
       // Cast to never because CSSPropertyBag values are typed per-key;
@@ -246,7 +239,6 @@ export function SpacingBoxControl({
     <div className={styles.root}>
       <SpacingBox
         box="margin"
-        sides={sidesOf('margin')}
         label="Margin"
         state={margin}
         fallback={marginFallback}
@@ -265,7 +257,6 @@ export function SpacingBoxControl({
         nested={
           <SpacingBox
             box="padding"
-            sides={SIDES}
             label="Padding"
             state={padding}
             fallback={paddingFallback}
@@ -298,7 +289,6 @@ export function SpacingBoxControl({
 
 interface SpacingBoxProps {
   box: Box
-  sides: readonly Side[]
   label: string
   state: BoxState
   fallback: BoxState
@@ -319,7 +309,6 @@ interface SpacingBoxProps {
 
 function SpacingBox({
   box,
-  sides,
   label,
   state,
   fallback,
@@ -354,7 +343,7 @@ function SpacingBox({
             onClick={onToggleLinked}
             aria-pressed={linked}
             aria-label={linked ? `Unlink ${label} sides` : `Link all ${label} sides`}
-            tooltip={linked ? sides.length === 4 ? 'Linked — edits all four sides' : 'Linked — edits both sides' : 'Split — edit each side separately'}
+            tooltip={linked ? 'Linked — edits all four sides' : 'Split — edit each side separately'}
             className={cn(styles.linkBtn, linked && styles.linkBtnActive)}
           >
             <LinkIcon size={12} aria-hidden="true" />
@@ -376,7 +365,7 @@ function SpacingBox({
       </div>
 
       <div className={styles.boxBody}>
-        {sides.map((side) => (
+        {SIDES.map((side) => (
           <SideInput
             key={side}
             phone={phone}

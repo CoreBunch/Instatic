@@ -1,176 +1,153 @@
 /**
  * The styles of an email drawn in the canvas builder.
  *
- * `MAIL_MODULE_STYLES` is what each email module looks like before anyone
- * styles it. The canvas shows it as CSS with no specificity
- * (`mailCanvasCss`), so any class wins over it; the compiler starts from the
- * same table. `computeMailStyles` then does by hand what a browser's cascade
- * does on the canvas (defaults, classes in order, inline styles, inherited
- * text properties), because an email carries its styles inline.
+ * The canvas shows an email with the browser's own cascade, over the same
+ * reset a page has. An email carries its styles inline, so
+ * `computeMailStyles` does by hand what that cascade does: what each element
+ * starts from, its classes in order, its inline styles, and the text
+ * properties it inherits.
  */
 import type { PageNode, StyleRule } from '@core/page-tree'
-import { MAIL_ROOT_MODULE_ID, type MailDesign } from './schema'
+import { resolveHtmlTag } from '@core/htmlAttributes'
+import type { MailDesign } from './schema'
 
 /** The context id of the mobile frame on the email canvas. */
 export const MAIL_MOBILE_CONTEXT = 'mobile'
 export const MAIL_MOBILE_QUERY = '(max-width: 600px)'
-export const MAIL_CONTENT_WIDTH = 600
+/** The widths of the two frames of the email canvas. */
+export const MAIL_DESKTOP_WIDTH = 680
+export const MAIL_PHONE_WIDTH = 375
 
-export const MAIL_FONT_STACK = 'Helvetica, Arial, sans-serif'
+const MAIL_FONT_STACK = 'Helvetica, Arial, sans-serif'
 
 export type MailStyles = Record<string, string>
 
+const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
+const PADDING = SIDES.map((side) => `padding${side}`)
+const MARGIN = SIDES.map((side) => `margin${side}`)
+const CORNERS = ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius']
+
 /**
- * The CSS an email may use. Everything else (flex, grid, position, shadows,
- * filters) is dropped by a mail client that matters, Outlook on Windows
- * first of all, so the builder does not offer it.
+ * The CSS an email may use. Flex and grid are written as tables. Position,
+ * shadows, filters and pictures behind text have no form that Outlook on
+ * Windows shows, so the builder does not offer them.
  */
 export const MAIL_STYLE_PROPERTIES: ReadonlySet<string> = new Set([
-  'backgroundColor',
-  'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
-  'marginTop', 'marginBottom',
-  'width', 'maxWidth', 'height',
-  'borderTopWidth', 'borderTopStyle', 'borderTopColor',
-  'borderRightWidth', 'borderRightStyle', 'borderRightColor',
-  'borderBottomWidth', 'borderBottomStyle', 'borderBottomColor',
-  'borderLeftWidth', 'borderLeftStyle', 'borderLeftColor',
-  'borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius',
+  'backgroundColor', ...PADDING, ...MARGIN, ...CORNERS,
+  'width', 'maxWidth', 'height', 'minHeight',
+  ...SIDES.flatMap((side) => [`border${side}Width`, `border${side}Style`, `border${side}Color`]),
   'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing',
-  'textAlign', 'textDecoration', 'textTransform', 'color',
+  'textAlign', 'textDecoration', 'textTransform', 'color', 'listStyleType',
+  'display', 'flexDirection', 'flexWrap', 'justifyContent', 'alignItems', 'alignSelf', 'justifyItems', 'justifySelf',
+  'flexGrow', 'flexShrink', 'flexBasis', 'rowGap', 'columnGap', 'gridTemplateColumns', 'gridColumnStart', 'gridColumnEnd',
 ])
 
-/** Every side at once, for a style stored as a shorthand. */
-const SHORTHANDS: Readonly<Record<string, readonly string[]>> = {
-  borderWidth: ['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth'],
-  borderStyle: ['borderTopStyle', 'borderRightStyle', 'borderBottomStyle', 'borderLeftStyle'],
-  borderColor: ['borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor'],
-  borderRadius: ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius'],
+/** Split on spaces outside brackets. */
+export const cssWords = (value: string): string[] => value.match(/(?:[^\s()]+(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?|\([^()]*\))+/g) ?? []
+
+const perSide = (names: readonly string[]) => (value: string): MailStyles => {
+  const [top, right = top, bottom = top, left = right] = cssWords(value)
+  return Object.fromEntries([top, right, bottom, left].map((part, at) => [names[at], part]))
+}
+const line = (sides: readonly string[]) => (value: string): MailStyles => {
+  const styles: MailStyles = {}
+  for (const word of cssWords(value)) {
+    const part = /^(none|hidden|solid|dashed|dotted|double|groove|ridge|inset|outset)$/.test(word) ? 'Style' : /^[\d.]/.test(word) ? 'Width' : 'Color'
+    for (const side of sides) styles[`border${side}${part}`] = word
+  }
+  return styles
+}
+const both = (first: string, second: string, split: RegExp) => (value: string): MailStyles => {
+  const [one, two] = value.split(split)
+  return { [first]: one, [second]: two ?? one }
 }
 
-const MARGIN = ['marginTop', 'marginBottom']
-const BORDER = ['Top', 'Right', 'Bottom', 'Left'].flatMap((side) => [`border${side}Width`, `border${side}Style`, `border${side}Color`])
-const CORNERS = ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius']
-const PADDING = ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft']
-const TEXT = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'textAlign', 'textDecoration', 'textTransform', 'color']
-const BOX = ['backgroundColor', ...PADDING, ...BORDER, ...CORNERS]
-
-/** The styles the compiler carries out on each module. A module that is not listed takes none. */
-const MODULE_PROPERTIES: Readonly<Record<string, ReadonlySet<string>>> = {
-  [MAIL_ROOT_MODULE_ID]: new Set(['backgroundColor', ...PADDING, ...TEXT]),
-  'email.section': new Set([...BOX, ...MARGIN, ...TEXT, 'maxWidth']),
-  'email.columns': new Set([...BOX, ...MARGIN, ...TEXT]),
-  'email.column': new Set([...BOX, ...TEXT]),
-  'email.heading': new Set([...BOX, ...MARGIN, ...TEXT]),
-  'email.text': new Set([...BOX, ...MARGIN, ...TEXT]),
-  'email.button': new Set([...BOX, ...MARGIN, ...TEXT]),
-  'email.links': new Set([...BOX, ...MARGIN, ...TEXT]),
-  'email.image': new Set([...MARGIN, ...BORDER, ...CORNERS, 'width']),
-  'email.divider': new Set([...MARGIN, ...BORDER]),
-  'email.spacer': new Set([...MARGIN, 'height', 'backgroundColor']),
+/** Styles that stand for several, as the ones they stand for. */
+const SHORTHANDS: Readonly<Record<string, (value: string) => MailStyles>> = {
+  padding: perSide(PADDING),
+  margin: perSide(MARGIN),
+  borderWidth: perSide(SIDES.map((side) => `border${side}Width`)),
+  borderStyle: perSide(SIDES.map((side) => `border${side}Style`)),
+  borderColor: perSide(SIDES.map((side) => `border${side}Color`)),
+  borderRadius: perSide(CORNERS),
+  border: line(SIDES),
+  ...Object.fromEntries(SIDES.map((side) => [`border${side}`, line([side])])),
+  gap: both('rowGap', 'columnGap', /\s+/),
+  gridColumn: (value) => {
+    const [start, end = 'auto'] = value.split('/').map((part) => part.trim())
+    return { gridColumnStart: start, gridColumnEnd: end }
+  },
+  flex: (value) => {
+    if (value === 'none') return { flexGrow: '0', flexShrink: '0', flexBasis: 'auto' }
+    if (value === 'auto') return { flexGrow: '1', flexShrink: '1', flexBasis: 'auto' }
+    const words = cssWords(value)
+    const numbers = words.filter((word) => /^[\d.]+$/.test(word))
+    const [grow = '1', shrink = '1'] = numbers
+    return { flexGrow: grow, flexShrink: shrink, flexBasis: words.find((word) => !numbers.includes(word)) ?? '0%' }
+  },
+  listStyle: (value) => ({ listStyleType: value }),
 }
 
-/** Whether an email shows this style on this module. The builder offers no other. */
-export function mailModuleTakes(moduleId: string, property: string): boolean {
-  const names = SHORTHANDS[property] ?? [property]
-  return names.every((name) => MODULE_PROPERTIES[moduleId]?.has(name) ?? false)
+/** Whether an email can carry this style, so that the builder offers it. */
+export function mailTakesStyle(property: string): boolean {
+  return MAIL_STYLE_PROPERTIES.has(property) || Object.hasOwn(SHORTHANDS, property)
 }
 
 const INHERITED = [
-  'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'textAlign', 'textTransform', 'color',
+  'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'textAlign', 'textDecoration', 'textTransform', 'color', 'listStyleType',
 ] as const
 
-const pad = (top: string, right = top, bottom = top, left = right): MailStyles => ({
-  paddingTop: top, paddingRight: right, paddingBottom: bottom, paddingLeft: left,
-})
-const radius = (value: string): MailStyles => ({
-  borderTopLeftRadius: value, borderTopRightRadius: value, borderBottomLeftRadius: value, borderBottomRightRadius: value,
-})
-
-export const MAIL_MODULE_STYLES: Readonly<Record<string, MailStyles>> = {
-  [MAIL_ROOT_MODULE_ID]: {
-    backgroundColor: '#f4f4f5',
-    ...pad('32px', '0px'),
-    fontFamily: MAIL_FONT_STACK,
-    fontSize: '16px',
-    lineHeight: '1.6',
-    color: '#27272a',
-    textAlign: 'left',
-  },
-  'email.section': { maxWidth: `${MAIL_CONTENT_WIDTH}px`, backgroundColor: '#ffffff', ...pad('32px') },
-  'email.columns': { marginBottom: '16px' },
-  'email.column': {},
-  'email.heading': { fontWeight: '700', lineHeight: '1.25', color: '#18181b', marginBottom: '12px' },
-  'email.text': { marginBottom: '16px' },
-  'email.button': {
-    backgroundColor: '#18181b', color: '#ffffff', fontWeight: '600', fontSize: '16px', lineHeight: '1.25',
-    textAlign: 'center', ...pad('14px', '24px'), ...radius('6px'), marginBottom: '16px',
-  },
-  'email.image': { width: '100%', marginBottom: '16px' },
-  'email.divider': {
-    borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: '#e4e4e7', marginTop: '8px', marginBottom: '24px',
-  },
-  'email.spacer': { height: '24px' },
-  'email.links': { textAlign: 'center', fontSize: '14px', marginBottom: '16px' },
+/** What the page of an email starts from: the reset every page of a site has. */
+const ROOT_STYLES: MailStyles = {
+  fontFamily: "-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+  fontSize: '16px', fontWeight: 'normal', fontStyle: 'normal', lineHeight: '1.5', letterSpacing: '0',
+  textAlign: 'left', textTransform: 'none', color: '#000000', listStyleType: 'none', textDecoration: 'none', backgroundColor: 'transparent',
 }
 
-/** A heading's size follows its level until someone sets one. */
-export const MAIL_HEADING_SIZES: Readonly<Record<string, string>> = { h1: '30px', h2: '22px', h3: '18px' }
+/** What a browser gives a tag by itself, as far as the reset leaves it. */
+const TAG_STYLES: Readonly<Record<string, MailStyles>> = {
+  h1: { fontSize: '2em', fontWeight: 'bold' }, h2: { fontSize: '1.5em', fontWeight: 'bold' }, h3: { fontSize: '1.17em', fontWeight: 'bold' },
+  h4: { fontWeight: 'bold' }, h5: { fontSize: '0.83em', fontWeight: 'bold' }, h6: { fontSize: '0.67em', fontWeight: 'bold' },
+  small: { fontSize: '0.8333em' }, strong: { fontWeight: 'bold' }, b: { fontWeight: 'bold' }, em: { fontStyle: 'italic' }, i: { fontStyle: 'italic' },
+  u: { textDecoration: 'underline' }, s: { textDecoration: 'line-through' }, del: { textDecoration: 'line-through' },
+  code: { fontFamily: 'Menlo, Consolas, monospace', fontSize: '0.8125em' },
+  hr: { borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: '#808080' },
+}
+const INLINE_TAGS: ReadonlySet<string> = new Set([
+  'span', 'small', 'strong', 'em', 'a', 'b', 'i', 'u', 's', 'del', 'code', 'mark', 'sub', 'sup', 'br', 'label', 'time', 'abbr', 'cite', 'q', 'none',
+])
 
-/** A module's starting look for these props. */
-function moduleStyles(node: PageNode): MailStyles {
-  const base = MAIL_MODULE_STYLES[node.moduleId] ?? {}
-  if (node.moduleId !== 'email.heading') return base
-  return { ...base, fontSize: MAIL_HEADING_SIZES[String(node.props.level)] ?? MAIL_HEADING_SIZES.h2 }
+/** The tag an element is on the canvas. `none` is a text without one. */
+export function mailTag(node: PageNode): string {
+  switch (node.moduleId) {
+    case 'base.container': return resolveHtmlTag(node.props.tag, node.props.customTag).toLowerCase()
+    case 'base.text': return String(node.props.tag || 'p')
+    case 'base.list': return node.props.listType === 'ordered' ? 'ol' : 'ul'
+    case 'base.link': return 'a'
+    case 'base.button': return 'button'
+    case 'base.image': return 'img'
+    default: return 'body'
+  }
+}
+
+function startingStyles(node: PageNode): MailStyles {
+  const tag = mailTag(node)
+  const styles: MailStyles = { ...TAG_STYLES[tag] }
+  if (tag === 'button') styles.display = 'inline-block'
+  else styles.display = INLINE_TAGS.has(tag) ? 'inline' : 'block'
+  return styles
+}
+
+/**
+ * The stylesheet of the email canvas, on top of a page's reset: the few
+ * things browsers do not agree on, pinned to what the email will have.
+ */
+export function mailCanvasCss(): string {
+  const rules = Object.entries(TAG_STYLES).map(([tag, styles]) => `:where(${tag}){${tag === 'hr' ? 'border:0;' : ''}${mailCss(styles, Object.keys(styles))}}`)
+  return [`:where(body){${mailCss(ROOT_STYLES, Object.keys(ROOT_STYLES))}}`, ...rules, ':where([data-module-id="base.button"]){display:inline-block}'].join('\n')
 }
 
 const camelToKebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
-
-const declarations = (styles: MailStyles) =>
-  Object.entries(styles).map(([name, value]) => `${camelToKebab(name)}:${value}`).join(';')
-
-/**
- * The stylesheet the canvas shows an unstyled email with. `:where()` has no
- * specificity, so whatever the author sets wins, as it does when compiled.
- * The layout rules (flex) exist on the canvas only: the compiler writes the
- * same arrangement as tables.
- */
-export function mailCanvasCss(): string {
-  const rules: string[] = [
-    `:where(body){margin:0;min-height:100vh;box-sizing:border-box;${declarations(MAIL_MODULE_STYLES[MAIL_ROOT_MODULE_ID])}}`,
-    ':where([data-module-id^="email."]){box-sizing:border-box;margin:0}',
-    ':where([data-module-id="email.section"]){display:flex;flex-direction:column;width:100%;margin-left:auto;margin-right:auto}',
-    ':where([data-module-id="email.columns"]){display:flex;align-items:flex-start;gap:var(--mail-gap)}',
-    ':where([data-mail-valign="middle"]){align-items:center}',
-    ':where([data-mail-valign="bottom"]){align-items:flex-end}',
-    ':where([data-mail-empty]){margin:0;padding:16px;border:1px dashed #a1a1aa;border-radius:4px;color:#71717a;font-size:13px;text-align:center}',
-    ':where([data-module-id="email.column"]){display:flex;flex-direction:column;flex:1 1 0;min-width:0}',
-    ...[1, 2, 3, 4, 5, 6].map((at) => `:where([data-module-id="email.columns"]) > :where(:nth-child(${at})){flex-grow:var(--mail-share-${at})}`),
-    ':where([data-module-id="email.button"]){display:inline-block;align-self:flex-start;text-decoration:none}',
-    ':where([data-module-id="email.image"]){display:block;height:auto;max-width:100%}',
-    ':where([data-module-id="email.links"] a){color:inherit;text-decoration:underline}',
-    ':where([data-module-id="email.text"]) :where(p,ul,ol,blockquote,h1,h2,h3){margin:0 0 12px}',
-    ':where([data-module-id="email.text"]) :where(ul,ol){padding-left:24px}',
-    ':where([data-module-id="email.text"]) :where(a){color:inherit;text-decoration:underline}',
-    ':where([data-module-id="email.text"]) > :last-child{margin-bottom:0}',
-    ':where([data-mail-align="center"]){align-self:center}',
-    ':where([data-mail-align="right"]){align-self:flex-end}',
-    ':where([data-mail-align="full"]){align-self:stretch;display:block}',
-  ]
-  for (const [moduleId, styles] of Object.entries(MAIL_MODULE_STYLES)) {
-    if (moduleId === MAIL_ROOT_MODULE_ID) continue
-    rules.push(`:where([data-module-id="${moduleId}"]){${declarations(styles)}}`)
-  }
-  for (const [level, size] of Object.entries(MAIL_HEADING_SIZES)) {
-    rules.push(`:where(${level}[data-module-id="email.heading"]){font-size:${size}}`)
-  }
-  rules.push(
-    `@media ${MAIL_MOBILE_QUERY}{` +
-      ':where([data-module-id="email.columns"][data-mail-stack="true"]){flex-direction:column;align-items:stretch;gap:16px}' +
-      ':where([data-module-id="email.columns"][data-mail-stack="true"]) > :where(*){flex:none;width:100%}' +
-      '[data-module-id][data-mail-hide-on-phone="true"]{display:none}}',
-  )
-  return rules.join('\n')
-}
 
 // ─── Values a mail client reads ────────────────────────────────────────────
 
@@ -182,7 +159,7 @@ const hex2 = (value: number) => Math.round(Math.min(255, Math.max(0, value))).to
 /** Any colour the picker writes, as six-digit hex on white. Null for one no mail client would read. */
 export function mailColor(value: string): string | null {
   const text = value.trim().toLowerCase()
-  if (text in NAMED) return NAMED[text]
+  if (Object.hasOwn(NAMED, text)) return NAMED[text]
   let channels: [number, number, number, number]
   if (HEX.test(text)) {
     let digits = text.slice(1)
@@ -217,13 +194,13 @@ export function mailColor(value: string): string | null {
 }
 
 /** A length in whole pixels, or null when it is not one (a percentage, `auto`, `calc()`). */
-export function mailPixels(value: string | undefined): number | null {
+export function mailPixels(value: string | undefined, em = 16): number | null {
   const match = /^(-?\d*\.?\d+)(px|rem|em|pt)?$/.exec(value?.trim() ?? '')
   if (!match) return null
   const amount = parseFloat(match[1])
   if (!Number.isFinite(amount) || amount < 0) return null
   const unit = match[2]
-  return Math.round(unit === 'rem' || unit === 'em' ? amount * 16 : unit === 'pt' ? (amount * 4) / 3 : amount)
+  return Math.round(unit === 'em' ? amount * em : unit === 'rem' ? amount * 16 : unit === 'pt' ? (amount * 4) / 3 : amount)
 }
 
 function mailFontFamily(value: string): string {
@@ -236,44 +213,46 @@ function mailFontFamily(value: string): string {
   return /^(serif|sans-serif|monospace)$/.test(names[names.length - 1]) ? quoted.join(', ') : `${quoted.join(', ')}, ${MAIL_FONT_STACK}`
 }
 
+const POSITIONS = /^(normal|stretch|start|end|left|right|center|flex-start|flex-end|self-start|self-end|baseline|space-between|space-around|space-evenly|auto)$/
 const KEYWORDS: Readonly<Record<string, RegExp>> = {
   fontWeight: /^(normal|bold|[1-9]00)$/,
   fontStyle: /^(normal|italic)$/,
   textAlign: /^(left|center|right)$/,
   textDecoration: /^(none|underline|line-through)$/,
   textTransform: /^(none|uppercase|lowercase|capitalize)$/,
+  listStyleType: /^(none|disc|circle|square|decimal)$/,
+  display: /^(none|block|inline|inline-block|flex|inline-flex|grid|inline-grid|flow-root|list-item)$/,
+  flexDirection: /^(row|column|row-reverse|column-reverse)$/,
+  flexWrap: /^(nowrap|wrap)$/,
+  justifyContent: POSITIONS, alignItems: POSITIONS, alignSelf: POSITIONS, justifyItems: POSITIONS, justifySelf: POSITIONS,
+  flexGrow: /^\d*\.?\d+$/, flexShrink: /^\d*\.?\d+$/,
+  gridTemplateColumns: /^[\w\s().,%-]+$/,
+  gridColumnStart: /^(auto|span \d+|-?\d+)$/, gridColumnEnd: /^(auto|span \d+|-?\d+)$/,
 }
+/** What undoes a style set elsewhere, and so is no length. */
+const NO_LIMIT: Readonly<Record<string, string>> = { width: 'auto', height: 'auto', maxWidth: 'none', minHeight: 'auto', flexBasis: 'auto', marginLeft: 'auto', marginRight: 'auto' }
+const SHARES = new Set(['width', 'maxWidth', 'flexBasis'])
 
-/** One declaration as an email carries it, or null when the property or value has no email form. */
-export function mailValue(name: string, value: string): string | null {
+/** One declaration as an email carries it, or null when the property or value has no email form. `em` is the size of the text. */
+export function mailValue(name: string, value: string, em = 16): string | null {
   if (!MAIL_STYLE_PROPERTIES.has(name)) return null
-  if (name in KEYWORDS) return KEYWORDS[name].test(value) ? value : null
-  if (name === 'color' || name === 'backgroundColor' || name.endsWith('Color')) {
-    return value === 'transparent' && name === 'backgroundColor' ? value : mailColor(value)
-  }
-  if (name.endsWith('Style')) return /^(none|solid|dashed|dotted|double)$/.test(value) ? value : null
+  if (name in KEYWORDS) return KEYWORDS[name].test(value) ? value : value === 'start' && name === 'textAlign' ? 'left' : null
+  if (NO_LIMIT[name] === value) return value
+  if ((name === 'rowGap' || name === 'columnGap') && value === 'normal') return '0px'
+  if (name === 'color' || name.endsWith('Color')) return value === 'transparent' && name === 'backgroundColor' ? value : mailColor(value)
+  if (name.endsWith('Style')) return /^(none|hidden|solid|dashed|dotted|double)$/.test(value) ? value.replace('hidden', 'none') : null
   if (name === 'fontFamily') return mailFontFamily(value)
   if (name === 'lineHeight' && /^\d*\.?\d+$/.test(value)) return value
-  if (name === 'letterSpacing') return value === 'normal' ? '0' : /^-?\d*\.?\d+(px|em)$/.test(value) ? value : null
+  if (name === 'lineHeight' && value === 'normal') return '1.2'
+  if (name === 'letterSpacing') return value === 'normal' ? '0' : /^-?\d*\.?\d+(px|em)$/.test(value) || value === '0' ? value : null
   if (/%$/.test(value)) {
     const share = parseFloat(value)
     if (name === 'lineHeight') return String(share / 100)
-    return name === 'width' && share > 0 && share <= 100 ? `${share}%` : null
+    if (name === 'fontSize') return `${Math.round((em * share) / 100)}px`
+    return SHARES.has(name) && share >= 0 && share <= 100 ? `${share}%` : null
   }
-  const pixels = mailPixels(value)
+  const pixels = mailPixels(value, em)
   return pixels === null ? null : `${pixels}px`
-}
-
-function apply(moduleId: string, target: MailStyles, styles: Record<string, unknown> | undefined, dropped: Set<string>): void {
-  for (const [name, raw] of Object.entries(styles ?? {})) {
-    if (raw === null || raw === undefined || raw === '') continue
-    const text = String(raw).trim()
-    for (const property of SHORTHANDS[name] ?? [name]) {
-      const value = MODULE_PROPERTIES[moduleId]?.has(property) ? mailValue(property, text) : null
-      if (value === null) dropped.add(camelToKebab(name))
-      else target[property] = value
-    }
-  }
 }
 
 export interface ComputedMailStyles {
@@ -293,16 +272,39 @@ export function computeMailStyles(
     .map((id): StyleRule | undefined => design.styleRules[id])
     .filter((rule): rule is StyleRule => rule !== undefined && rule.kind === 'class')
     .sort((a, b) => a.order - b.order)
+
+  /** The last value of each property that an email can carry, as it is written. */
+  const cascade = (context: keyof ComputedMailStyles): MailStyles => {
+    const written: MailStyles = {}
+    const apply = (styles: Record<string, unknown> | undefined) => {
+      for (const [name, raw] of Object.entries(styles ?? {})) {
+        if (raw === null || raw === undefined || raw === '') continue
+        const value = String(raw).trim()
+        for (const [property, part] of Object.entries(Object.hasOwn(SHORTHANDS, name) ? SHORTHANDS[name](value) : { [name]: value })) {
+          if (part === 'inherit' || part === 'unset' || part === 'initial') delete written[property]
+          else if (part === undefined || mailValue(property, part) === null) dropped.add(camelToKebab(name))
+          else written[property] = part
+        }
+      }
+    }
+    for (const rule of rules) apply(rule.styles)
+    if (context === 'mobile') for (const rule of rules) apply(rule.contextStyles[MAIL_MOBILE_CONTEXT])
+    apply(node.inlineStyles)
+    return written
+  }
+
   const compute = (context: keyof ComputedMailStyles): MailStyles => {
-    const styles: MailStyles = {}
+    const styles: MailStyles = parent ? {} : { ...ROOT_STYLES }
     for (const name of INHERITED) {
       const value = parent?.[context][name]
       if (value !== undefined) styles[name] = value
     }
-    Object.assign(styles, moduleStyles(node))
-    for (const rule of rules) apply(node.moduleId, styles, rule.styles, dropped)
-    if (context === 'mobile') for (const rule of rules) apply(node.moduleId, styles, rule.contextStyles[MAIL_MOBILE_CONTEXT], dropped)
-    apply(node.moduleId, styles, node.inlineStyles, dropped)
+    const written = { ...startingStyles(node), ...cascade(context) }
+    if (written.fontSize) styles.fontSize = mailValue('fontSize', written.fontSize, mailPixels(styles.fontSize) ?? 16) ?? styles.fontSize
+    const em = mailPixels(styles.fontSize) ?? 16
+    for (const [name, value] of Object.entries(written)) {
+      if (name !== 'fontSize') styles[name] = mailValue(name, value, em) ?? value
+    }
     return styles
   }
   return { desktop: compute('desktop'), mobile: compute('mobile') }
@@ -316,19 +318,4 @@ export function mailCss(styles: MailStyles, names: readonly string[]): string {
     if (value !== undefined) css += `${camelToKebab(name)}:${value};`
   }
   return css
-}
-
-/**
- * What an element looks like before its own classes: its module's look and
- * what it inherits. The builder shows these as the values in force.
- */
-export function mailStartingStyles(design: MailDesign, nodeId: string): MailStyles {
-  const { nodes } = design.tree
-  const path: PageNode[] = []
-  for (let node: PageNode | undefined = nodes[nodeId]; node; node = node.parentId ? nodes[node.parentId] : undefined) path.unshift(node)
-  const own = path.pop()
-  if (!own) return {}
-  let parent: ComputedMailStyles | null = null
-  for (const node of path) parent = computeMailStyles(design, node, parent, new Set())
-  return computeMailStyles(design, { ...own, classIds: [], inlineStyles: undefined }, parent, new Set()).desktop
 }

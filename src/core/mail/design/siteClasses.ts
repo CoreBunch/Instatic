@@ -25,6 +25,12 @@ export type MailSiteStyles = Static<typeof MailSiteStylesSchema>
 
 /** What tells a class of the site from one that was made for this email. */
 const SITE_CLASS_PREFIX = 'site:'
+
+/** The id a class goes by on the other side: in an email for one of the site, on the site for one in an email. */
+export function siteClassCounterpart(id: string): string {
+  return id.startsWith(SITE_CLASS_PREFIX) ? id.slice(SITE_CLASS_PREFIX.length) : `${SITE_CLASS_PREFIX}${id}`
+}
+
 /** After the ready-made ones, before what is added to the email later, and the same every time it is opened. */
 const SITE_CLASS_ORDER = 1000
 

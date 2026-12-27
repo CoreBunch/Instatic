@@ -36,6 +36,7 @@ import { sendViaBrevo, sendViaMailgun, sendViaPostmark, sendViaResend } from './
 import { sendViaSes } from './sesDriver'
 import { formatFromHeader, MailDeliveryError, sendViaSmtp, type MailRetry, type OutgoingMail } from './smtpDriver'
 import { describeWordingProblem, getMailTemplate, siteMailVariables } from './templates'
+import { loadMailPictures } from './pictures'
 
 export class MailNotConfiguredError extends Error {
   constructor() {
@@ -346,6 +347,7 @@ export async function buildTemplateMail(
     key: input.key,
     variables: template.variables,
     values,
+    pictures: await loadMailPictures(db, template),
     marketing: false,
   })
   // The owner's wording cannot be sent as written: a link that does not

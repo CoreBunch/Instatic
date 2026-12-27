@@ -1,10 +1,10 @@
 /**
  * An email drawn in the canvas builder, as stored.
  *
- * It is the same node tree and the same class registry a page has, so the
- * site editor's canvas, layers and style controls work on it unchanged. What
- * differs is the modules (`email.*`, `src/modules/email/`) and what becomes
- * of it: `compile.ts` turns it into the table-based HTML mail clients read.
+ * It is the same node tree, the same modules and the same class registry a
+ * page has, so the site editor's canvas, layers and style controls work on it
+ * unchanged. What differs is what becomes of it: `compile.ts` turns it into
+ * the table-based HTML mail clients read.
  */
 import { Type, type Static } from '@sinclair/typebox'
 import { parseStyleRule, parsePageNode, reindexNodeParents, type NodeTree, type PageNode, type StyleRule } from '@core/page-tree'
@@ -15,18 +15,8 @@ export const MAIL_DESIGN_VERSION = 1
 export const MAIL_DESIGN_MAX_NODES = 600
 const MAX_DESIGN_CLASSES = 300
 
-export const MAIL_MODULE_IDS = [
-  'email.section',
-  'email.columns',
-  'email.column',
-  'email.heading',
-  'email.text',
-  'email.button',
-  'email.image',
-  'email.divider',
-  'email.spacer',
-  'email.links',
-] as const
+/** The modules of a page that an email can carry. Forms, video, loops and scripts do nothing in an inbox. */
+export const MAIL_MODULE_IDS = ['base.container', 'base.text', 'base.link', 'base.button', 'base.image', 'base.list'] as const
 export type MailModuleId = (typeof MAIL_MODULE_IDS)[number]
 
 export const MAIL_ROOT_MODULE_ID = 'base.body'
@@ -69,7 +59,7 @@ export class MailDesignError extends Error {
 /**
  * Read a stored or submitted design. Throws `MailDesignError` for a tree that
  * cannot be an email: a missing root, an element of a module that has no
- * email form (pasted from a page), a child that is not there, or a loop.
+ * email form (a form, a video), a child that is not there, or a loop.
  */
 export function parseMailDesign(raw: unknown): MailDesign {
   if (!isRecord(raw) || !isRecord(raw.tree) || !isRecord(raw.tree.nodes) || typeof raw.tree.rootNodeId !== 'string') {
@@ -91,7 +81,7 @@ export function parseMailDesign(raw: unknown): MailDesign {
     }
     if (node.id !== id) throw new MailDesignError('An element of this email has the wrong id.', path)
     if (!isMailModuleId(node.moduleId)) {
-      throw new MailDesignError(`"${node.moduleId}" is a page element and cannot be used in an email.`, path)
+      throw new MailDesignError(`"${node.moduleId}" does nothing in an inbox and cannot be used in an email.`, path)
     }
     nodes[id] = node
   }

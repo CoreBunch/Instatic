@@ -41,7 +41,7 @@ import { AudienceEditor, DaysInput, type AudienceOptions } from './AudienceEdito
 import { emailStep, waitStep } from './automationRecipes'
 import { Blockers, type SetupSection } from './Blockers'
 import { BroadcastFooter } from './BroadcastComposer'
-import { campaignMail, type CampaignMail } from './campaignMail'
+import { useCampaignMail, type CampaignMail } from './campaignMail'
 import { automationStatus, audienceSentence, plural, share, triggerSentence, type AudienceNames } from './labels'
 import { StatTiles } from './StatTiles'
 import { StepTile, type RailStep } from './StepRail'
@@ -112,14 +112,15 @@ export function AutomationEditor({ automation: loaded, overview, options, onBack
   const [testing, setTesting] = useState(false)
   const [conflict, setConflict] = useState(false)
 
-  const mail = campaignMail(overview, draft.purpose)
+  const emails = draft.steps.flatMap((item) => (item.type === 'email' ? [item.content] : []))
+  const mail = useCampaignMail(overview, draft.purpose, emails)
   const names = { profile: options.profile, broadcasts: options.broadcasts }
   const change = (patch: Partial<CmsAutomationDraft>) => setDraft((current) => ({ ...current, ...patch }))
   const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(automation))
   useLeaveGuard(dirty, (leave) => confirmAction({ title: 'Leave without saving?', description: 'Your changes to this automation are lost.', confirmLabel: 'Leave', commit: leave }))
   const running = automation.status === 'active'
   const step = draft.steps.find((item) => item.id === selected) ?? null
-  const blockers = blockersFor(overview.blockers, draft.purpose, draft.steps.flatMap((item) => (item.type === 'email' ? [item.content] : [])))
+  const blockers = blockersFor(overview.blockers, draft.purpose, emails)
 
   const triggerProblem = draft.trigger.on === 'tagged' && draft.trigger.tag === '' ? 'Choose the tag that starts it.' : audienceProblem(draft.audience)
   const problems = new Map(draft.steps.map((item) => [item.id, stepProblem(item, mail)]))

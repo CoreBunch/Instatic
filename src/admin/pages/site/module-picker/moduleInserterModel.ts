@@ -1,5 +1,7 @@
-import type { AnyModuleDefinition, EditorSurface } from '@core/module-engine'
+import type { AnyModuleDefinition } from '@core/module-engine'
+import type { EditorSurface } from '@site/store/slices/site/types'
 import type { SavedLayout } from '@core/layouts'
+import { isMailModuleId } from '@core/mail'
 import {
   DEFAULT_MODULE_INSERTER_PREFERENCE,
   type ModuleInserterItemRef,
@@ -26,8 +28,6 @@ export interface RegistryModuleForInserter {
   name: string
   category: string
   description?: string
-  surfaces?: readonly EditorSurface[]
-  insertable?: boolean
 }
 
 interface BaseInserterItem {
@@ -88,11 +88,6 @@ const HIDDEN_MODULE_IDS = new Set([
 export const DEFAULT_MODULE_INSERTER_FAVORITES =
   DEFAULT_MODULE_INSERTER_PREFERENCE.favorites
 
-/** The quick inserts of the email builder. The saved favorites are the user's for pages. */
-export const EMAIL_INSERTER_FAVORITES: ModuleInserterItemRef[] = [
-  'email.section', 'email.columns', 'email.heading', 'email.text', 'email.image', 'email.button',
-].map((id) => ({ kind: 'module', id }))
-
 export function moduleAccentForCategory(category: string): ModuleInserterAccent {
   if (category === 'Forms') return 'mint'
   if (category === 'Media') return 'sky'
@@ -106,7 +101,7 @@ export function moduleAccentForCategory(category: string): ModuleInserterAccent 
  * (hidden / disabled-with-reason / insertable).
  */
 export interface ModuleInsertionContext {
-  /** Pages and emails each have their own modules. */
+  /** An email offers the modules an inbox can show. */
   surface: EditorSurface
   /** The active document is a Visual Component definition tree. */
   isVCMode: boolean
@@ -126,6 +121,7 @@ type ModuleAvailability =
 /**
  * Editor insertion rules for a registry module in the given context.
  *
+ * - An email holds only what an inbox can show → the rest is hidden.
  * - Auto-materialized internals (`base.body`, VC refs, slot instances) are
  *   never user-insertable → hidden.
  * - `base.slot-outlet` only means something inside a VC definition → hidden
@@ -139,8 +135,8 @@ export function moduleAvailability(
   mod: RegistryModuleForInserter,
   context: ModuleInsertionContext,
 ): ModuleAvailability {
-  if (HIDDEN_MODULE_IDS.has(mod.id) || mod.insertable === false) return { kind: 'hidden' }
-  if (!(mod.surfaces ?? ['site']).includes(context.surface)) return { kind: 'hidden' }
+  if (HIDDEN_MODULE_IDS.has(mod.id)) return { kind: 'hidden' }
+  if (context.surface === 'email' && !isMailModuleId(mod.id)) return { kind: 'hidden' }
   if (mod.id === 'base.slot-outlet' && !context.isVCMode) return { kind: 'hidden' }
   if (mod.id === 'base.outlet') {
     if (context.isVCMode) {

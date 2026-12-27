@@ -1,8 +1,8 @@
 import type { CmsMediaAsset } from '@core/persistence/cmsMedia'
-import type { EditorSurface } from '@core/module-engine'
+import type { EditorSurface } from '@site/store/slices/site/types'
 import { targetBucket } from './mediaExplorerUtils'
 
-export type MediaCanvasModuleId = 'base.image' | 'base.video' | 'email.image'
+export type MediaCanvasModuleId = 'base.image' | 'base.video'
 
 export interface MediaCanvasInsertion {
   moduleId: MediaCanvasModuleId
@@ -14,7 +14,7 @@ export function mediaCanvasInsertionForAsset(asset: CmsMediaAsset, surface: Edit
   const bucket = targetBucket(asset)
   if (bucket === 'images') {
     return {
-      moduleId: surface === 'email' ? 'email.image' : 'base.image',
+      moduleId: 'base.image',
       defaults: { src: asset.publicPath },
       name: 'Image',
     }

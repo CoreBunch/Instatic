@@ -166,7 +166,7 @@ export function MultiSelectionInspector({
             <CopySolidIcon size={13} aria-hidden="true" />
             Duplicate
           </Button>
-          {!isEmail && <Button
+          <Button
             ref={wrapButtonRef}
             variant="secondary"
             size="sm"
@@ -177,7 +177,7 @@ export function MultiSelectionInspector({
           >
             <CheckboxSolidIcon size={13} aria-hidden="true" />
             Wrap…
-          </Button>}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -267,7 +267,7 @@ export function MultiSelectionInspector({
             y={wrapMenu.y}
             onClose={closeWrapMenu}
             onWrapContainer={handlers.wrapContainer}
-            onWrapLoop={handlers.wrapLoop}
+            onWrapLoop={isEmail ? undefined : handlers.wrapLoop}
           />,
           document.body,
         )}
@@ -280,7 +280,8 @@ interface WrapMenuProps {
   y: number
   onClose: () => void
   onWrapContainer: () => void
-  onWrapLoop: () => void
+  /** Omitted where there are no loops. */
+  onWrapLoop?: () => void
 }
 
 function WrapMenu({ x, y, onClose, onWrapContainer, onWrapLoop }: WrapMenuProps) {
@@ -296,12 +297,12 @@ function WrapMenu({ x, y, onClose, onWrapContainer, onWrapLoop }: WrapMenuProps)
         </span>
         Container
       </ContextMenuItem>
-      <ContextMenuItem onClick={onWrapLoop}>
+      {onWrapLoop && <ContextMenuItem onClick={onWrapLoop}>
         <span aria-hidden="true">
           <BoxStackSolidIcon size={13} />
         </span>
         Loop
-      </ContextMenuItem>
+      </ContextMenuItem>}
     </ContextMenu>
   )
 }

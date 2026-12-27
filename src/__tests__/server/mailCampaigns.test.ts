@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { DEFAULT_MEMBER_SETTINGS } from '@core/members'
-import { DEFAULT_CAMPAIGN_SETTINGS, mailStarters, parseMailDesign, type AutomationCreate } from '@core/mail'
+import { DEFAULT_CAMPAIGN_SETTINGS, EMPTY_MAIL_CONTENT, mailStarters, parseMailDesign, type AutomationCreate } from '@core/mail'
 import { createCapabilityTestHarness, readJson, type CapabilityTestHarness } from '../helpers/capabilityHarness'
 import { MAIN_SCOPE } from '../../../server/branches/scope'
 import { getDraftSite, saveDraftSite } from '../../../server/repositories/site'
@@ -10,7 +10,7 @@ import { saveMailDefaults } from '../../../server/mail/defaults'
 import { __resetMailQueuePauseForTesting, drainMailQueue, setCampaignRefill } from '../../../server/mail/delivery'
 import { getAutomation, saveAutomation } from '../../../server/mail/campaigns/automations'
 import { campaignHistory } from '../../../server/mail/campaigns/history'
-import { campaignContext, campaignRetryAt, prepareCampaignMail } from '../../../server/mail/campaigns/compose'
+import { campaignContext, campaignRetryAt, prepareCampaignMail, renderForMember } from '../../../server/mail/campaigns/compose'
 import { readProviderEvents } from '../../../server/mail/campaigns/providerEvents'
 import { runCampaigns } from '../../../server/mail/campaigns/scheduler'
 import { saveCampaignSettings } from '../../../server/mail/campaigns/settings'
@@ -873,6 +873,23 @@ describe('broadcasts and automations', () => {
     await api('POST', 'designs', { name: 'Broken', purpose: 'broadcast', design: { ...design, tree: { rootNodeId: 'gone', nodes: {} } } }, 400)
     expect((await api('DELETE', `designs/${designs[0].id}`, undefined, 200)).designs).toEqual([])
     await api('DELETE', `designs/${designs[0].id}`, undefined, 404)
+  })
+
+  it('describes the pictures of a design as the media library does', async () => {
+    await h.db`
+      insert into media_assets (id, filename, mime_type, size_bytes, storage_path, public_path, storage_adapter_id, externally_hosted, alt_text, width, height, uploaded_by_user_id)
+      values ('hut', 'hut.png', 'image/png', 100, 'hut.png', '/uploads/hut.png', '', ${false}, 'A hut in the snow', 300, 200, ${userId})`
+    let ids = 0
+    const { design } = mailStarters('broadcast', '', () => `n${(ids += 1)}`)[0]!
+    const section = design.tree.nodes[design.tree.nodes[design.tree.rootNodeId]!.children[0]!]!
+    for (const [id, src] of [['known', '/uploads/hut.png'], ['gone', '/uploads/gone.png']] as const) {
+      design.tree.nodes[id] = { id, moduleId: 'base.image', props: { src }, breakpointOverrides: {}, children: [], classIds: [], parentId: section.id }
+      section.children.push(id)
+    }
+    const content = { ...EMPTY_MAIL_CONTENT, format: 'design' as const, subject: 'Hut', design }
+    const { html, issues } = await renderForMember(h.db, { content, purpose: 'service', member: null, deliveryId: null, origin: 'https://site.test' })
+    expect(html).toMatch(/<img src="https:\/\/site\.test\/uploads\/hut\.png" alt="A hut in the snow" width="300"/)
+    expect(issues.map(({ level, nodeId }) => [level, nodeId])).toEqual([['warning', 'gone']])
   })
 
   it('reads why Postmark stopped writing to an address', () => {

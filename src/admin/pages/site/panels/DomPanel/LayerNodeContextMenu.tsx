@@ -133,7 +133,7 @@ export function LayerNodeContextMenu({
   // Reactive boolean for the conditional Paste item — re-renders whenever
   // the clipboard entry transitions between null and non-null.
   const canPaste = useEditorStore(selectCanPaste)
-  // Components, saved layouts, page HTML and page containers have no place in an email.
+  // Components, saved layouts, page HTML and loops have no place in an email.
   const isEmail = useEditorStore((s) => s.editorSurface === 'email')
 
   const nodeId = nodeIdProp ?? selectedNodeId
@@ -416,13 +416,13 @@ export function LayerNodeContextMenu({
             </ContextMenuItem>
           )}
 
-          {!isEmail && <ContextMenuSeparator />}
+          <ContextMenuSeparator />
 
           {/* Wrap is now a submenu with Container / Loop choices. Same UX in
               single- and multi-select — for multi the closest common ancestor
               is computed by `wrapNodes` so cross-parent selections become a
               single wrapper at the right tree level. */}
-          {!isEmail && <ContextMenuSubmenu
+          <ContextMenuSubmenu
             label="Wrap in"
             icon={<ContainerSolidIcon size={13} />}
             onClose={onClose}
@@ -432,11 +432,11 @@ export function LayerNodeContextMenu({
               <span aria-hidden="true"><CheckboxSolidIcon size={13} /></span>
               Container
             </ContextMenuItem>
-            <ContextMenuItem onClick={dispatchWrapInLoop}>
+            {!isEmail && <ContextMenuItem onClick={dispatchWrapInLoop}>
               <span aria-hidden="true"><BoxStackSolidIcon size={13} /></span>
               Loop
-            </ContextMenuItem>
-          </ContextMenuSubmenu>}
+            </ContextMenuItem>}
+          </ContextMenuSubmenu>
         </>
       )}
 

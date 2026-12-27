@@ -79,9 +79,6 @@ function externalAssetBuffer(
   return ref.current
 }
 
-/** The modules that show one picture from the library, by its `src`. */
-const IMAGE_MODULES: ReadonlySet<string> = new Set(['base.image', 'email.image'])
-
 export function MediaExplorerPanel({
   variant = 'docked',
   open,
@@ -289,7 +286,7 @@ export function MediaExplorerPanel({
 
     const publicPath = target.publicPath
     const bucket = targetBucket(target)
-    if (IMAGE_MODULES.has(selectedNode.moduleId) && bucket === 'images') {
+    if (selectedNode.moduleId === 'base.image' && bucket === 'images') {
       updateNodeProps(selectedNodeId, { src: publicPath })
     } else if (selectedNode.moduleId === 'base.video' && bucket === 'videos') {
       updateNodeProps(selectedNodeId, { videoUrl: publicPath })
@@ -316,7 +313,7 @@ export function MediaExplorerPanel({
     const items: ExplorerContextMenuItem[] = []
     const bucket = targetBucket(target)
 
-    if (selectedNode && IMAGE_MODULES.has(selectedNode.moduleId) && bucket === 'images') {
+    if (selectedNode?.moduleId === 'base.image' && bucket === 'images') {
       items.push({
         label: 'Use in selected image',
         action: () => applyTargetToSelectedModule(target),

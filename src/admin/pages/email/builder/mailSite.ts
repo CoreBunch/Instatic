@@ -8,8 +8,10 @@
 import { nanoid } from 'nanoid'
 import {
   MAIL_DESIGN_VERSION,
+  MAIL_DESKTOP_WIDTH,
   MAIL_MOBILE_CONTEXT,
   MAIL_MOBILE_QUERY,
+  MAIL_PHONE_WIDTH,
   mailBlockLayouts,
   mailCanvasCss,
   withoutUnusedSiteClasses,
@@ -19,10 +21,6 @@ import {
 } from '@core/mail'
 import type { SiteDocument, StyleRule } from '@core/page-tree'
 import { createDefaultSiteDocument } from '@site/store/slices/site/defaults'
-
-/** The widths of the two frames of the email canvas. */
-export const DESKTOP_WIDTH = 680
-export const PHONE_WIDTH = 375
 
 export function siteFromMailDesign(design: MailDesign, siteName: string, purpose: MailDesignPurpose, siteClasses: readonly StyleRule[]): SiteDocument {
   const site = createDefaultSiteDocument(siteName)
@@ -38,8 +36,8 @@ export function siteFromMailDesign(design: MailDesign, siteName: string, purpose
     styleRules: structuredClone(withSiteClasses(design.styleRules, siteClasses)),
     breakpoints: [
       // `desktop` is the width the base styles belong to.
-      { id: 'desktop', label: 'Desktop', width: DESKTOP_WIDTH, mediaQuery: `(max-width: ${DESKTOP_WIDTH}px)`, icon: 'monitor' },
-      { id: MAIL_MOBILE_CONTEXT, label: 'Phone', width: PHONE_WIDTH, mediaQuery: MAIL_MOBILE_QUERY, icon: 'smartphone' },
+      { id: 'desktop', label: 'Desktop', width: MAIL_DESKTOP_WIDTH, mediaQuery: `(max-width: ${MAIL_DESKTOP_WIDTH}px)`, icon: 'monitor' },
+      { id: MAIL_MOBILE_CONTEXT, label: 'Phone', width: MAIL_PHONE_WIDTH, mediaQuery: MAIL_MOBILE_QUERY, icon: 'smartphone' },
     ],
     files: [{ id: nanoid(), path: 'src/styles/email.css', type: 'style', content: mailCanvasCss(), createdAt: now, updatedAt: now }],
     layouts: mailBlockLayouts(purpose, nanoid),

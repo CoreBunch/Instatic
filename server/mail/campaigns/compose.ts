@@ -14,6 +14,7 @@ import {
   type CampaignPurpose,
   type CampaignSettings,
   type MailContent,
+  type MailPictures,
   type MailTemplateVariable,
   type RenderedMailContent,
 } from '@core/mail'
@@ -22,6 +23,7 @@ import { memberExclusion, memberHoldsTag } from '../../members/audience'
 import { mailAddressHash } from '../../members/mailPreferences'
 import { findMemberById, getMemberSettings, type MemberRecord } from '../../members/repository'
 import { CAMPAIGN_MAIL_KINDS } from '../activity'
+import { loadMailPictures } from '../pictures'
 import { remember } from '../remember'
 import type { SiteMail } from '../send'
 import { siteMailVariables } from '../templates'
@@ -88,6 +90,7 @@ export interface CampaignContext {
   origin(): Promise<string | null>
   variables(): Promise<MailTemplateVariable[]>
   site(): Promise<Record<string, string>>
+  pictures(content: MailContent): Promise<MailPictures>
 }
 
 /** For how long a change of settings or wording may go unnoticed by a run. */
@@ -95,6 +98,8 @@ const CONTEXT_TTL_MS = 2000
 
 export function campaignContext(db: DbClient): CampaignContext {
   const sources = new Map<string, () => Promise<DeliverySource | null>>()
+  // A source that is read again has a design of its own, whose pictures are then looked up again.
+  const pictures = new WeakMap<MailContent, Promise<MailPictures>>()
   return {
     source: (delivery) => {
       const key = delivery.broadcastId ?? `${delivery.automationId}:${delivery.stepId}`
@@ -106,6 +111,11 @@ export function campaignContext(db: DbClient): CampaignContext {
     origin: remember(() => campaignLinkOrigin(db), CONTEXT_TTL_MS),
     variables: remember(async () => campaignMailVariables((await getMemberSettings(db)).profileFields), CONTEXT_TTL_MS),
     site: remember(() => siteMailVariables(db), CONTEXT_TTL_MS),
+    pictures: (content) => {
+      let read = pictures.get(content)
+      if (!read) pictures.set(content, (read = loadMailPictures(db, content)))
+      return read
+    },
   }
 }
 
@@ -141,6 +151,7 @@ export async function renderForMember(
       'unsubscribe.link': link,
       'preferences.link': link,
     },
+    pictures: await context.pictures(input.content),
     marketing: input.purpose === 'marketing',
     ...(deliveryId && settings.trackClicks ? { track: (address: string) => clickUrl(origin, deliveryId, address) } : {}),
   })

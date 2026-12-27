@@ -70,9 +70,9 @@ describe('mediaCanvasInsertionForAsset', () => {
     }), 'site')).toBeNull()
   })
 
-  it('puts an email image into an email, and never a video', () => {
+  it('puts an image into an email, and never a video', () => {
     const image = asset({ filename: 'hero.png', mimeType: 'image/png', publicPath: '/uploads/hero.png' })
-    expect(mediaCanvasInsertionForAsset(image, 'email')).toMatchObject({ moduleId: 'email.image', defaults: { src: '/uploads/hero.png' } })
+    expect(mediaCanvasInsertionForAsset(image, 'email')).toMatchObject({ moduleId: 'base.image', defaults: { src: '/uploads/hero.png' } })
     expect(mediaCanvasInsertionForAsset(asset({ filename: 'intro.mp4', mimeType: 'video/mp4' }), 'email')).toBeNull()
   })
 })

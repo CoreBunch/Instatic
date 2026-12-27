@@ -14,7 +14,7 @@
  *   - The resolved layout is forwarded to each concrete control component
  *     so individual controls don't need to repeat the resolution logic.
  */
-import { lazy, Suspense, useState } from 'react'
+import { useState } from 'react'
 import type {
   PropertyControl,
   PropertyControlLayout,
@@ -41,9 +41,6 @@ import { useInsertableVariables } from './insertableVariables'
 import { getDynamicBindingMode } from '@admin/shared/DataBindingPicker/bindingCompatibility'
 import { cn } from '@ui/cn'
 import styles from './controls.module.css'
-
-// The rich text engine is large and only a Markdown field needs it.
-const MarkdownControl = lazy(() => import('./MarkdownControl').then((module) => ({ default: module.MarkdownControl })))
 
 interface DynamicBindingRenderContext {
   binding?: DynamicPropBinding
@@ -88,7 +85,6 @@ function defaultLayoutFor(controlType: PropertyControl['type']): PropertyControl
     case 'image':
     case 'media':
     case 'svg':
-    case 'markdown':
     case 'textarea':
       return 'stacked'
     default:
@@ -163,14 +159,6 @@ export function PropertyControlRenderer({
             rows={control.rows}
             placeholder={control.placeholder}
           />
-        )
-        break
-
-      case 'markdown':
-        inner = (
-          <Suspense fallback={null}>
-            <MarkdownControl {...shared} value={String(value ?? '')} />
-          </Suspense>
         )
         break
 

@@ -9,7 +9,7 @@
  */
 
 import { sha256Hex } from '@core/utils/sha256'
-import { arrangeMailTree, isMailModuleId } from '@core/mail'
+import { isMailModuleId } from '@core/mail'
 import { LLMS_DOCUMENT_PATH } from '@core/files/llmsDocument'
 import { nanoid } from 'nanoid'
 import type { StoreApi } from 'zustand'
@@ -206,9 +206,7 @@ export function buildSiteHelpers(
             if (foreign) {
               console.error(`[site store] "${foreign.moduleId}" cannot be put into an email`)
               result = false
-              return
             }
-            arrangeMailTree(target.tree, nanoid, resolveActiveTreeTarget(cur)?.tree)
           }
         }
         if (result !== false && draft.site) {

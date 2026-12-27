@@ -230,7 +230,7 @@ You can restrict a page or table to signed-in members or require a particular ta
 
 Zesty’s club voted for a new flavor. The announcement can be designed on the same canvas as the site and sent from the same place, with no separate newsletter service.
 
-Start from a ready-made layout, your own words or a design you saved. The [email builder](docs/features/email-campaigns.md#the-builder) shows desktop and phone side by side. Your site’s classes are there too, so headings and buttons keep your brand. Instatic turns their variables and fluid sizes into plain values and writes the table-based HTML that mail apps understand.
+Start from a ready-made layout, your own words or a design you saved. The [email builder](docs/features/email-campaigns.md#the-builder) shows desktop and phone side by side. It has the same modules and classes as your pages, so headings and buttons keep your brand. Instatic turns their variables and fluid sizes into plain values and writes the table-based HTML that mail apps understand.
 
 Send a [broadcast](docs/features/email-campaigns.md#broadcasts) to everyone who subscribed, or narrow it down by tag, profile, activity or what people did with an earlier email. When something concerns everyone, like a change to your terms, send it to all members. It can leave now, at a set time, or when each member usually visits. The report shows who got it and which links they followed.
 

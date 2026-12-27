@@ -26,7 +26,6 @@ import type {
   StructuralSiteExplorerSectionId,
 } from '@core/page-tree'
 import type { FontEntry, FontToken } from '@core/fonts'
-import type { EditorSurface } from '@core/module-engine'
 import type { AccessRule } from '@core/members'
 import type { ImportFragment } from '@core/htmlImport'
 import type { FragmentInsertOptions, SiteImportTransaction } from '@core/siteImport'
@@ -37,6 +36,9 @@ import type { EditorStore } from '@site/store/types'
 // Public action surface — every method below appears as a top-level entry on
 // the EditorStore.
 // ---------------------------------------------------------------------------
+
+/** What the canvas edits: a page of the site, or an email. */
+export type EditorSurface = 'site' | 'email'
 
 export type ColorVariantOptions = { enabled: boolean; count: number }
 

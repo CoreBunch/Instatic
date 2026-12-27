@@ -4,297 +4,210 @@
  *
  * Mail clients are not browsers: Outlook on Windows lays out with Word, and
  * many clients drop `<style>`. So the output is nested tables with every
- * style inline, columns are the "fluid hybrid" kind (they wrap on a phone
- * even without media queries, with a fixed table for Outlook), and the one
- * `<style>` block only refines it. No flex, grid, variables or relative
- * units ever reach the output.
+ * style inline. A flex row or a grid becomes a table; one that turns into a
+ * column on a phone is of the "fluid hybrid" kind, which wraps there even
+ * without media queries and has a fixed table for Outlook. The one `<style>`
+ * block only refines that. No flex, grid, variables or relative units ever
+ * reach the output.
  *
- * Values are put in by `filling.ts`, block by block, so the rules about
- * where a value may go are the same as for a text email.
+ * Values are put in by `filling.ts`, line by line, so the rules about where
+ * a value may go are the same as for a text email.
  */
 import { escapeHtml } from '@core/publisher'
 import type { PageNode } from '@core/page-tree'
+import { isRecord } from '@core/utils/isRecord'
 import {
-  createFilling,
-  fill,
-  fillPieces,
-  isPluginMailTemplateKey,
-  MAIL_BODY_CONFIG,
-  parseMailBody,
-  readTree,
-  resolveAddress,
-  restoreEscapedBraces,
-  setEscapedBracesAside,
-  singleLine,
-  trackedAddress,
-  unmark,
-  type Filling,
-  type MailVariables,
+  createFilling, fill, isPluginMailTemplateKey, resolveAddress, restoreEscapedBraces, setEscapedBracesAside, singleLine, unmark, type MailVariables,
 } from '../filling'
 import type { MailTemplateVariable } from '../schemas'
 import type { RenderedMail } from '../templates'
+import {
+  alignment, background, BORDER, borderCss, breaksBefore, CORNERS, hasBox, innerWidth, isBlank, isBoxed, isDecorative, isOpen, joinText, KEPT_INLINE_TAGS,
+  MARGINS_OF_TABLE, NONE, NO_STYLES, PADDING, padding, px, roundedCss, shownDisplay, sides, TABLE, TEXT, textOf, valignOf, withAddress,
+  type Address, type Align, type Block, type Item, type Line, type Place, type Sides, type TableRow,
+} from './box'
+import { length } from './layout'
+import { RowWriter } from './rows'
 import type { MailDesign } from './schema'
 import {
-  computeMailStyles,
-  MAIL_CONTENT_WIDTH,
-  MAIL_MOBILE_QUERY,
-  mailCss,
-  mailPixels,
-  type ComputedMailStyles,
-  type MailStyles,
+  computeMailStyles, MAIL_DESKTOP_WIDTH, MAIL_MOBILE_QUERY, MAIL_PHONE_WIDTH, mailCss, mailPixels, mailTag, type ComputedMailStyles, type MailStyles,
 } from './styles'
-
-/** Something about a design worth telling its author. An `error` stops it from being sent. */
-export interface MailDesignIssue {
-  level: 'error' | 'warning'
-  message: string
-  /** The element it is about, so the builder can select it. */
-  nodeId: string | null
-}
+import type { MailDesignIssue, MailPicture, MailPictures } from './writer'
 
 export interface RenderedMailDesign extends RenderedMail {
   issues: MailDesignIssue[]
 }
 
-const TEXT = [
-  'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
-  'text-align', 'text-decoration', 'text-transform', 'color',
-].map(camel)
-const PADDING = ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft']
-const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
-const BORDER = SIDES.flatMap((side) => [`border${side}Width`, `border${side}Style`, `border${side}Color`])
-const CORNERS = ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius']
-const TABLE = '<table role="presentation" cellspacing="0" cellpadding="0" border="0"'
-
-function camel(name: string): string {
-  return name.replace(/-([a-z])/g, (_whole, letter: string) => letter.toUpperCase())
+/** The addresses of a design's pictures, for whoever looks them up in the library. */
+export function mailPicturePaths(design: MailDesign | null): string[] {
+  const paths = Object.values(design?.tree.nodes ?? {}).flatMap((node) =>
+    node.moduleId === 'base.image' && typeof node.props.src === 'string' && node.props.src.startsWith('/') ? [node.props.src] : [])
+  return [...new Set(paths)]
 }
 
-const px = (styles: MailStyles, name: string) => mailPixels(styles[name]) ?? 0
+/** The words and addresses a reader gets to see on every screen: not in a hidden layer, nor in one that shows on phones or desktops only. */
+export function shownMailTexts(design: MailDesign): string[] {
+  const texts: string[] = []
+  /** Whether there was anything to see. */
+  const visit = (id: string, parent: ComputedMailStyles | null): boolean => {
+    const node = design.tree.nodes[id]
+    if (node.hidden) return false
+    const styles = computeMailStyles(design, node, parent, new Set())
+    if (styles.desktop.display === 'none' || styles.mobile.display === 'none') return false
+    const inside = node.children.map((child) => visit(child, styles)).includes(true)
+    // The words of a link are what is in it, when there is something in it.
+    const words = node.moduleId === 'base.image' ? '' : node.children.length === 0 ? textOf(node).trim() : ''
+    if (words !== '') texts.push(words)
+    const seen = inside || words !== '' || (node.moduleId === 'base.image' && Boolean(node.props.src))
+    if (seen && typeof node.props.href === 'string') texts.push(node.props.href)
+    return seen
+  }
+  visit(design.tree.rootNodeId, null)
+  return texts
+}
 
-/** The border of an element as inline CSS: only sides that are drawn. */
-function borderCss(styles: MailStyles): string {
-  let css = ''
-  for (const side of SIDES) {
-    const width = px(styles, `border${side}Width`)
-    const line = styles[`border${side}Style`]
-    if (width > 0 && line && line !== 'none') {
-      css += `border-${side.toLowerCase()}:${width}px ${line} ${styles[`border${side}Color`] ?? styles.color ?? '#000000'};`
+class Compiler extends RowWriter {
+  /** Everything in a container, in the room inside its box. */
+  private layout(node: PageNode, styles: ComputedMailStyles, place: Place): Block {
+    const items = this.items(node, styles)
+    const inner = this.place(innerWidth(styles.desktop, place.width), innerWidth(styles.mobile, place.phone), place.link)
+    const display = shownDisplay(styles)
+    if (items.length > 0 && /flex|grid/.test(display)) {
+      // Text straight in a flex container is an element of its own.
+      return this.flexible(items.map((item) => ({ ...item, inline: false })), styles, inner)
     }
+    const markers = this.markedList(node, items, styles, inner)
+    return markers ?? this.table(this.flow(items, styles, { ...inner, open: place.open }))
   }
-  return css
-}
-
-function borderWidth(styles: MailStyles, side: 'Left' | 'Right'): number {
-  const line = styles[`border${side}Style`]
-  return line && line !== 'none' ? px(styles, `border${side}Width`) : 0
-}
-
-const background = (styles: MailStyles) =>
-  styles.backgroundColor && styles.backgroundColor !== 'transparent' ? styles.backgroundColor : null
-
-interface Block {
-  /** Rows of the table the block sits in. */
-  html: string
-  text: string
-}
-
-class Compiler {
-  readonly issues: MailDesignIssue[] = []
-  readonly filling: Filling
-  private readonly design: MailDesign
-  private readonly dropped = new Set<string>()
-  private readonly mobileRules: string[] = []
-  private classCount = 0
-
-  constructor(design: MailDesign, filling: Filling) {
-    this.design = design
-    this.filling = filling
-  }
-
-  private issue(level: MailDesignIssue['level'], node: PageNode, message: string): void {
-    this.issues.push({ level, message, nodeId: node.id })
-  }
-
-  /** A class carrying what differs on a phone for these properties, or no attribute at all. */
-  private mobileClass(styles: ComputedMailStyles, names: readonly string[], rename: Record<string, string> = {}): string {
-    let css = ''
-    for (const name of names) {
-      const value = styles.mobile[name]
-      if (value !== undefined && value !== styles.desktop[name]) {
-        css += mailCss({ [rename[name] ?? name]: value }, [rename[name] ?? name]).replace(/;$/, ' !important;')
+  /** Elements one below the other, and text that runs on, as on a page. */
+  private flow(items: readonly Item[], styles: ComputedMailStyles, place: Place): TableRow[] {
+    const rows: TableRow[] = []
+    // Margins that meet count once, the larger of the two.
+    let above = { desktop: 0, mobile: 0 }
+    let run: Item[] = []
+    const collapsed = (margins: Sides, before: number): Sides => [Math.max(0, margins[0] - before), margins[1], margins[2], margins[3]]
+    const margins = (item: Item, on: keyof ComputedMailStyles): Sides => {
+      const all: Sides = [...this.margins(item, on)]
+      if (place.open && item === items[0] && isOpen(styles[on], 'Top')) all[0] = 0
+      if (place.open && item === items[items.length - 1] && isOpen(styles[on], 'Bottom')) all[2] = 0
+      return all
+    }
+    const add = (item: Item, at: Place) => {
+      const desktop = margins(item, 'desktop')
+      const mobile = margins(item, 'mobile')
+      rows.push(this.row(item, { ...at, open: !item.inline }, collapsed(desktop, above.desktop), collapsed(mobile, above.mobile)))
+      above = item.inline ? { desktop: 0, mobile: 0 } : { desktop: desktop[2], mobile: mobile[2] }
+    }
+    const flush = () => {
+      const line = run.filter((item, at) => !isBlank(item) || (at > 0 && at < run.length - 1))
+      run = []
+      if (line.every(isBlank)) return
+      const align = (styles.desktop.textAlign ?? 'left') as Align
+      const alignPhone = (styles.mobile.textAlign ?? 'left') as Align
+      if (line.length === 1 && isBoxed(line[0])) {
+        above = { desktop: 0, mobile: 0 }
+        return add(line[0], { ...place, fit: true, align, alignPhone })
+      }
+      above = { desktop: 0, mobile: 0 }
+      const boxes = line.filter((item) => !isBlank(item))
+      const block = boxes.every(isBoxed) ? this.chips(boxes, align, alignPhone, 0, 0, 'middle', place) : this.paragraph(line, styles, place)
+      rows.push({ ...block, desktop: NONE, mobile: NONE, align: 'left', alignPhone: 'left', styles: NO_STYLES })
+    }
+    for (const item of items) {
+      if (item.inline) run.push(item)
+      else {
+        flush()
+        add(item, place)
       }
     }
-    return css === '' ? '' : this.addMobileRule(css)
+    flush()
+    return rows
   }
 
-  /** The same for an element that holds words: links have a colour of their own, which must follow. */
-  private mobileText(styles: ComputedMailStyles): string {
-    const name = this.mobileClass(styles, TEXT)
-    if (styles.mobile.color && styles.mobile.color !== styles.desktop.color) {
-      this.mobileRules.push(`.${name} a{color:${styles.mobile.color} !important;}`)
+  // ─── One element ─────────────────────────────────────────────────────────
+
+  /** An element as a block: its content, in its box, as wide as it is. */
+  protected block(item: Item, place: Place): Block {
+    const { node, styles } = item
+    if (node.moduleId === 'base.image') return this.image(item, place)
+    if (node.moduleId === 'base.button' || (node.moduleId === 'base.link' && node.children.length === 0)) return this.anchorBox(item, place)
+    const width = this.widthOf(styles, place)
+    const content = this.content(item, { ...place, ...width })
+    const fits = place.fit && !width.limited
+    const tall = Math.max(px(styles.desktop, 'height'), px(styles.desktop, 'minHeight'))
+    const box = this.box(styles)
+    const tallPhone = Math.max(px(styles.mobile, 'height'), px(styles.mobile, 'minHeight'))
+    const changes = tall === tallPhone ? '' : this.onPhone(`height:${tallPhone > 0 ? `${tallPhone}px` : 'auto'};`)
+    if (!box.needed && tall === 0 && !changes) {
+      const shrunk = fits && place.align !== 'left' && content.html !== ''
+      return { ...content, html: this.limit(shrunk ? `${TABLE}${alignment(place.align)}><tr><td>${content.html}</td></tr></table>` : content.html, styles, place, width) }
     }
-    return name
+    const empty = content.html === ''
+    const center = /flex/.test(styles.desktop.display ?? '')
+      ? valignOf(styles.desktop.flexDirection?.startsWith('column') ? styles.desktop.justifyContent : styles.desktop.alignItems) : 'top'
+    const cell =
+      `<td${box.attributes}${tall > 0 ? ` height="${tall}" valign="${center}"` : ''}${this.attr(box.names, changes)} style="${box.css}` +
+      `${tall > 0 ? `height:${tall}px;` : ''}${empty ? 'font-size:0;line-height:0;' : ''}">${empty ? '&nbsp;' : content.html}</td>`
+    const html = `${TABLE}${fits ? alignment(place.align) : ' width="100%"'} style="${fits ? '' : 'width:100%;'}border-collapse:separate;"><tr>${cell}</tr></table>`
+    return { html: this.limit(html, styles, place, width), text: content.text }
   }
 
-  private addMobileRule(css: string): string {
-    this.classCount += 1
-    const name = `m${this.classCount}`
-    this.mobileRules.push(`.${name}{${css}}`)
-    return name
+  /** What is in an element, without its box. */
+  protected content(item: Item, place: Place): Block {
+    const { node, styles } = item
+    if (node.moduleId === 'base.text') return this.text(item, place)
+    if (node.moduleId === 'base.list') return this.list(item, place)
+    const link = node.moduleId === 'base.link' ? this.address(node, node.props.href, 'A link') : place.link
+    const content = this.layout(node, styles, { ...place, link })
+    if (content.html === '' && content.text === '' && borderCss(styles.desktop) !== '') return { html: '', text: '---' }
+    if (node.moduleId !== 'base.link') return content
+    if (content.html === '') this.issue('error', node, 'A link has no words.')
+    if (!link) return content
+    return { html: content.html, text: [content.text, `(${link.text})`].filter(Boolean).join(' ') }
   }
 
-  private attr(...classes: string[]): string {
-    const names = classes.filter(Boolean)
-    return names.length > 0 ? ` class="${names.join(' ')}"` : ''
-  }
-
-  /** A plain text with its values in, for the HTML (escaped) and the text part. */
-  private words(value: unknown): { html: string; text: string } {
-    const text = unmark(fill(setEscapedBracesAside(String(value ?? '')).trim(), this.filling))
-    return { html: escapeHtml(text).replace(/\r?\n/g, '<br>'), text }
-  }
-
-  /** A link's address for the HTML and for the text part, or null (with an issue) when it is not one. */
-  private address(node: PageNode, written: unknown, what: string): { html: string; text: string } | null {
-    const raw = String(written ?? '').trim()
-    if (raw === '') {
-      this.issue('error', node, `${what} has no address.`)
-      return null
+  private widthOf({ desktop, mobile }: ComputedMailStyles, place: Place): { width: number; phone: number; limited: boolean } {
+    if (place.measured) return { width: place.width, phone: place.phone, limited: false }
+    const on = (styles: MailStyles, room: number) => {
+      const wanted = length(styles.width, room)
+      const most = length(styles.maxWidth, room)
+      return { set: wanted !== null || most !== null, width: Math.max(1, Math.round(Math.min(room, wanted ?? room, most ?? room))) }
     }
-    const resolved = resolveAddress(raw, this.filling, true)
-    if (resolved === '#') {
-      const names = [...raw.matchAll(/\{([a-zA-Z0-9_.]+)[^}]*\}/g)].map((match) => match[1])
-      // A variable with no value or an unknown one is reported by name already.
-      if (!names.some((name) => this.filling.missing.has(name) || this.filling.unknown?.has(name))) {
-        this.issue('error', node, `${what} has an address that is not a web or email address: ${raw}`)
-      }
-      return null
-    }
-    return { html: escapeHtml(trackedAddress(raw, resolved, this.filling)), text: resolved }
+    const wide = on(desktop, place.width)
+    return { width: wide.width, phone: on(mobile, place.phone).width, limited: wide.set && wide.width < place.width }
   }
 
-  /**
-   * One row holding `inner`. An element's margins become the padding of this
-   * outer cell (mail clients agree on padding, never on margins); its own
-   * box, when it has one, is a table inside.
-   */
-  private row(node: PageNode, styles: ComputedMailStyles, inner: string, align?: string): string {
-    const { desktop } = styles
-    const hidden = node.props.hideOnPhone === true ? this.addMobileRule('display:none !important;') : ''
-    const spacing = this.mobileClass(styles, ['marginTop', 'marginBottom'], { marginTop: 'paddingTop', marginBottom: 'paddingBottom' })
-    const css = `padding:${px(desktop, 'marginTop')}px 0 ${px(desktop, 'marginBottom')}px;`
-    return `<tr${this.attr(hidden)}><td${this.attr(spacing)}${align ? ` align="${align}"` : ''} style="${css}">${inner}</td></tr>`
+  /** The width something has on a phone, when it is another one there. */
+  private widthClass({ desktop, mobile }: ComputedMailStyles, auto = '100%'): string {
+    if (desktop.width === mobile.width && desktop.maxWidth === mobile.maxWidth) return ''
+    const set = (value: string | undefined, otherwise: string) => (value === undefined || value === 'auto' || value === 'none' ? otherwise : value)
+    return this.onPhone(`width:${set(mobile.width, auto)};max-width:${set(mobile.maxWidth, '100%')};`)
   }
 
-  /** The element's own box, when it has a background, border or padding. */
-  private box(styles: ComputedMailStyles, inner: string, extraCss = ''): string {
-    const { desktop } = styles
-    const fillColor = background(desktop)
-    const padding = PADDING.map((name) => px(desktop, name))
-    const border = borderCss(desktop)
-    const mobile = this.mobileClass(styles, [...PADDING, ...BORDER, ...CORNERS, 'backgroundColor'])
-    const rounded = CORNERS.some((corner) => px(desktop, corner) > 0)
-    const css =
-      `padding:${padding.map((value) => `${value}px`).join(' ')};` +
-      (fillColor ? `background-color:${fillColor};` : '') +
-      border +
-      (rounded ? mailCss(desktop, CORNERS) : '') +
-      extraCss
-    if (!mobile && !fillColor && !border && padding.every((value) => value === 0)) return inner
+  /** Keeps something to its own width, in Outlook too, which knows no `max-width`. */
+  private limit(html: string, styles: ComputedMailStyles, place: Place, width: { width: number; limited: boolean }): string {
+    const changes = place.measuredPhone ? '' : this.widthClass(styles)
+    if (!width.limited && !changes) return html
+    const share = styles.desktop.width?.endsWith('%') ? styles.desktop.width : '100%'
+    const most = !width.limited ? '100%' : share === '100%' ? `${width.width}px` : mailPixels(styles.desktop.maxWidth) === null ? '100%' : styles.desktop.maxWidth
     return (
-      `${TABLE} width="100%" style="width:100%;border-collapse:separate;"><tr>` +
-      `<td${this.attr(mobile)}${fillColor ? ` bgcolor="${fillColor}"` : ''} style="${css}">${inner}</td></tr></table>`
+      `<!--[if mso]>${TABLE} width="${width.width}" align="${place.align}"><tr><td><![endif]-->` +
+      `${TABLE} width="100%"${this.attr(changes)} style="width:${share};max-width:${most};margin:${MARGINS_OF_TABLE[place.align]};"><tr><td>${html}</td></tr></table>` +
+      '<!--[if mso]></td></tr></table><![endif]-->'
     )
   }
 
-  private innerWidth(styles: MailStyles, width: number): number {
-    return Math.max(
-      40,
-      width - px(styles, 'paddingLeft') - px(styles, 'paddingRight') - borderWidth(styles, 'Left') - borderWidth(styles, 'Right'),
-    )
-  }
-
-  private children(node: PageNode, styles: ComputedMailStyles, width: number): Block {
-    const blocks = node.children
-      .map((id) => this.design.tree.nodes[id])
-      .filter((child) => !child.hidden)
-      .map((child) => this.block(child, styles, width))
-    return { html: blocks.map((block) => block.html).join(''), text: blocks.map((block) => block.text).filter(Boolean).join('\n\n') }
-  }
-
-  private block(node: PageNode, parent: ComputedMailStyles, width: number): Block {
-    const styles = computeMailStyles(this.design, node, parent, this.dropped)
-    switch (node.moduleId) {
-      case 'email.section': return this.section(node, styles, width)
-      case 'email.columns': return this.columns(node, styles, width)
-      case 'email.heading': return this.heading(node, styles)
-      case 'email.text': return this.text(node, styles)
-      case 'email.button': return this.button(node, styles)
-      case 'email.image': return this.image(node, styles, width)
-      case 'email.divider': return this.divider(node, styles)
-      case 'email.spacer': return this.spacer(node, styles)
-      case 'email.links': return this.links(node, styles)
-      default: return this.children(node, styles, width)
+  /** The background, border and padding of an element, for the cell that is its box. */
+  protected box(styles: ComputedMailStyles): { needed: boolean; attributes: string; css: string; names: string } {
+    const { desktop } = styles
+    const color = background(desktop)
+    const names = this.changedClass(styles, [...PADDING, ...BORDER, ...CORNERS, 'backgroundColor'])
+    return {
+      needed: names !== '' || hasBox(desktop),
+      attributes: color ? ` bgcolor="${color}"` : '',
+      css: `${padding(sides(desktop, 'padding'))}${color ? `background-color:${color};` : ''}${borderCss(desktop)}${roundedCss(desktop)}`,
+      names,
     }
-  }
-
-  private section(node: PageNode, styles: ComputedMailStyles, width: number): Block {
-    const own = Math.min(width, mailPixels(styles.desktop.maxWidth) ?? MAIL_CONTENT_WIDTH)
-    const body = this.children(node, styles, this.innerWidth(styles.desktop, own))
-    if (node.children.length === 0) this.issue('warning', node, 'A section is empty.')
-    const inner =
-      `<!--[if mso]>${TABLE} width="${own}" align="center"><tr><td><![endif]-->` +
-      `${TABLE} width="100%" align="center" style="width:100%;max-width:${own}px;margin:0 auto;"><tr><td>` +
-      this.box(styles, `${TABLE} width="100%" style="width:100%;">${body.html || '<tr><td></td></tr>'}</table>`) +
-      '</td></tr></table><!--[if mso]></td></tr></table><![endif]-->'
-    return { html: this.row(node, styles, inner, 'center'), text: body.text }
-  }
-
-  private columns(node: PageNode, styles: ComputedMailStyles, width: number): Block {
-    const cells = node.children.map((id) => this.design.tree.nodes[id]).filter((child) => !child.hidden)
-    if (cells.length === 0) {
-      this.issue('warning', node, 'A row of columns is empty.')
-      return { html: '', text: '' }
-    }
-    const shares = columnShares(String(node.props.layout ?? ''), cells.length)
-    const gap = Math.min(80, Math.max(0, Number(node.props.gap ?? 24) || 0))
-    const stack = node.props.stack !== false
-    const valign = node.props.align === 'middle' || node.props.align === 'bottom' ? node.props.align : 'top'
-    const inner = this.innerWidth(styles.desktop, width)
-    const free = inner - gap * (cells.length - 1)
-    const total = shares.reduce((sum, share) => sum + share, 0)
-    let used = 0
-    const parts = cells.map((cell, index) => {
-      const last = index === cells.length - 1
-      const content = last ? inner - used : Math.floor((free * shares[index]) / total) + (index > 0 ? gap : 0)
-      used += content
-      const cellStyles = computeMailStyles(this.design, cell, styles, this.dropped)
-      const contentWidth = this.innerWidth(cellStyles.desktop, content - (index > 0 ? gap : 0))
-      const body = this.children(cell, cellStyles, contentWidth)
-      const table = this.box(cellStyles, `${TABLE} width="100%" style="width:100%;">${body.html || '<tr><td></td></tr>'}</table>`)
-      return { width: content, left: index > 0 ? gap : 0, html: table, text: body.text }
-    })
-    const html = stack
-      ? `<!--[if mso]>${TABLE} width="${inner}"><tr><![endif]-->` +
-        parts
-          .map(
-            (part) =>
-              `<!--[if mso]><td width="${part.width}" valign="${valign}"><![endif]-->` +
-              `<div class="col" style="display:inline-block;width:100%;max-width:${part.width}px;vertical-align:${valign};font-size:16px;">` +
-              `${TABLE} width="100%" style="width:100%;"><tr><td${part.left > 0 ? ' class="gap"' : ''} style="padding:0 0 0 ${part.left}px;">${part.html}</td></tr></table>` +
-              '</div><!--[if mso]></td><![endif]-->',
-          )
-          .join('') +
-        '<!--[if mso]></tr></table><![endif]-->'
-      : `${TABLE} width="100%" style="width:100%;"><tr>` +
-        parts
-          .map((part) => `<td width="${part.width}" valign="${valign}" style="width:${Math.round((part.width / inner) * 100)}%;padding:0 0 0 ${part.left}px;">${part.html}</td>`)
-          .join('') +
-        '</tr></table>'
-    // The spaces between inline-block columns would push the last one down: no font size, no space.
-    const holder = stack ? `<div style="font-size:0;text-align:left;">${html}</div>` : html
-    return { html: this.row(node, styles, this.box(styles, holder)), text: parts.map((part) => part.text).filter(Boolean).join('\n\n') }
   }
 
   /** Text styles always go on the element that holds the words: Word does not pass them down. */
@@ -302,69 +215,124 @@ class Compiler {
     return `${mailCss(styles.desktop, TEXT)}mso-line-height-rule:exactly;`
   }
 
-  private checkReadable(node: PageNode, styles: ComputedMailStyles): void {
-    if (px(styles.mobile, 'fontSize') < 12) this.issue('warning', node, 'Text smaller than 12px is hard to read on a phone.')
+  private linkAround(html: string, link: Address | null, styles: ComputedMailStyles): string {
+    return link && html !== '' ? `<a href="${link.html}" target="_blank" style="color:${styles.desktop.color};text-decoration:${styles.desktop.textDecoration ?? 'none'};">${html}</a>` : html
   }
 
-  private heading(node: PageNode, styles: ComputedMailStyles): Block {
-    const words = this.words(node.props.text)
-    if (words.text === '') {
-      this.issue('warning', node, 'A heading is empty.')
-      return { html: '', text: '' }
-    }
-    const level = /^h[1-3]$/.test(String(node.props.level)) ? String(node.props.level) : 'h2'
-    const mobile = this.mobileText(styles)
-    const tag = `<${level}${this.attr(mobile)} style="margin:0;${this.textCss(styles)}">${words.html}</${level}>`
-    return { html: this.row(node, styles, this.box(styles, tag)), text: words.text }
+  /** On a phone a link must follow the colour of the text around it. */
+  private textClass(styles: ComputedMailStyles): string {
+    const css = this.changed(styles, TEXT)
+    if (css === '') return ''
+    return this.onPhone(css, styles.mobile.color === styles.desktop.color ? [] : [[' a', `color:${styles.mobile.color};`]])
   }
 
-  private text(node: PageNode, styles: ComputedMailStyles): Block {
-    const source = String(node.props.text ?? '')
-    if (source.trim() === '') {
-      this.issue('warning', node, 'A text block is empty.')
-      return { html: '', text: '' }
-    }
+  private text({ node, styles }: Item, place: Place): Block {
+    const words = this.words(textOf(node))
+    if (words.text === '') return { html: '', text: '' }
     this.checkReadable(node, styles)
-    const body = parseMailBody(source, MAIL_BODY_CONFIG)
-    const text = fillPieces(readTree(body, this.filling), this.filling)
-    for (const link of Array.from(body.querySelectorAll('a[href="#"]'))) {
-      this.issue('error', node, `The link "${(link.textContent ?? '').trim() || 'without words'}" has no usable address.`)
+    const tag = /^h[1-6]$/.test(mailTag(node)) ? mailTag(node) : 'p'
+    return {
+      html: `<${tag}${this.attr(this.textClass(styles))} style="margin:0;${this.textCss(styles)}">${this.linkAround(words.html, place.link, styles)}</${tag}>`,
+      text: words.text,
     }
-    const holder = body.ownerDocument.createElement('div')
-    holder.appendChild(body)
-    styleRichText(holder, styles.desktop)
-    const mobile = this.mobileText(styles)
-    const inner =
-      `${TABLE} width="100%" style="width:100%;"><tr><td${this.attr(mobile)} style="${this.textCss(styles)}">` +
-      `${holder.innerHTML}</td></tr></table>`
-    return { html: this.row(node, styles, this.box(styles, inner)), text: tidy(text) }
   }
 
-  private button(node: PageNode, styles: ComputedMailStyles): Block {
-    const words = this.words(node.props.label)
-    if (words.text === '') this.issue('error', node, 'A button has no label.')
-    const address = this.address(node, node.props.href, `The button "${words.text || 'without a label'}"`)
+  private list({ node, styles }: Item, place: Place): Block {
+    this.checkReadable(node, styles)
+    const ordered = node.props.listType === 'ordered'
+    const items = String(node.props.items ?? '').split('\n').filter((item) => item.trim() !== '').map((item) => {
+      const words = this.words(item)
+      return { ...words, html: this.linkAround(words.html, place.link, styles) }
+    })
+    if (items.length === 0) return { html: '', text: '' }
+    const marked = styles.desktop.listStyleType !== 'none'
+    const text = items.map((item, at) => `${marked ? (ordered ? `${at + 1}. ` : '- ') : ''}${item.text}`).join('\n')
+    const css = `${this.textCss(styles)}`
+    const name = this.attr(this.textClass(styles))
+    if (!marked) return { html: `<p${name} style="margin:0;${css}">${items.map((item) => item.html).join('<br>')}</p>`, text }
+    const tag = ordered ? 'ol' : 'ul'
+    return {
+      html: `<${tag}${name} style="margin:0;padding:0;list-style-type:${styles.desktop.listStyleType};${css}">${items.map((item) => `<li>${item.html}</li>`).join('')}</${tag}>`,
+      text,
+    }
+  }
+
+  /** A list whose items are elements of their own, when it shows bullets or numbers. */
+  private markedList(node: PageNode, items: readonly Item[], styles: ComputedMailStyles, place: Place): Block | null {
+    const tag = mailTag(node)
+    if ((tag !== 'ul' && tag !== 'ol') || items.length === 0 || items.some((item) => mailTag(item.node) !== 'li' || item.styles.desktop.listStyleType === 'none')) return null
+    const blocks = items.map((item, at) => {
+      const inner = this.items(item.node, item.styles)
+      const room = this.place(innerWidth(item.styles.desktop, place.width), innerWidth(item.styles.mobile, place.phone), place.link)
+      const box = this.box(item.styles)
+      const hiding = this.hiding(item.styles, 'list-item')
+      const block = inner.every((child) => child.inline)
+        ? this.runs(inner, item.styles, place)
+        : this.table(this.flow(inner, item.styles, room))
+      const [top, , bottom] = sides(item.styles.desktop, 'margin')
+      return {
+        html: `<li${this.attr(this.textClass(item.styles), box.names, hiding.name)} style="${hiding.css}${box.needed ? box.css : ''}margin:${top}px 0 ${bottom}px;${this.textCss(item.styles)}">${block.html}</li>`,
+        text: `${tag === 'ol' ? `${at + 1}. ` : '- '}${block.text}`,
+      }
+    })
+    return {
+      html: `<${tag} style="margin:0;padding:0;list-style-type:${items[0].styles.desktop.listStyleType};${this.textCss(styles)}">${blocks.map((block) => block.html).join('')}</${tag}>`,
+      text: blocks.map((block) => block.text).join('\n'),
+    }
+  }
+
+  /** A button, or a link that is a block of its own. Its padding is part of what can be clicked. */
+  private anchorBox({ node, styles }: Item, place: Place): Block {
+    const isButton = node.moduleId === 'base.button'
+    const words = this.words(textOf(node))
+    const what = isButton ? 'button' : 'link'
+    if (words.text === '') this.issue('error', node, isButton ? 'A button has no label.' : 'A link has no words.')
+    const address = this.address(node, node.props.href, `The ${what} "${words.text || 'without words'}"`)
+    this.checkReadable(node, styles)
     const { desktop } = styles
+    const width = this.widthOf(styles, place)
+    const full = !place.fit || width.limited
     const color = background(desktop)
-    const align = node.props.align === 'center' || node.props.align === 'right' ? node.props.align : 'left'
-    const full = node.props.align === 'full'
-    const padding = PADDING.map((name) => `${px(desktop, name)}px`).join(' ')
-    const mobile = this.mobileClass(styles, [...PADDING, ...TEXT])
-    const mobileBox = this.mobileClass(styles, [...BORDER, ...CORNERS, 'backgroundColor'])
+    const pads = padding(sides(desktop, 'padding'))
+    const mobile = this.changedClass(styles, [...PADDING, ...TEXT])
+    const mobileBox = this.changedClass(styles, [...BORDER, ...CORNERS, 'backgroundColor'])
     const link =
-      `<a href="${address?.html ?? '#'}" target="_blank"${this.attr(mobile)} style="display:${full ? 'block' : 'inline-block'};padding:${padding};` +
-      `${this.textCss(styles)}${desktop.textDecoration ? '' : 'text-decoration:none;'}mso-padding-alt:0;">${words.html}</a>`
-    const html =
-      `${TABLE}${full ? ' width="100%"' : ''} align="${full ? 'center' : align}" style="border-collapse:separate;${full ? 'width:100%;' : ''}"><tr>` +
-      `<td align="center"${this.attr(mobileBox)}${color ? ` bgcolor="${color}"` : ''} style="${color ? `background-color:${color};` : ''}` +
-      `${borderCss(desktop)}${mailCss(desktop, CORNERS)}mso-padding-alt:${padding};">${link}</td></tr></table>`
-    return { html: this.row(node, styles, html, full ? 'center' : align), text: address ? `${words.text} (${address.text})` : words.text }
+      `<a href="${address?.html ?? '#'}" target="_blank"${this.attr(mobile)} style="display:${full ? 'block' : 'inline-block'};${pads}` +
+      `${this.textCss(styles)}mso-padding-alt:0;">${words.html}</a>`
+    const text = address ? `${words.text} (${address.text})` : words.text
+    const table =
+      `${TABLE}${full ? ' width="100%"' : alignment(place.align)} style="border-collapse:separate;${full ? 'width:100%;' : ''}"><tr>` +
+      `<td align="${desktop.textAlign}"${this.attr(mobileBox)}${color ? ` bgcolor="${color}"` : ''} style="${color ? `background-color:${color};` : ''}` +
+      `${borderCss(desktop)}${roundedCss(desktop)}mso-padding-alt:${pads.slice('padding:'.length)}">${link}</td></tr></table>`
+    const plain = !hasBox(desktop) && mobileBox === ''
+    return { html: this.limit(plain ? link : table, styles, place, width), text }
   }
 
-  private image(node: PageNode, styles: ComputedMailStyles, width: number): Block {
+  private picture(node: PageNode): MailPicture | undefined {
+    return this.pictures?.[String(node.props.src ?? '')]
+  }
+
+  /** Its description: written on the element, or else the one in the media library. */
+  private alt(node: PageNode): string {
+    const attributes = node.props.htmlAttributes
+    const own = isRecord(attributes) ? attributes.alt : undefined
+    return String(own ?? this.picture(node)?.alt ?? '').replace(/\s+/g, ' ')
+  }
+
+  /** How wide a picture is before anything holds it back, when that is known. */
+  protected pictureWidth({ node, styles }: Item): number | null {
+    if (node.moduleId !== 'base.image') return null
+    const picture = this.picture(node)
+    const height = mailPixels(styles.desktop.height)
+    if (height !== null) return picture?.width && picture.height ? Math.round((height * picture.width) / picture.height) : null
+    return null
+  }
+
+  private image(item: Item, place: Place, line?: Line): Block {
+    const { node, styles } = item
     const written = String(node.props.src ?? '').trim()
     if (written === '') {
-      this.issue('error', node, 'An image block has no image.')
+      this.issue('error', node, 'An image has no picture.')
       return { html: '', text: '' }
     }
     const src = resolveAddress(written, this.filling, false)
@@ -377,75 +345,114 @@ class Compiler {
     } else if (/\.webp(\?|$)/i.test(src)) {
       this.issue('warning', node, 'Outlook on Windows does not show WebP images. A PNG or JPEG shows everywhere.')
     }
-    const alt = this.words(node.props.decorative === true ? '' : node.props.alt)
-    if (alt.text === '' && node.props.decorative !== true) {
-      this.issue('warning', node, 'An image has no description. Many readers see only that until they load images.')
+    const picture = this.picture(node)
+    const alt = this.words(this.alt(node), line)
+    if (alt.text === '' && this.pictures && !isDecorative(node)) {
+      this.issue('warning', node, 'An image has no description. Many readers see only that until they load images. Write one in the media library.')
     }
-    const wanted = styles.desktop.width ?? '100%'
-    const shown = Math.min(width, wanted.endsWith('%') ? Math.round((width * parseFloat(wanted)) / 100) : (mailPixels(wanted) ?? width))
-    const align = node.props.align === 'left' || node.props.align === 'right' ? node.props.align : 'center'
-    // The cap in pixels is the size on a desktop: on a phone the share counts again, of a column that may be wider there.
-    const wantedOnPhone = styles.mobile.width ?? '100%'
-    const mobile = this.addMobileRule(`max-width:${wantedOnPhone} !important;`)
-    const img =
-      `<img src="${escapeHtml(src)}" alt="${alt.html.replace(/<br>/g, ' ')}" width="${shown}" class="img" ` +
-      `style="display:block;width:100%;max-width:${shown}px;height:auto;border:0;outline:none;${borderCss(styles.desktop)}${mailCss(styles.desktop, CORNERS)}` +
-      `${mailCss(styles.desktop, ['fontFamily', 'fontSize', 'color'])}">`
-    const href = String(node.props.href ?? '').trim()
-    const address = href === '' ? null : this.address(node, href, 'An image link')
-    const inner = address ? `<a href="${address.html}" target="_blank" style="text-decoration:none;">${img}</a>` : img
-    const html = `${TABLE} align="${align}" width="${shown}"${this.attr(mobile)} style="width:100%;max-width:${shown}px;"><tr><td>${inner}</td></tr></table>`
-    return { html: this.row(node, styles, html, align), text: address ? `${alt.text || 'Image'} (${address.text})` : alt.text }
-  }
-
-  private divider(node: PageNode, styles: ComputedMailStyles): Block {
-    const line = borderCss(styles.desktop) || 'border-top:1px solid #e4e4e7;'
-    const mobile = this.mobileClass(styles, BORDER)
-    const html = `${TABLE} width="100%" style="width:100%;"><tr><td${this.attr(mobile)} style="${line}font-size:0;line-height:0;">&nbsp;</td></tr></table>`
-    return { html: this.row(node, styles, html), text: '---' }
-  }
-
-  private spacer(node: PageNode, styles: ComputedMailStyles): Block {
-    const height = Math.min(400, px(styles.desktop, 'height'))
-    const mobile = this.mobileClass(styles, ['height', 'backgroundColor'])
-    const color = background(styles.desktop)
-    const cell =
-      `${TABLE} width="100%" style="width:100%;"><tr><td${this.attr(mobile)} height="${height}"${color ? ` bgcolor="${color}"` : ''} ` +
-      `style="height:${height}px;font-size:0;line-height:0;${color ? `background-color:${color};` : ''}">&nbsp;</td></tr></table>`
-    return { html: this.row(node, styles, cell), text: '' }
-  }
-
-  private links(node: PageNode, styles: ComputedMailStyles): Block {
-    this.checkReadable(node, styles)
-    const items = parseMailLinks(String(node.props.items ?? ''))
-    if (items.length === 0) this.issue('warning', node, 'A row of links is empty.')
-    const shown = items.flatMap((item) => {
-      const words = this.words(item.label)
-      const address = this.address(node, item.href, `The link "${words.text}"`)
-      return address ? [{ words, address }] : []
-    })
     const { desktop } = styles
-    const separator = node.props.separator === 'dot' ? '&nbsp;&nbsp;&middot;&nbsp; ' : '&nbsp;&nbsp;&nbsp; '
-    const html = shown
-      .map(({ words, address }) => `<a href="${address.html}" target="_blank" style="${mailCss(desktop, ['color'])}text-decoration:${desktop.textDecoration ?? 'underline'};">${words.html}</a>`)
-      .join(separator)
-    const mobile = this.mobileText(styles)
-    const inner =
-      `${TABLE} width="100%" style="width:100%;"><tr><td align="${desktop.textAlign ?? 'center'}"${this.attr(mobile)} style="${this.textCss(styles)}">${html}</td></tr></table>`
-    return {
-      html: this.row(node, styles, this.box(styles, inner)),
-      text: shown.map(({ words, address }) => `${words.text} (${address.text})`).join('\n'),
-    }
+    const height = mailPixels(desktop.height)
+    const known = this.pictureWidth(item)
+    const wanted = place.measured ? place.width : length(desktop.width, place.width)
+    const natural = height !== null ? known : (picture?.width ?? null)
+    const most = length(desktop.maxWidth, place.width) ?? place.width
+    const shown = Math.round(Math.min(place.width, most, wanted ?? (place.stretch ? place.width : (natural ?? place.width))))
+    // Only the height is known: the picture finds its own width.
+    const byHeight = height !== null && wanted === null
+    const share = desktop.width?.endsWith('%') && !place.measured ? desktop.width : '100%'
+    const cap = mailPixels(desktop.maxWidth) === null ? '100%' : desktop.maxWidth
+    const size = byHeight
+      ? `width:auto;height:${height}px;max-width:100%;`
+      : `${place.fit ? `width:${shown}px;max-width:100%;` : `width:100%;max-width:${shown}px;`}height:${height !== null ? `${height}px` : 'auto'};`
+    // The cap in pixels is the size on a desktop: in a column that is wider on a phone, the picture grows with it.
+    const grows = !byHeight && mailPixels(desktop.width) === null && (natural === null || natural > shown || place.stretch)
+    const onPhone = (place.measuredPhone ? '' : this.widthClass(styles, 'auto')) || (grows ? this.onPhone(`width:${share};max-width:${cap};`) : '')
+    const heightClass = this.changedClass(styles, ['height'])
+    // In a table of its own, the table has the width and the picture fills it.
+    const alone = place.align !== 'left' && (shown < place.width || byHeight)
+    const inside = alone && onPhone ? this.onPhone('width:100%;max-width:100%;') : onPhone
+    const img =
+      `<img src="${escapeHtml(src)}" alt="${alt.html.replace(/<br>/g, ' ')}"${byHeight && known === null ? '' : ` width="${shown}"`}${height !== null ? ` height="${height}"` : ''}${this.attr(inside, heightClass)} ` +
+      `style="display:${line ? 'inline-block' : 'block'};${size}border:0;outline:none;${borderCss(desktop)}${roundedCss(desktop)}${mailCss(desktop, ['fontFamily', 'fontSize', 'color'])}">`
+    const linked = place.link ? `<a href="${place.link.html}" target="_blank" style="text-decoration:none;">${img}</a>` : img
+    if (!alone) return { html: linked, text: alt.text }
+    const html = `${TABLE}${byHeight ? '' : ` width="${shown}"`}${alignment(place.align)}${this.attr(onPhone)} style="${byHeight || place.fit ? '' : `width:100%;max-width:${shown}px;`}margin:${MARGINS_OF_TABLE[place.align]};"><tr><td>${linked}</td></tr></table>`
+    return { html, text: alt.text }
   }
+
+  // ─── Lines of text ───────────────────────────────────────────────────────
+
+  private paragraph(items: readonly Item[], styles: ComputedMailStyles, place: Place): Block {
+    const { html, text } = this.runs(items, styles, place)
+    return { html: `<p${this.attr(this.textClass(styles))} style="margin:0;${this.textCss(styles)}">${html}</p>`, text: text.trim() }
+  }
+
+  private runs(items: readonly Item[], styles: ComputedMailStyles, place: Place): Block {
+    const line: Line = { flat: items.map((item) => this.written(item)).join(''), at: 0, filled: '' }
+    const parts = items.map((item) => this.run(item, styles, line, { ...place, fit: true, align: 'left', alignPhone: 'left' }))
+    // The backstop: the whole line, as it will be sent.
+    unmark(line.filled)
+    return { html: parts.map((part) => part.html).join(''), text: joinText(parts).text }
+  }
+
+  /** The words of an element in a line, before values are put in. */
+  protected written({ node, styles }: Item): string {
+    if (mailTag(node) === 'br') return '\n'
+    if (node.moduleId === 'base.image') return setEscapedBracesAside(this.alt(node))
+    if (node.moduleId !== 'base.container' && node.children.length === 0) return setEscapedBracesAside(textOf(node))
+    return this.items(node, styles).map((child, at, all) => `${breaksBefore(all, at) ? '\n' : ''}${this.written(child)}`).join('')
+  }
+
+  private lineBreak(line: Line): Block {
+    line.at += 1
+    line.filled += '\n'
+    return { html: '<br>', text: '\n' }
+  }
+
+  private run(item: Item, around: ComputedMailStyles, line: Line, place: Place): Block {
+    const { node, styles } = item
+    if (mailTag(node) === 'br') return this.lineBreak(line)
+    if (node.moduleId === 'base.image') return this.image(item, place, line)
+    if (mailTag(node) === 'none') {
+      const words = this.words(textOf(node), line)
+      return { ...words, html: this.linkAround(words.html, place.link, around) }
+    }
+    const isAnchor = node.moduleId === 'base.link' || node.moduleId === 'base.button'
+    const inner = node.children.length > 0
+      ? this.items(node, styles).flatMap((child, at, all) => [...(breaksBefore(all, at) ? [this.lineBreak(line)] : []), this.run(child, styles, line, isAnchor ? { ...place, link: null } : place)])
+      : node.moduleId === 'base.container' ? [] : [this.words(textOf(node), line)]
+    const words = { html: inner.map((part) => part.html).join(''), ...joinText(inner) }
+    const names = TEXT.filter((name) => name !== 'textAlign' && name !== 'lineHeight' && (styles.desktop[name] !== around.desktop[name] || styles.mobile[name] !== around.mobile[name]))
+    const [top, right, bottom, left] = sides(styles.desktop, 'margin')
+    const color = background(styles.desktop)
+    const css =
+      mailCss(styles.desktop, isAnchor ? [...new Set([...names, 'color', 'textDecoration'])] : names) +
+      (color ? `background-color:${color};` : '') +
+      (hasBox(styles.desktop) ? `${styles.desktop.display === 'inline' ? '' : 'display:inline-block;'}${padding(sides(styles.desktop, 'padding'))}${borderCss(styles.desktop)}${roundedCss(styles.desktop)}` : '') +
+      (top + right + bottom + left > 0 ? `margin:${top}px ${right}px ${bottom}px ${left}px;` : '')
+    const hiding = this.hiding(styles, 'inline')
+    const classes = this.attr(this.changedClass(styles, isAnchor ? [...names, 'color'] : names), hiding.name)
+    const attributes = `${classes}${hiding.css || css ? ` style="${hiding.css}${css}"` : ''}`
+    if (isAnchor) {
+      if (words.html === '') this.issue('error', node, 'A link has no words.')
+      const address = this.address(node, node.props.href, `The link "${words.text.trim() || 'without words'}"`)
+      return { html: `<a href="${address?.html ?? '#'}" target="_blank"${attributes}>${words.html}</a>`, text: address && address.text !== words.text.trim() ? withAddress(words.text, address) : words.text, addressed: address !== null }
+    }
+    const kept = KEPT_INLINE_TAGS.has(mailTag(node)) ? mailTag(node) : 'span'
+    const html = attributes === '' && kept === 'span' ? words.html : `<${kept}${attributes}>${words.html}</${kept}>`
+    // A link around several elements is around each of them already.
+    return { ...words, html: node.children.length > 0 || words.html === '' ? html : this.linkAround(html, place.link, styles) }
+  }
+
+  // ─── The whole email ─────────────────────────────────────────────────────
 
   compile(subject: string, preheader: string): { html: string; text: string; preheader: string } {
     const root = this.design.tree.nodes[this.design.tree.rootNodeId]
     const styles = computeMailStyles(this.design, root, null, this.dropped)
-    const body = this.children(root, styles, MAIL_CONTENT_WIDTH + 400)
+    const body = this.layout(root, styles, this.place(MAIL_DESKTOP_WIDTH, MAIL_PHONE_WIDTH, null))
     if (root.children.length === 0) this.issue('error', root, 'This email is empty.')
-    // Blocks put straight on the body, outside any section, still need the content width.
     const color = background(styles.desktop) ?? '#ffffff'
-    const mobile = this.mobileClass(styles, PADDING)
+    const mobile = this.changedClass(styles, PADDING)
     const hidden = this.words(preheader)
     if (this.dropped.size > 0) {
       this.issue('warning', root, `Some styles do not work in email and were left out: ${[...this.dropped].sort().join(', ')}.`)
@@ -462,15 +469,14 @@ class Compiler {
       '<style>:root{color-scheme:light only;}body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}' +
       'table,td{mso-table-lspace:0pt;mso-table-rspace:0pt;}img{-ms-interpolation-mode:bicubic;}</style>' +
       // On its own, so nothing an author styled can take the block above down with it.
-      `<style>@media ${MAIL_MOBILE_QUERY}{.col{display:block !important;max-width:100% !important;}.gap{padding:16px 0 0 0 !important;}.img{max-width:100% !important;}${this.mobileRules.join('')}}</style>` +
+      `<style>@media ${MAIL_MOBILE_QUERY}{${this.phoneRules()}}</style>` +
       `</head><body style="margin:0;padding:0;background-color:${color};">` +
       (hidden.text === ''
         ? ''
         : `<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:${color};mso-hide:all;">` +
           `${hidden.html}${'&nbsp;&#8204;'.repeat(Math.max(0, 100 - hidden.text.length))}</div>`) +
       `${TABLE} width="100%" bgcolor="${color}" style="width:100%;background-color:${color};"><tr>` +
-      `<td align="center"${this.attr(mobile)} style="padding:${PADDING.map((name) => `${px(styles.desktop, name)}px`).join(' ')};${this.textCss(styles)}">` +
-      `${TABLE} width="100%" style="width:100%;">${body.html || '<tr><td></td></tr>'}</table></td></tr></table></body></html>`
+      `<td${this.attr(mobile)} style="${padding(sides(styles.desktop, 'padding'))}${this.textCss(styles)}">${body.html}</td></tr></table></body></html>`
     return { html, text: body.text, preheader: hidden.text }
   }
 }
@@ -479,55 +485,19 @@ function tidy(text: string): string {
   return text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
-/** How wide each column is, relative to the others. A preset that does not fit the count means equal columns. */
-export function columnShares(layout: string, count: number): number[] {
-  const shares = layout.split('-').map(Number)
-  return shares.length === count && shares.every((share) => Number.isInteger(share) && share > 0 && share <= 12)
-    ? shares
-    : Array.from({ length: count }, () => 1)
-}
-
-/** `Label | https://address`, one to a line. */
-export function parseMailLinks(source: string): Array<{ label: string; href: string }> {
-  return source
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      // The first bar outside braces: `{name|fallback}` holds one of its own.
-      const at = line.replace(/\{[^{}]*\}/g, (variable) => 'x'.repeat(variable.length)).indexOf('|')
-      return at < 0 ? { label: line, href: '' } : { label: line.slice(0, at).trim(), href: line.slice(at + 1).trim() }
-    })
-}
-
-/** Inline styles for what Markdown produced inside a text block. */
-function styleRichText(holder: Element, styles: MailStyles): void {
-  const color = styles.color ?? '#000000'
-  const css: Record<string, string> = {
-    p: 'margin:0 0 12px;', ul: 'margin:0 0 12px;padding:0 0 0 24px;', ol: 'margin:0 0 12px;padding:0 0 0 24px;', li: 'margin:0 0 4px;',
-    a: `color:${color};text-decoration:underline;`, h1: 'margin:0 0 12px;font-size:30px;line-height:1.25;', h2: 'margin:0 0 12px;font-size:22px;line-height:1.25;',
-    h3: 'margin:0 0 12px;font-size:18px;line-height:1.25;', blockquote: 'margin:0 0 12px;padding:0 0 0 16px;border-left:3px solid #d4d4d8;',
-    hr: 'border:0;border-top:1px solid #e4e4e7;margin:16px 0;', img: 'max-width:100%;height:auto;border:0;',
-    code: 'font-family:Menlo,Consolas,monospace;font-size:14px;', pre: 'margin:0 0 12px;font-family:Menlo,Consolas,monospace;font-size:14px;white-space:pre-wrap;',
-  }
-  for (const [tag, value] of Object.entries(css)) for (const element of Array.from(holder.querySelectorAll(tag))) element.setAttribute('style', value)
-  const last = holder.lastElementChild
-  if (last) last.setAttribute('style', (last.getAttribute('style') ?? '').replace(/margin:0 0 12px;/, 'margin:0;'))
-}
-
 /** Gmail cuts an email off at about 102 KB. */
 export const MAIL_CLIP_BYTES = 102_000
 const MAIL_CLIP_WARNING_BYTES = 85_000
 
 /** Render a design with values: the same result a text email gives, and what its author should know. */
 export function renderMailDesign(
-  content: { key?: string; subject: string; preheader: string; design: MailDesign; variables?: readonly MailTemplateVariable[] },
+  content: { key?: string; subject: string; preheader: string; design: MailDesign; variables?: readonly MailTemplateVariable[]; pictures?: MailPictures },
   variables: MailVariables,
   track?: (address: string) => string,
 ): RenderedMailDesign {
   const filling = createFilling({ variables: content.variables, strict: isPluginMailTemplateKey(content.key), ownAddresses: true }, variables, track)
   const subject = singleLine(unmark(fill(singleLine(setEscapedBracesAside(content.subject)), filling)))
-  const compiler = new Compiler(content.design, filling)
+  const compiler = new Compiler(content.design, filling, content.pictures)
   const { html, text, preheader } = compiler.compile(subject, singleLine(content.preheader))
   const issues = compiler.issues
   const bytes = new TextEncoder().encode(html).length

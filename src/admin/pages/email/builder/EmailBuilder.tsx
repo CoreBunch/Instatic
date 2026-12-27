@@ -12,9 +12,10 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefOb
 import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core'
 import { useMobileViewport } from '@admin/lib/mobileViewport'
 import { useDebouncedValue } from '@admin/lib/useDebouncedValue'
-import type { MailActivityStatus, MailDesign, MailDesignPurpose, MailTemplateVariable, RenderedMailContent } from '@core/mail'
+import { sampleMailVariables, type MailActivityStatus, type MailDesign, type MailDesignPurpose, type MailTemplateVariable, type RenderedMailContent } from '@core/mail'
 import type { StyleRule } from '@core/page-tree'
 import { CanvasRoot } from '@site/canvas'
+import { CanvasMailValuesContext } from '@site/canvas/CanvasContexts'
 import { EditorPermissionsProvider } from '@site/EditorPermissionsProvider'
 import { isNarrowEditorChromeViewport, useNarrowEditorChrome } from '@site/layout/responsiveChrome'
 import { PropertiesPanel } from '@site/panels/PropertiesPanel'
@@ -34,10 +35,7 @@ import { mailDesignFromSite, siteFromMailDesign } from './mailSite'
 import { useSiteClasses } from './siteClasses'
 import styles from './EmailBuilder.module.css'
 
-// The body of the email is a page's body; everything in it is an email module.
 import '@modules/base'
-import '@modules/email'
-import { MailCanvasValuesContext } from '@modules/email/shared'
 
 const FULL_ACCESS = { canEditStructure: true, canEditContent: true, canEditStyle: true }
 
@@ -59,7 +57,6 @@ export interface EmailBuilderProps {
 }
 
 export function EmailBuilder({ design, name, purpose, variables, render, from, test, onChange, onClose, status }: EmailBuilderProps) {
-  // The canvas fills in `{site.name}` by itself, from the site it is given.
   const siteName = variables.find((variable) => variable.name === 'site.name')?.sample ?? ''
   const overlay = useRef<HTMLDivElement>(null)
   useModalPage(overlay)
@@ -71,7 +68,7 @@ export function EmailBuilder({ design, name, purpose, variables, render, from, t
   const docked = useEditorStore((s) => s.propertiesPanelMode === 'docked') || phone
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
   const expanded = docked && inspectorVisible
-  const ownWords = Object.fromEntries(variables.filter((variable) => variable.name === 'postal.address').map((variable) => [variable.name, variable.sample]))
+  const values = sampleMailVariables(variables)
   const insertable = variables.map((variable) => ({ name: variable.name, label: variable.label, fallback: variable.fallback, isAddress: variable.kind === 'link' || variable.name === 'site.url' }))
 
   return (
@@ -80,7 +77,7 @@ export function EmailBuilder({ design, name, purpose, variables, render, from, t
       {!ready && <p className={styles.loading} role="status">Opening the email…</p>}
       {ready && (
         <EditorPermissionsProvider value={FULL_ACCESS}>
-          <MailCanvasValuesContext value={ownWords}>
+          <CanvasMailValuesContext value={values}>
             <InsertableVariablesContext value={insertable}>
               <DndContext sensors={sensors} collisionDetection={pointerWithin}>
                 <div className={styles.body}>
@@ -93,7 +90,7 @@ export function EmailBuilder({ design, name, purpose, variables, render, from, t
                 </div>
               </DndContext>
             </InsertableVariablesContext>
-          </MailCanvasValuesContext>
+          </CanvasMailValuesContext>
         </EditorPermissionsProvider>
       )}
     </div>

@@ -7,17 +7,13 @@ import {
 } from '@core/persistence/userPreferences'
 import { ApiError } from '@core/http'
 import { getErrorMessage } from '@core/utils/errorMessage'
-import { useEditorStore } from '@site/store/store'
 import {
-  EMAIL_INSERTER_FAVORITES,
   dedupeModuleInserterRefs,
   recentKey,
 } from './moduleInserterModel'
 
 interface ModuleInserterPreferenceApi {
   favorites: ModuleInserterItemRef[]
-  /** False in the email builder, whose quick inserts are fixed. */
-  customisable: boolean
   loading: boolean
   error: string | null
   isFavorite: (ref: ModuleInserterItemRef) => boolean
@@ -39,14 +35,11 @@ let loadPromise: Promise<void> | null = null
 let mutationVersion = 0
 
 export function useModuleInserterPreference(): ModuleInserterPreferenceApi {
-  const customisable = useEditorStore((s) => s.editorSurface === 'site')
-  const saved = useSyncExternalStore(
+  const current = useSyncExternalStore(
     subscribeModuleInserterPreference,
     getModuleInserterPreferenceSnapshot,
     getModuleInserterPreferenceSnapshot,
   )
-
-  const current = customisable ? saved : { favorites: EMAIL_INSERTER_FAVORITES, loading: false, error: null }
 
   useEffect(() => {
     ensureModuleInserterPreferenceLoaded()
@@ -91,7 +84,6 @@ export function useModuleInserterPreference(): ModuleInserterPreferenceApi {
 
   return {
     favorites: current.favorites,
-    customisable,
     loading: current.loading,
     error: current.error,
     isFavorite,

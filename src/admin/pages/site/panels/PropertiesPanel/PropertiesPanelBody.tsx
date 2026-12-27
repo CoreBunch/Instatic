@@ -84,7 +84,7 @@ export function PropertiesPanelBody(props: PropertiesPanelBodyProps): React.Reac
     onFocusClassPicker,
   } = props
   const permissions = useEditorPermissions()
-  // Attributes, visibility rules and components belong to pages.
+  // Visibility rules and components belong to pages. Of the attributes, an email has the description of a picture.
   const isEmail = useEditorStore((s) => s.editorSurface === 'email')
   const [activeNodeView, setActiveNodeView] = useState<NodeInspectorView>('styles')
 
@@ -147,14 +147,17 @@ export function PropertiesPanelBody(props: PropertiesPanelBodyProps): React.Reac
   const hasVisibilityRule =
     readShowWhen(selectedNode.props) !== null || readShowIf(selectedNode.props) !== null
 
+  const showNodeViews = !isEmail || selectedNode.moduleId === 'base.image'
+  const nodeView = showNodeViews && !(isEmail && activeNodeView === 'visibility') ? activeNodeView : 'styles'
+
   return (
     <div className={styles.nodeArea}>
-      {!isEmail && <nav className={styles.nodeViewSwitcher} aria-label="Element options">
+      {showNodeViews && <nav className={styles.nodeViewSwitcher} aria-label="Element options">
         <Button
           variant="ghost"
           size="xs"
           className={styles.nodeViewButton}
-          active={activeNodeView === 'styles'}
+          active={nodeView === 'styles'}
           onClick={() => setActiveNodeView('styles')}
         >
           Styles
@@ -163,28 +166,28 @@ export function PropertiesPanelBody(props: PropertiesPanelBodyProps): React.Reac
           variant="ghost"
           size="xs"
           className={styles.nodeViewButton}
-          active={activeNodeView === 'attributes'}
+          active={nodeView === 'attributes'}
           onClick={() => setActiveNodeView('attributes')}
         >
           Attributes
         </Button>
-        <Button
+        {!isEmail && <Button
           variant="ghost"
           size="xs"
           className={styles.nodeViewButton}
-          active={activeNodeView === 'visibility'}
+          active={nodeView === 'visibility'}
           onClick={() => setActiveNodeView('visibility')}
         >
           Visibility
           {hasVisibilityRule && (
             <span className={styles.nodeViewDot} role="img" aria-label="A rule is set" />
           )}
-        </Button>
+        </Button>}
       </nav>}
 
       {/* ClassPicker — always visible to style-edit-capable callers. Hidden
           for content-only Clients. */}
-      {activeNodeView === 'styles' && (permissions.canEditStyle || showConvertToComponent) && (
+      {nodeView === 'styles' && (permissions.canEditStyle || showConvertToComponent) && (
         <div className={styles.headerClassPicker}>
           {permissions.canEditStyle ? (
             <ClassPicker
@@ -203,7 +206,7 @@ export function PropertiesPanelBody(props: PropertiesPanelBodyProps): React.Reac
       )}
 
       {/* Unified StyleSurface: Module section + CSS sections (scroll-anchor) */}
-      {activeNodeView === 'styles' ? (
+      {nodeView === 'styles' ? (
         <StyleSurface
           definition={definition}
           activeClass={activeClass}
@@ -213,7 +216,7 @@ export function PropertiesPanelBody(props: PropertiesPanelBodyProps): React.Reac
           moduleContent={moduleTabContent}
           onFocusClassPicker={onFocusClassPicker}
         />
-      ) : activeNodeView === 'attributes' ? (
+      ) : nodeView === 'attributes' ? (
         <HtmlAttributesPanel
           nodeId={selectedNode.id}
           htmlAttributes={selectedNode.props.htmlAttributes}

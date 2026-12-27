@@ -37,8 +37,7 @@ interface InserterItemButtonProps {
   onSelect: () => void
   onPick: () => void
   favorite: boolean
-  /** Omitted where the quick inserts are fixed. */
-  onToggleFavorite?: () => void
+  onToggleFavorite: () => void
   onPointerDown: (
     item: ModuleInserterItem,
     event: ReactPointerEvent<HTMLButtonElement>,
@@ -79,7 +78,7 @@ export function ModuleInserterItemButton({
   function handleFavoriteClick(event: ReactMouseEvent<HTMLButtonElement>) {
     event.preventDefault()
     event.stopPropagation()
-    onToggleFavorite?.()
+    onToggleFavorite()
   }
 
   return (
@@ -107,7 +106,7 @@ export function ModuleInserterItemButton({
       >
         {isList ? <ItemRow item={item} /> : <ItemTile item={item} />}
       </Button>
-      {onToggleFavorite && <Button
+      <Button
         variant="ghost"
         size={phone ? 'lg' : 'sm'}
         iconOnly
@@ -119,7 +118,7 @@ export function ModuleInserterItemButton({
         tooltip={favoriteLabel}
       >
         <StarSolidIcon size={13} aria-hidden="true" />
-      </Button>}
+      </Button>
     </div>
   )
 }

@@ -8,13 +8,12 @@
  * displayed, so nothing is laid out and no image is loaded.
  */
 import { useEffect, useState } from 'react'
-import { siteMailClass, type MailSiteStyles } from '@core/mail'
+import { MAIL_DESKTOP_WIDTH, MAIL_PHONE_WIDTH, siteMailClass, type MailSiteStyles } from '@core/mail'
 import type { StyleRule } from '@core/page-tree'
 import { getCmsMailSiteStyles } from '@core/persistence'
 import { bagToInlineStyle } from '@core/publisher'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { pushToast } from '@ui/components/Toast'
-import { DESKTOP_WIDTH, PHONE_WIDTH } from './mailSite'
 
 type Values = Record<string, string>
 
@@ -23,7 +22,7 @@ const PATIENCE_MS = 8000
 /** Sides written relative to the text, as the sides an email knows. */
 const PHYSICAL: Readonly<Record<string, string>> = {
   paddingInlineStart: 'paddingLeft', paddingInlineEnd: 'paddingRight', paddingBlockStart: 'paddingTop', paddingBlockEnd: 'paddingBottom',
-  marginBlockStart: 'marginTop', marginBlockEnd: 'marginBottom', inlineSize: 'width', blockSize: 'height', maxInlineSize: 'maxWidth',
+  marginInlineStart: 'marginLeft', marginInlineEnd: 'marginRight', marginBlockStart: 'marginTop', marginBlockEnd: 'marginBottom', inlineSize: 'width', blockSize: 'height', maxInlineSize: 'maxWidth', minBlockSize: 'minHeight',
   textDecorationLine: 'textDecoration',
 }
 const camel = (name: string) => name.replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase())
@@ -86,7 +85,7 @@ export function resolveSiteClasses(site: MailSiteStyles): StyleRule[] {
   const frame = document.createElement('iframe')
   frame.setAttribute('aria-hidden', 'true')
   frame.tabIndex = -1
-  Object.assign(frame.style, { position: 'fixed', visibility: 'hidden', border: '0', left: '-9999px', height: '900px', width: `${DESKTOP_WIDTH}px` })
+  Object.assign(frame.style, { position: 'fixed', visibility: 'hidden', border: '0', left: '-9999px', height: '900px', width: `${MAIL_DESKTOP_WIDTH}px` })
   document.body.append(frame)
   try {
     const view = frame.contentWindow
@@ -106,7 +105,7 @@ export function resolveSiteClasses(site: MailSiteStyles): StyleRule[] {
     list.append(...elements)
     view.document.body.append(list)
     const desktop = readValues(view, elements, site)
-    frame.style.width = `${PHONE_WIDTH}px`
+    frame.style.width = `${MAIL_PHONE_WIDTH}px`
     const mobile = readValues(view, elements, site, desktop)
     return site.classes.flatMap((rule, at) => siteMailClass(rule, at, desktop[at], mobile[at]) ?? [])
   } finally {

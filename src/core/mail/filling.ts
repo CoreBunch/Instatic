@@ -363,9 +363,20 @@ export function setEscapedBracesAside(source: string): string {
   return source.replace(/\uE003/g, '').replace(/\\\{/g, ESCAPED_BRACE)
 }
 
+/** The braces set aside, as a template writes them. */
+export function writeEscapedBraces(text: string): string {
+  return text.replace(/\uE003/g, '\\{')
+}
+
 /** Put the braces set aside back, once everything has read the text. */
 export function restoreEscapedBraces(output: string): string {
   return output.replace(/\uE003/g, '{')
+}
+
+/** A text as the canvas shows it: with the values there are. A variable without one stays as it is written. */
+export function showMailValues(text: string, values: MailVariables): string {
+  const shown = text.replace(/\\\{/g, ESCAPED_BRACE).replace(VARIABLE, (written, name: string, fallback?: string) => values[name] || fallback || written)
+  return restoreEscapedBraces(shown)
 }
 
 /** Every `{name}` in a subject or body that is not one of `known`. */

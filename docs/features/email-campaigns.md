@@ -21,8 +21,11 @@ src/core/mail/
 ├── content.ts                 — MailContent, renderMailContent, the small print a broadcast must carry
 ├── campaigns.ts               — wire shapes of broadcasts, automations, audiences; audienceProblem
 ├── filling.ts                 — where a variable's value may go in a text, an address or an attribute
-└── design/                    — schema, compile (tree → table HTML and text), styles, arrange, build (starters, blocks),
+└── design/                    — schema, styles (what an email can show), layout (where flex and grid put things),
+                                 compile (tree → table HTML and text), on writer (values, phone styles), rows (columns as
+                                 tables) and box (shared shapes); build (starters, blocks),
                                  siteClasses (the site's classes in an email)
+server/mail/pictures.ts        — size and description of a design's pictures, from the media library
 server/mail/designs.ts         — designs saved to start other emails from
 server/mail/siteStyles.ts      — the site's classes for the builder, with the CSS they depend on
 server/mail/campaigns/
@@ -42,7 +45,6 @@ server/members/
 ├── emailConsent.ts            — a member's own yes or no, on a form or through an email's link
 └── activityHours.ts           — what smart timing learns from
 server/handlers/cms/mailCampaigns.ts — the admin API (its header lists the routes); mailBroadcasts.ts and mailAutomations.ts hold those two
-src/modules/email/             — the email.* modules on the canvas
 src/admin/pages/email/
 ├── DetailHeader.tsx, marks.ts — the header, icon and colour of an open template, broadcast or automation
 ├── editor/                    — writing an email as text or design, preview, test
@@ -157,15 +159,19 @@ Smart timing is a histogram of `member_activity_hours`, not a prediction. A memb
 
 - No collaboration socket and no page saving: `onChange` hands the design back to the form that opened it.
 - `editorWorkspace.ts` lends the store: the email starts on the desktop width with nothing picked, and closing gives the site editor back its panels, zoom, width and condition. The selection is cleared both ways.
-- `arrangeMailTree` runs inside every edit, so sections stay on the body and columns stay in a row, in the same undo step. An element that is not in `MAIL_MODULE_IDS` is refused by the store.
-- What an unstyled module looks like is one table, `MAIL_MODULE_STYLES`. The canvas (`mailCanvasCss`) and the compiler both read it. `mailModuleTakes` says which properties survive in mail clients; the properties panel offers only those.
+- **The modules are the site's own:** Container, Text, Link, Button, Image and List (`MAIL_MODULE_IDS`), with the same settings and classes. There are no email modules. A heading is a Text with a heading tag, a divider is a border, columns are a flex or grid container. The rest of the site's modules (forms, video, loops, components) are hidden, and the store refuses them: no inbox runs them.
+- Elements can be copied between pages and emails. An email takes what holds only modules it can show (`selectCanPaste`), and a class of the site becomes its counterpart in the email (`siteClassCounterpart`).
+- An element without styles looks as it does on a page. The look of a new email is its classes, `email-body`, `email-section` and so on (`MAIL_CLASSES` in `build.ts`), which the author can change like any other.
+- `mailTakesStyle` says which properties have an email form; the properties panel offers only those. Any other that comes with a class is left out, and the hints say so. The hints also name an element with a visibility rule: an email shows it to everyone.
+- Variables show their sample or real value on the canvas (`CanvasMailValuesContext`), and as written while the text is edited.
+- A picture is described by its alt text in the media library. The Attributes tab of a picture can give it other words for this email, or an empty `alt` for decoration.
 - "Preview and test" shows the compiled email with its sender, subject and preview text, and sends a test. For a broadcast or automation that is what is on the canvas; for a template it is the saved version.
 - "Save as starting point" keeps a copy of a design in `mail_designs` (at most `MAX_SAVED_DESIGNS`), offered under "Your designs" when an email of the same purpose is started.
 - **The site's classes** are in the class picker beside the email's own. `GET mail/site-styles` sends every class that stands on its own (`.card`, not `.card:hover` or `.card .title`), framework utilities included, from the draft on the main branch. `builder/siteClasses.ts` has the browser work out what each comes to at 680 and 375 pixels, in a hidden frame, so `var()`, `clamp()`, `rem`, `color-mix()` and breakpoints become plain values. Properties with no email form are left out, and a class with none left is not offered.
 - An email keeps only the site classes it uses, as they were when it was designed (ids `site:<id>`). A later change to the site does not reach into it, and editing such a class in the builder changes that email alone. A class of the email's own wins over a site class with the same name; the ready-made ones start with `email-` to stay out of the way.
-- `compile.ts` writes nested tables with inline styles, Outlook conditionals, and a media query only for what differs on a phone.
+- `compile.ts` works out each element's styles at both widths (`computeMailStyles`), lays flex and grid out as rows of cells (`layout.ts`), and writes nested tables with inline styles, Outlook conditionals, and a media query only for what differs on a phone. Margins collapse as they do in a browser.
 
-**Adding an email module:** its id in `MAIL_MODULE_IDS`, its look in `MAIL_MODULE_STYLES`, its output in `compile.ts`, its canvas editor and settings in `src/modules/email/`, and a case in `src/__tests__/mail/mailDesign.test.ts`.
+**Letting an email have another module of the site:** its id in `MAIL_MODULE_IDS`, its output in `compile.ts`, and a case in `src/__tests__/mail/mailDesign.test.ts`.
 
 ---
 

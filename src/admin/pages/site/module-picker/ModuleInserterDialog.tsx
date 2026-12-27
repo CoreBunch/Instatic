@@ -98,10 +98,8 @@ const SITE_SECTIONS: readonly SectionDefinition[] = [
   { id: 'components', name: 'Components', accent: 'mint', icon: BoxStackSolidIcon },
   { id: 'recent', name: 'Recent', accent: 'rose', icon: CalendarSolidIcon },
 ]
-const EMAIL_SECTIONS: readonly SectionDefinition[] = [
-  { id: 'modules', name: 'Elements', accent: 'lilac', icon: AppGridPlusGlyphIcon },
-  { id: 'layouts', name: 'Ready-made sections', accent: 'sky', icon: LayoutSolidIcon },
-]
+/** An email has no components. */
+const EMAIL_SECTIONS = SITE_SECTIONS.filter(({ id }) => id !== 'components')
 
 export function ModuleInserterDialog({
   triggerRef,
@@ -131,7 +129,6 @@ export function ModuleInserterDialog({
   const isEmail = insertionContext.surface === 'email'
   const SECTIONS = isEmail ? EMAIL_SECTIONS : SITE_SECTIONS
   const {
-    customisable,
     isFavorite,
     toggleFavorite,
   } = useModuleInserterPreference()
@@ -530,7 +527,7 @@ export function ModuleInserterDialog({
 
           {selectedItem ? (
             <div className={styles.detail} data-accent={selectedItem.accent}>
-              <span className={styles.detailKind}>{isEmail && selectedItem.kind === 'module' ? 'element' : selectedItem.kind}</span>
+              <span className={styles.detailKind}>{selectedItem.kind}</span>
               <span className={styles.detailName}>
                 <span className={styles.tintDot} aria-hidden="true" />
                 {selectedItem.name}
@@ -552,7 +549,7 @@ export function ModuleInserterDialog({
               value={query}
               onValueChange={setQuery}
               onFocus={() => setZone('search')}
-              placeholder={phone ? `Search ${selectedSection.name.toLowerCase()}…` : isEmail ? 'Search elements and sections…' : 'Search every module, layout & component...'}
+              placeholder={phone ? `Search ${selectedSection.name.toLowerCase()}…` : isEmail ? 'Search every module & layout...' : 'Search every module, layout & component...'}
               aria-label={phone ? `Search ${selectedSection.name.toLowerCase()}` : 'Search modules'}
               className={styles.searchField}
             />
@@ -618,7 +615,9 @@ export function ModuleInserterDialog({
                         if (suppressClickRef.current) return
                         pickItem(item, undefined, 'click')
                       }}
-                      onToggleFavorite={customisable ? () => toggleFavorite(recentRefForItem(item)) : undefined}
+                      onToggleFavorite={() => {
+                        toggleFavorite(recentRefForItem(item))
+                      }}
                       onPointerDown={handlePointerDown}
                       onContextMenu={isEmail ? undefined : handleItemContextMenu}
                     />

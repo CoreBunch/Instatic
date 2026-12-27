@@ -1,6 +1,6 @@
 export * from './schema'
 export * from './styles'
 export * from './compile'
-export * from './arrange'
+export type { MailDesignIssue, MailPicture, MailPictures } from './writer'
 export * from './build'
 export * from './siteClasses'

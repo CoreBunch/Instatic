@@ -31,6 +31,7 @@ import { templateMark } from '../marks'
 import { MailContentEditor } from '../editor/MailContentEditor'
 import { SendTestDialog } from '../editor/SendTestDialog'
 import { renderPreview } from '../editor/previewRender'
+import { useMailPictures } from '../editor/useMailPictures'
 import { senderLine } from '../editor/senderLine'
 import styles from '../EmailPage.module.css'
 
@@ -90,7 +91,8 @@ function TemplateEditor({ template, sender, onSaved }: {
   const [busy, setBusy] = useState<'save' | 'reset' | 'sending' | null>(null)
 
   const samples = sampleMailVariables(template.variables)
-  const render = (draft: MailContent) => renderPreview(draft, { key: template.key, variables: template.variables, values: samples, marketing: false })
+  const pictures = useMailPictures([content])
+  const render = (draft: MailContent) => renderPreview(draft, { key: template.key, variables: template.variables, values: samples, pictures, marketing: false })
   const dirty = (Object.keys(saved) as Array<keyof MailContent>).some((key) => content[key] !== saved[key])
   useLeaveGuard(dirty, (leave) => confirmAction({ title: 'Leave without saving?', description: `Your changes to “${template.label}” are lost.`, confirmLabel: 'Leave', commit: leave }))
   const problem = render(content).issues.find((issue) => issue.level === 'error')

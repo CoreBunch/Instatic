@@ -5,8 +5,8 @@
  */
 import { Type, type Static } from '@sinclair/typebox'
 import { MailDesignSchema, type MailDesign } from './design/schema'
-import { renderMailDesign, type MailDesignIssue } from './design/compile'
-import type { MailVariables } from './filling'
+import { renderMailDesign, shownMailTexts, type MailDesignIssue, type MailPictures } from './design'
+import { setEscapedBracesAside, type MailVariables } from './filling'
 import { mailSenderProblem, MailFormatSchema, OwnSenderFields, type MailTemplateVariable } from './schemas'
 import { renderMailTemplate, type RenderedMail } from './templates'
 
@@ -37,21 +37,6 @@ export const UNSUBSCRIBE_VARIABLE = 'unsubscribe.link'
 
 export const POSTAL_ADDRESS_VARIABLE = 'postal.address'
 
-/** The words and addresses a reader gets to see, on every screen: not a hidden layer, nor one hidden on phones. */
-function shownTexts(content: MailContent): string[] {
-  if (content.format === 'text') return [content.body]
-  const tree = content.design?.tree
-  const texts: string[] = []
-  const visit = (id: string): void => {
-    const node = tree?.nodes[id]
-    if (!node || node.hidden || node.props.hideOnPhone === true) return
-    for (const value of [node.props.text, node.props.label, node.props.href, node.props.items]) if (typeof value === 'string') texts.push(value)
-    node.children.forEach(visit)
-  }
-  if (tree) visit(tree.rootNodeId)
-  return texts
-}
-
 export interface RenderedMailContent extends RenderedMail {
   issues: MailDesignIssue[]
 }
@@ -64,6 +49,8 @@ export interface RenderContentOptions {
   /** Goes to members who agreed to receive email: it must carry a way out. */
   marketing: boolean
   track?: (address: string) => string
+  /** What the media library knows of the pictures in a design. */
+  pictures?: MailPictures
 }
 
 /**
@@ -72,19 +59,19 @@ export interface RenderContentOptions {
  * under it; a design has a Footer block for that, and without one it says so.
  */
 export function renderMailContent(content: MailContent, options: RenderContentOptions): RenderedMailContent {
-  const { key, variables, values, marketing, track } = options
+  const { key, variables, values, marketing, track, pictures } = options
   const issues: MailDesignIssue[] = []
   const problem = (level: MailDesignIssue['level'], message: string, nodeId: string | null = null) => issues.push({ level, message, nodeId })
   if (content.subject.trim() === '') problem('error', 'Write a subject.')
   const senderProblem = mailSenderProblem(content)
   if (senderProblem) problem('error', senderProblem)
-  const texts = marketing ? shownTexts(content) : []
-  const shows = (variable: string) => texts.some((text) => text.includes(`{${variable}}`))
+  const texts = !marketing ? [] : content.format === 'text' ? [content.body] : content.design ? shownMailTexts(content.design) : []
+  const shows = (variable: string) => texts.some((text) => setEscapedBracesAside(text).includes(`{${variable}}`))
   const wayOut = shows(UNSUBSCRIBE_VARIABLE)
   const address = shows(POSTAL_ADDRESS_VARIABLE)
   let rendered: RenderedMail
   if (content.format === 'design' && content.design) {
-    const design = renderMailDesign({ key, subject: content.subject, preheader: content.preheader, design: content.design, variables }, values, track)
+    const design = renderMailDesign({ key, subject: content.subject, preheader: content.preheader, design: content.design, variables, pictures }, values, track)
     issues.push(...design.issues)
     rendered = design
     if (marketing && !wayOut) problem('error', 'Add the Footer block, shown on every screen: a broadcast must carry an unsubscribe link.')

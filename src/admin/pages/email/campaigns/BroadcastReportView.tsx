@@ -23,7 +23,7 @@ import { WorkspaceSection } from '@admin/shared/SettingsWorkspace/WorkspaceSecti
 import { DetailHeader, Mark } from '../DetailHeader'
 import { broadcastMark } from '../marks'
 import { MailPreview } from '../editor/MailPreview'
-import { campaignMail } from './campaignMail'
+import { useCampaignMail } from './campaignMail'
 import { audienceSentence, broadcastEveryone, broadcastStatus, DELIVERY_STATUS, formatHour, formatWhen, plural, purposeSentence, share, timingSentence, type AudienceNames, type Tone } from './labels'
 import { Meter, StatTiles } from './StatTiles'
 import { useNow } from './useNow'
@@ -93,7 +93,7 @@ export function BroadcastReportView({ broadcast, overview, names, onBack, onChan
     }
   }
 
-  const mail = campaignMail(overview, broadcast.purpose)
+  const mail = useCampaignMail(overview, broadcast.purpose, [broadcast.content])
   const startsIn = status === 'scheduled' && broadcast.sendAt ? Date.parse(broadcast.sendAt) - now : null
   const undoing = startsIn !== null && startsIn < 11_000
   const note = undoing

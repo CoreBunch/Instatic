@@ -29,7 +29,7 @@ export type TokenFamily = keyof SnapshotTokens
 export function describeAgentModules(): ModuleInfo[] {
   return registry
     .list()
-    .filter((mod) => mod.id !== 'base.body' && (mod.surfaces ?? ['site']).includes('site'))
+    .filter((mod) => mod.id !== 'base.body')
     .sort((a, b) => a.id.localeCompare(b.id))
     .map(moduleDefinitionToModuleInfo)
 }

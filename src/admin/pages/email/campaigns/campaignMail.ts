@@ -1,6 +1,7 @@
 /** Emails to members, as the admin writes and previews them: their variables, with samples, and how they render. */
 import { renderPreview } from '../editor/previewRender'
 import { senderLine } from '../editor/senderLine'
+import { useMailPictures } from '../editor/useMailPictures'
 import {
   campaignMailVariables,
   resolveMailSender,
@@ -22,7 +23,9 @@ export interface CampaignMail {
   render: (content: MailContent) => RenderedMailContent
 }
 
-export function campaignMail(overview: CampaignOverview, purpose: CampaignPurpose): CampaignMail {
+/** `contents`: the emails that are rendered with it. */
+export function useCampaignMail(overview: CampaignOverview, purpose: CampaignPurpose, contents: readonly MailContent[]): CampaignMail {
+  const pictures = useMailPictures(contents)
   const known: Record<string, string> = {
     'site.name': overview.siteName,
     'site.url': overview.origin ?? window.location.origin,
@@ -36,6 +39,6 @@ export function campaignMail(overview: CampaignOverview, purpose: CampaignPurpos
     variables,
     sender,
     from: (content) => senderLine(resolveMailSender(sender, content)),
-    render: (content) => renderPreview(content, { variables, values, marketing: purpose === 'marketing' }),
+    render: (content) => renderPreview(content, { variables, values, pictures, marketing: purpose === 'marketing' }),
   }
 }

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import '@modules/base'
-import '@modules/email'
 import { mailStarters, siteMailClass } from '@core/mail'
 import type { StyleRule } from '@core/page-tree'
 import { borrowEditorWorkspace } from '@admin/pages/email/builder/editorWorkspace'
 import { mailDesignFromSite, siteFromMailDesign } from '@admin/pages/email/builder/mailSite'
+import { selectCanPaste } from '@site/store/slices/clipboardSlice'
 import { useEditorStore } from '@site/store/store'
 
 let count = 0
@@ -23,9 +23,9 @@ describe('an email in the editor store', () => {
 
   it('offers the classes of the site, and keeps only those it uses', () => {
     const rule = (name: string): StyleRule => ({ id: name, name, kind: 'class', selector: `.${name}`, order: 3, styles: {}, contextStyles: {}, createdAt: 0, updatedAt: 0 })
-    const cta = siteMailClass(rule('cta'), 0, { color: 'rgb(18, 52, 86)', paddingTop: '14px', width: 'auto' }, { color: 'rgb(18, 52, 86)', paddingTop: '10px' })!
+    const cta = siteMailClass(rule('cta'), 0, { color: 'rgb(18, 52, 86)', paddingTop: '14px', boxShadow: '0 0 4px red' }, { color: 'rgb(18, 52, 86)', paddingTop: '10px' })!
     expect([cta.styles, cta.contextStyles]).toEqual([{ color: '#123456', paddingTop: '14px' }, { mobile: { paddingTop: '10px' } }])
-    expect(siteMailClass(rule('grid'), 1, { width: 'auto' }, {})).toBeNull()
+    expect(siteMailClass(rule('shadow'), 1, { boxShadow: '0 0 4px red' }, {})).toBeNull()
     // The email's own class of that name stays what it is.
     const clash = siteMailClass(rule('email-button'), 2, { color: 'rgb(0, 0, 0)' }, {})!
     const own = design()
@@ -45,7 +45,7 @@ describe('an email in the editor store', () => {
   it('refuses what no email can hold, and changes nothing', () => {
     const logged = spyOn(console, 'error').mockImplementation(() => {})
     const before = nodes()
-    store().insertNode('base.container', {}, store().site!.pages[0].rootNodeId)
+    store().insertNode('base.form', {}, store().site!.pages[0].rootNodeId)
     expect(nodes()).toBe(before)
     logged.mockRestore()
   })
@@ -65,13 +65,34 @@ describe('an email in the editor store', () => {
     expect([store().activeBreakpointId, store().collapsedBreakpointIds, store().propertiesPanelMode, store().editorSurface, store().site]).toEqual(['tablet', ['mobile'], 'floating', 'site', null])
   })
 
-  it('wraps a loose element in a section, as one step to undo', () => {
+  it('takes an element where it is put, as one step to undo', () => {
     const body = store().site!.pages[0].rootNodeId
-    const before = nodes()[body].children.length
-    store().insertNode('email.text', { text: 'New' }, body)
-    const last = nodes()[body].children.at(-1)!
-    expect([nodes()[body].children.length, nodes()[last].moduleId, nodes()[nodes()[last].children[0]].moduleId]).toEqual([before + 1, 'email.section', 'email.text'])
+    const before = nodes()[body].children
+    store().insertNode('base.text', { text: 'New' }, body)
+    expect(nodes()[nodes()[body].children.at(-1)!].moduleId).toBe('base.text')
     store().undo()
-    expect(nodes()[body].children.length).toBe(before)
+    expect(nodes()[body].children).toEqual(before)
+  })
+
+  it('takes what was copied on a page, with its classes, but not a form', () => {
+    const email = structuredClone(store().site!)
+    const cta = siteMailClass({ id: 'cta', name: 'cta', kind: 'class', selector: '.cta', order: 1, styles: {}, contextStyles: {}, createdAt: 0, updatedAt: 0 }, 0, { color: 'rgb(18, 52, 86)' }, {})!
+    const copyFromPage = (moduleId: string) => {
+      store().clearSite()
+      store().createSite('Site')
+      const page = store().site!.pages[0].rootNodeId
+      const id = store().insertNode(moduleId, {}, page)!
+      const { id: classId } = store().createClass('cta', { color: '#123456' })
+      store().addNodeClass(id, classId)
+      store().copyNode(id)
+      store().loadSite({ ...structuredClone(email), styleRules: { ...email.styleRules, [`site:${classId}`]: { ...cta, id: `site:${classId}` } } }, 'email')
+      return `site:${classId}`
+    }
+    const classId = copyFromPage('base.text')
+    expect(selectCanPaste(store())).toBe(true)
+    const [pasted] = store().pasteNode(store().site!.pages[0].rootNodeId)!
+    expect(nodes()[pasted].classIds).toEqual([classId])
+    copyFromPage('base.form')
+    expect(selectCanPaste(store())).toBe(false)
   })
 })

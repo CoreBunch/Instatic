@@ -8,8 +8,8 @@
  * Co-locates with PropertiesPanel per §6 of Spec #671.
  */
 
-import { MAIL_STYLE_PROPERTIES } from '@core/mail'
-import type { EditorSurface } from '@core/module-engine'
+import { mailTakesStyle } from '@core/mail'
+import type { EditorSurface } from '@site/store/slices/site/types'
 import type { CSSPropertyBag } from '@core/page-tree'
 import type { IconComponent } from 'pixel-art-icons/types'
 import { LayoutSolidIcon } from 'pixel-art-icons/icons/layout-solid'
@@ -509,17 +509,16 @@ const TEXT_STYLE_SECTIONS = [
   ...CLASS_STYLE_SECTIONS.filter((section) => section.id !== 'position' && section.id !== 'typography'),
 ]
 
-/** An email offers only the styles mail clients show, in the order they matter there. */
-const EMAIL_STYLE_SECTIONS = ['typography', 'styles', 'spacing', 'size'].flatMap((id) =>
-  CLASS_STYLE_SECTIONS.filter((section) => section.id === id).map((section) => ({
-    ...section,
-    // The radius row edits the four corners, so it stands for them.
-    properties: section.properties.filter((name) => name === 'borderRadius' || MAIL_STYLE_PROPERTIES.has(name)),
-  })),
-)
+/** An email offers the same sections, without the styles no mail client shows. */
+const forEmail = (sections: ReadonlyArray<ClassStyleSectionDefinition>) =>
+  sections
+    .map((section) => ({ ...section, properties: section.properties.filter(mailTakesStyle) }))
+    .filter((section) => section.properties.length > 0)
+const EMAIL_STYLE_SECTIONS = forEmail(CLASS_STYLE_SECTIONS)
+const EMAIL_TEXT_STYLE_SECTIONS = forEmail(TEXT_STYLE_SECTIONS)
 
 export function orderedStyleSections(textElement: boolean, surface: EditorSurface): ReadonlyArray<ClassStyleSectionDefinition> {
-  if (surface === 'email') return EMAIL_STYLE_SECTIONS
+  if (surface === 'email') return textElement ? EMAIL_TEXT_STYLE_SECTIONS : EMAIL_STYLE_SECTIONS
   return textElement ? TEXT_STYLE_SECTIONS : CLASS_STYLE_SECTIONS
 }
 

@@ -24,7 +24,7 @@ import { SendTestDialog } from '../editor/SendTestDialog'
 import { AudienceCountTile } from './AudienceCountTile'
 import { AudienceEditor, type AudienceOptions } from './AudienceEditor'
 import { Blockers, type SetupSection } from './Blockers'
-import { campaignMail } from './campaignMail'
+import { useCampaignMail } from './campaignMail'
 import { audienceSentence, broadcastEveryone, broadcastStatus, plural, purposeSentence, timingSentence } from './labels'
 import { StepTile, type RailStep } from './StepRail'
 import { smartSentence, timingProblem } from './timing'
@@ -65,7 +65,7 @@ export function BroadcastComposer({ broadcast, overview, options, onBack, onChan
   const [sending, setSending] = useState(false)
   const { count, counting, error: countError, refresh: recount } = useAudienceCount(draft.audience, draft.purpose, draft.timing)
 
-  const mail = campaignMail(overview, draft.purpose)
+  const mail = useCampaignMail(overview, draft.purpose, [draft.content])
   const names = { profile: options.profile, broadcasts: options.broadcasts }
   const mailProblems = mail.render(draft.content).issues.filter((issue) => issue.level === 'error').map((issue) => issue.message)
   const whenProblem = timingProblem(draft.timing)

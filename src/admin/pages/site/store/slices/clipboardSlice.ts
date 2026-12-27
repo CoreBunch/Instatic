@@ -23,8 +23,8 @@
  * engine saved layouts use, so paste and layout insertion cannot drift.
  */
 
-import { isMailModuleId } from '@core/mail'
-import type { EditorSurface } from '@core/module-engine'
+import { isMailModuleId, siteClassCounterpart } from '@core/mail'
+import type { EditorSurface } from '@site/store/slices/site/types'
 import type { NodeTree, StyleRule, PageNode } from '@core/page-tree'
 import { getParent } from '@core/page-tree'
 import { firstOutletId, treeHasOutlet } from '@core/templates'
@@ -137,11 +137,19 @@ function topLevelOnly(tree: NodeTree<PageNode>, ids: string[]): string[] {
   return result
 }
 
-/** Something is copied, and it belongs on this surface: page elements and email elements do not mix. */
+/** Something is copied, and it can go here: an email holds only what an inbox can show. */
 export function selectCanPaste(state: { clipboardEntry: ClipboardEntry | null; editorSurface: EditorSurface }): boolean {
   if (state.clipboardEntry === null) return false
-  const isEmail = state.editorSurface === 'email'
-  return Object.values(state.clipboardEntry.nodes).every((node) => isMailModuleId(node.moduleId) === isEmail)
+  return state.editorSurface === 'site' || Object.values(state.clipboardEntry.nodes).every((node) => isMailModuleId(node.moduleId))
+}
+
+/**
+ * A class of the site has another id in an email, where it has plain values.
+ * What is pasted from one to the other takes the class that is there.
+ */
+function withClassesOf(nodes: Record<string, PageNode>, rules: Record<string, StyleRule>): Record<string, PageNode> {
+  const here = (id: string) => (!(id in rules) && siteClassCounterpart(id) in rules ? siteClassCounterpart(id) : id)
+  return Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, { ...node, classIds: node.classIds.map(here) }]))
 }
 
 // ---------------------------------------------------------------------------
@@ -287,7 +295,7 @@ export const createClipboardSlice: EditorStoreSliceCreator<ClipboardSlice> = (
         newRootIds.push(...insertSnapshotSubtrees(
           draftTree,
           site,
-          { rootNodeIds: entry.rootNodeIds, nodes: entry.nodes, classes: entry.classes },
+          { rootNodeIds: entry.rootNodeIds, nodes: withClassesOf(entry.nodes, site.styleRules), classes: entry.classes },
           location,
         ))
 
