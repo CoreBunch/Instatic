@@ -45,6 +45,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-s);
+  min-height: 32px;
 }
 
 .visuallyHidden {
@@ -78,13 +79,6 @@
   min-width: 0;
 }
 
-.pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
-  gap: var(--space-s);
-}
-
-.switch { justify-self: start; }
 .short { width: 140px; }
 .hourSelect { width: 96px; }
 .tagField { display: grid; gap: var(--space-s); width: 100%; }

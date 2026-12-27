@@ -72,12 +72,12 @@ Every broadcast and automation has a `purpose` (`CampaignPurposeSchema`), and `e
 
 A broadcast of either purpose goes to the provider's `broadcast` stream: Postmark asks for that for anything sent to a list.
 
-**An administrator can put members on the list.** Two routes, both behind `members.manage` (the bulk one also needs step-up), both recorded with source `admin` and audited:
+**An administrator can put members on the list.** Two routes behind `members.manage` (the bulk one also needs step-up), recorded with source `admin` and audited:
 
-- `POST mail/campaigns/subscribe` takes an audience and subscribes those in it who were never asked (`subscribeUnasked`), exactly the ones the count calls `not_asked`. It is offered beside that count in the composer and in Email → Settings (`SubscribeMembersButton`).
-- `POST members/:id/start-emails` subscribes one member, on their panel under Users.
+- `POST mail/campaigns/subscribe` takes an audience and subscribes those in it who were never asked (`subscribeUnasked`), exactly the ones the count calls `not_asked`. It is offered beside that count in the composer (`SubscribeMembersButton`).
+- `POST members/:id/start-emails` subscribes one member, on their panel under Users, also one who unsubscribed before.
 
-Neither touches a member who unsubscribed themselves. A member's own answer replaces the same one given by an administrator (`setMailPreference`), so a "no" they add to an administrator's is theirs. An automation with the trigger "agrees to receive email" never starts for a member an administrator subscribed. Other marketing automations treat them like any subscriber: one that is running, and whose trigger they already met since it was switched on, starts for them.
+Subscribed is subscribed, whoever did it: running automations treat these members like anyone who signed up, also those with the trigger "agrees to receive email".
 
 ---
 
@@ -131,7 +131,7 @@ Smart timing is a histogram of `member_activity_hours`, not a prediction. A memb
 
 - A sign-up form can ask with a field named `email_updates`; its value is stored as the wording agreed to. The answer travels in the verification token and counts only once the address is proven in the same browser. A signed-in member changes it with the `email/subscribe` and `email/unsubscribe` forms; the profile form ignores the field.
 - Every marketing email carries `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058) and a visible link. `POST /_instatic/email/unsubscribe/<token>` unsubscribes. `GET` never does, because mail scanners follow links; it leads to the owner's page.
-- An email's link can take back the "no" that was given through it, and only that one: an email may have been passed on, so it cannot undo a "no" said elsewhere without signing in (`isAnswerOfLink`). Once the broadcast is deleted there is no record of who used its links, so its links can still unsubscribe but no longer undo it.
+- A member can subscribe again at any time: signed in, or on the page an email's link opens.
 - **No built-in page.** That page is the `emailPreferences` slot in the member settings, built by the owner with the matching member form. With none chosen, or the page unpublished, the visible link has nowhere to go, so scheduling is blocked until there is one.
 - Marketing email without a postal address (campaign settings), an unsubscribe link or a preferences page is not sent. A text email gets the missing small print by itself; a design must have it visible on every screen.
 - A permanent bounce or a complaint suppresses the **address** (stored as a hash), so it survives a change of address, a deleted account and a new sign-up.

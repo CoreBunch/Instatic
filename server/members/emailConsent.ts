@@ -1,6 +1,5 @@
 /** A member's own yes or no to broadcasts: on the sign-up form, and on the page an email links to. */
-import type { DbClient } from '../db/client'
-import { findDelivery, markDelivery } from '../mail/campaigns/deliveries'
+import { markDelivery } from '../mail/campaigns/deliveries'
 import { readUnsubscribeToken } from '../mail/campaigns/tokens'
 import { memberLimits } from './limits'
 import { getMailPreference, setMailPreference } from './mailPreferences'
@@ -21,22 +20,8 @@ export function readEmailConsent(value: string | undefined): { wording: string |
 }
 
 /**
- * Whether the member's "no" in force was given through this very email: only
- * that one can be taken back with its link. Who once unsubscribed by an old
- * email and later said no elsewhere stays unsubscribed.
- */
-async function isAnswerOfLink(db: DbClient, memberId: string, deliveryId: string): Promise<boolean> {
-  const unsubscribedAt = (await findDelivery(db, deliveryId))?.unsubscribedAt
-  const preference = await getMailPreference(db, memberId)
-  if (!unsubscribedAt || preference?.status !== 'unsubscribed' || preference.source === 'admin') return false
-  return Math.abs(Date.parse(unsubscribedAt) - Date.parse(preference.changedAt)) < 60_000
-}
-
-/**
  * Say yes or no to broadcasts. The member is whoever the token of an emailed
- * link names, or else whoever is signed in. A link can say no, and take that
- * back; it cannot say yes for a member who said no some other way, because an
- * email may have been passed on to somebody else.
+ * link names, or else whoever is signed in.
  */
 export async function changeMailPreference(
   ctx: MemberActionContext,
@@ -52,9 +37,6 @@ export async function changeMailPreference(
   if (!(await findMemberById(ctx.db, memberId))) return fail('invalid_token')
   // Pressed twice, or never unsubscribed.
   if (input.subscribe && (await getMailPreference(ctx.db, memberId))?.status === 'subscribed') return { ok: true, code: 'updated' }
-  if (link && input.subscribe && current?.member.id !== memberId && !(await isAnswerOfLink(ctx.db, memberId, link.deliveryId))) {
-    return fail('not_signed_in')
-  }
   const status = input.subscribe ? 'subscribed' : 'unsubscribed'
   const changed = await setMailPreference(ctx.db, { memberId, status, source: 'form' })
   if (changed) await recordMemberEvent(ctx.db, memberId, `email_${status}`, ctx)

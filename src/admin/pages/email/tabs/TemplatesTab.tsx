@@ -16,7 +16,7 @@ import { Switch } from '@ui/components/Switch'
 import { Button } from '@ui/components/Button'
 import { pushToast } from '@ui/components/Toast'
 import { EyeSolidIcon } from 'pixel-art-icons/icons/eye-solid'
-import { renderMailContent, sampleMailVariables, type MailContent, type MailTemplate } from '@core/mail'
+import { sampleMailVariables, type MailContent, type MailTemplate } from '@core/mail'
 import {
   listCmsMailTemplates,
   readMailContent,
@@ -30,6 +30,7 @@ import { DetailHeader, Mark } from '../DetailHeader'
 import { templateMark } from '../marks'
 import { MailContentEditor } from '../editor/MailContentEditor'
 import { SendTestDialog } from '../editor/SendTestDialog'
+import { renderPreview } from '../editor/previewRender'
 import styles from '../EmailPage.module.css'
 
 export function TemplatesTab({ initialKey, from }: { initialKey: string | null; from: string }) {
@@ -87,7 +88,7 @@ function TemplateEditor({ template, from, onSaved }: {
   const [busy, setBusy] = useState<'save' | 'reset' | 'sending' | null>(null)
 
   const samples = sampleMailVariables(template.variables)
-  const render = (draft: MailContent) => renderMailContent(draft, { key: template.key, variables: template.variables, values: samples, marketing: false })
+  const render = (draft: MailContent) => renderPreview(draft, { key: template.key, variables: template.variables, values: samples, marketing: false })
   const dirty = (Object.keys(saved) as Array<keyof MailContent>).some((key) => content[key] !== saved[key])
   useLeaveGuard(dirty, (leave) => confirmAction({ title: 'Leave without saving?', description: `Your changes to “${template.label}” are lost.`, confirmLabel: 'Leave', commit: leave }))
   const problem = render(content).issues.find((issue) => issue.level === 'error')

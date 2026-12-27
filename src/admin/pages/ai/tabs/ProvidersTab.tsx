@@ -236,7 +236,7 @@ export function ProvidersTab({
             </>
           )}
         >
-          <p className={styles.removeDialogCopy}>
+          <p>
             This permanently removes <strong>{removeCandidate.displayLabel}</strong> and clears
             access for any AI surface that depends on it.
           </p>

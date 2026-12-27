@@ -236,12 +236,3 @@ export type CreateMemberAppBody = Static<typeof CreateMemberAppBodySchema>
 export function memberDataFilename(memberId: string): string {
   return `member-${memberId}-data.json`
 }
-
-export type MemberEmailPreference = Static<typeof MemberDetailSchema>['email']['preference']
-
-export const SUBSCRIBE_REFUSED = 'They are subscribed already, or unsubscribed themselves. Only they can take that back.'
-
-/** Whether an administrator may subscribe a member: they were never asked, or it was an administrator who unsubscribed them. */
-export function canSubscribeMember(preference: MemberEmailPreference): boolean {
-  return preference === null || (preference.status === 'unsubscribed' && preference.source === 'admin')
-}

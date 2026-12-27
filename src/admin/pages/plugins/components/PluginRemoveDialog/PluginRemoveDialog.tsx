@@ -65,7 +65,7 @@ export function PluginRemoveDialog({
     >
       {force ? (
         <>
-          <p className={styles.lead}>
+          <p>
             The plugin&rsquo;s own cleanup code will be skipped. Force-removing will:
           </p>
           <ul className={styles.checklist}>
@@ -82,14 +82,14 @@ export function PluginRemoveDialog({
         </>
       ) : (
         <>
-          <p className={styles.lead}>Removing this plugin will:</p>
+          <p>Removing this plugin will:</p>
           <ul className={styles.checklist}>
             <li>Run its <code>deactivate</code> and <code>uninstall</code> lifecycle hooks.</li>
             <li>Drop its routes, hooks, settings, and canvas modules from the runtime.</li>
             <li>Delete every record stored under the plugin&rsquo;s declared resources.</li>
             <li>Remove the plugin&rsquo;s files from <code>{plugin.manifest.assetBasePath ?? 'uploads/plugins/…'}</code>.</li>
           </ul>
-          <p className={styles.note}>
+          <p>
             Pack-imported Visual Components, pages, and CSS classes stay on your site.
           </p>
         </>

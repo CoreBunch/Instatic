@@ -17,7 +17,6 @@ import directory from '@admin/shared/Directory/Directory.module.css'
 import { senderLine } from './editor/senderLine'
 import { AutomationsTab } from './campaigns/AutomationsTab'
 import { BroadcastsTab } from './campaigns/BroadcastsTab'
-import { CampaignSettingsForm } from './campaigns/CampaignSettingsForm'
 import { ConnectorsTab } from './tabs/ConnectorsTab'
 import { SettingsTab } from './tabs/SettingsTab'
 import { TemplatesTab } from './tabs/TemplatesTab'
@@ -103,12 +102,11 @@ export function EmailPage() {
           <TabPanel value="settings">
             <SettingsTab
               overview={overview.data}
-              error={overview.error}
+              campaigns={campaigns.data}
+              error={overview.error ?? campaigns.error}
               onChanged={refresh}
               onNavigateToConnectors={() => open('connectors')}
-            >
-              {campaigns.data && <CampaignSettingsForm overview={campaigns.data} onSaved={campaigns.refresh} />}
-            </SettingsTab>
+            />
           </TabPanel>
         </div>
       </Tabs>

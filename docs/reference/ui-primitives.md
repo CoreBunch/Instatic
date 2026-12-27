@@ -333,6 +333,8 @@ import { Dialog } from '@ui/components/Dialog'
 
 Action buttons go in the `footer` prop — there is no compound `Dialog.Actions` component. When `footer` is omitted, the footer row and its border are not rendered. `size` picks the width variant (`sm` 360px → `2xl` 820px, default `md`), and `tone="danger"` colours the eyebrow/header and swaps the role to `alertdialog`.
 
+Text in the body is styled by the dialog itself (size, colour, line height, spacing between paragraphs, brighter `<strong>`). Write a plain `<p>`; add a class only for text with another role, such as an error or a field's hint.
+
 `Dialog` traps focus, restores it on close, escape-closes, click-outside-closes (configurable). Modal by default. Replaces native `alert()` / `confirm()` (which are banned by `no-native-browser-dialogs.test.ts`).
 
 **Modal shells must bind Escape on `document`, not as a React `onKeyDown` on the dialog element.** React's delegated handler only fires while focus sits inside the dialog subtree, and a click on any non-focusable spot in a panel blurs to `<body>` — outside that subtree — leaving Escape silently dead while backdrop click still works. Pair it with `tabIndex={-1}` on the panel so such clicks land on the panel instead of `<body>` and the Tab trap holds.

@@ -173,7 +173,7 @@ export function ConnectorsTab({
             </>
           )}
         >
-          <p className={ws.removeDialogCopy}>
+          <p>
             This permanently removes <strong>{removeCandidate.label}</strong> and its stored secret.
             {overview?.defaults.defaultConnectorId === removeCandidate.id
               && ' It is the connector the site sends through, so email stops going out until you choose another.'}

@@ -62,16 +62,16 @@ export function VCDeletionConfirmDialog({
         </>
       }
     >
-      <p className={styles.summary}>
-        <span className={styles.summaryStrong}>{impact.vc.name}</span>{' '}
+      <p>
+        <strong>{impact.vc.name}</strong>{' '}
         is used in {buildUsageSummary(impact.pageCount, impact.vcCount)}{' '}
         (
-        <span className={styles.summaryStrong}>{impact.usages.length}</span>
+        <strong>{impact.usages.length}</strong>
         {' '}
         {impact.usages.length === 1 ? 'instance' : 'instances'}
         ).
       </p>
-      <p className={styles.subline}>
+      <p>
         Proceeding will delete the component and remove every reference from the site.
       </p>
 

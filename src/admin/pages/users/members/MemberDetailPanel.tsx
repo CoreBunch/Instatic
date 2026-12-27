@@ -10,7 +10,7 @@ import { TrashSolidIcon } from 'pixel-art-icons/icons/trash-solid'
 import { MemberTagsInput, tagSuggestions } from '@admin/shared/AccessRuleEditor'
 import directory from '@admin/shared/Directory/Directory.module.css'
 import ld from '@admin/shared/ListDetail/ListDetail.module.css'
-import { canSubscribeMember, type MemberConnectedApp, type MemberDetail, type MemberTagGrant } from '@core/members'
+import { type MemberConnectedApp, type MemberDetail, type MemberTagGrant } from '@core/members'
 import { formatRelativeTimeAgo } from '@core/utils/relativeTime'
 import { Button } from '@ui/components/Button'
 import { Input } from '@ui/components/Input'
@@ -235,7 +235,7 @@ export function MemberDetailPanel({
             Sign out everywhere
           </Button>
           {detail.email.suppressed && <Button variant="secondary" size="md" disabled={busy} onClick={actions.allowEmails}>Write to them again</Button>}
-          {canSubscribeMember(detail.email.preference) && <Button variant="secondary" size="md" disabled={busy} onClick={actions.startEmails}>Subscribe</Button>}
+          {detail.email.preference?.status !== 'subscribed' && <Button variant="secondary" size="md" disabled={busy} onClick={actions.startEmails}>Subscribe</Button>}
           {detail.email.preference?.status === 'subscribed' && <Button variant="ghost" size="md" disabled={busy} onClick={actions.stopEmails}>Unsubscribe</Button>}
           {member.status === 'suspended' ? (
             <Button variant="ghost" size="md" disabled={busy} onClick={actions.restore}>Restore access</Button>

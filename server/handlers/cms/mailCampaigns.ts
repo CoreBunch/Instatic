@@ -51,7 +51,7 @@ import { CONNECTOR_TEST_KIND } from '../../mail/activity'
 import { renderForMember } from '../../mail/campaigns/compose'
 import { campaignHistory } from '../../mail/campaigns/history'
 import { createTimingPlanner } from '../../mail/campaigns/planner'
-import { campaignBlockers, campaignSender, getCampaignSettings, saveCampaignSettings } from '../../mail/campaigns/settings'
+import { campaignBlockers, getCampaignSettings, saveCampaignSettings } from '../../mail/campaigns/settings'
 import { providerEventsPath } from '../../mail/campaigns/tokens'
 import { getMailConnector } from '../../mail/connectors'
 import { getMailDefaults } from '../../mail/defaults'
@@ -72,10 +72,10 @@ import { MAIL_AUTOMATION_ROUTES } from './mailAutomations'
 
 async function readOverview(req: Request, db: DbClient): Promise<CampaignOverview> {
   const defaults = await getMailDefaults(db)
+  const { fromAddress, fromName } = defaults
   const connector = defaults.defaultConnectorId === null ? null : await getMailConnector(db, defaults.defaultConnectorId)
   const origin = await linkOrigin(req, db)
   const settings = await getCampaignSettings(db)
-  const { fromAddress, fromName } = campaignSender(settings, defaults)
   const { eligible } = await countAudience(db, EVERYONE, { purpose: 'marketing', includeUnasked: settings.includeUnasked }, Date.now())
   return {
     settings,
@@ -200,11 +200,9 @@ async function handleTest(req: Request, db: DbClient): Promise<Response> {
   const problem = rendered.issues.find((issue) => issue.level === 'error')
   if (problem) return refused(problem.message)
   try {
-    const sender = campaignSender(await getCampaignSettings(db), await getMailDefaults(db))
     const status = await sendSiteMail(
       db,
       { kind: CONNECTOR_TEST_KIND, to: input.to, subject: `[Test] ${rendered.subject}`, text: rendered.text, html: rendered.html },
-      { sender },
     )
     await audit(req, db, user, 'mail.campaigns.test', undefined, input.to)
     return jsonResponse({ status })

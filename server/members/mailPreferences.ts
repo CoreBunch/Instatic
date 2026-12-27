@@ -26,9 +26,8 @@ export interface MailPreference {
 /**
  * Record a member's answer. `source` says where it was given (`signup`,
  * `form`, `email`, `one_click`, `admin`), `wording` what they agreed to.
- * Repeating an answer changes nothing, so the first time stays on record, except
- * that a member's own answer takes the place of the same one given for them by
- * an administrator. True when the member's status changed.
+ * Repeating an answer changes nothing, so the first time stays on record.
+ * True when the member's status changed.
  */
 export async function setMailPreference(
   db: DbClient,
@@ -40,32 +39,6 @@ export async function setMailPreference(
     on conflict (member_id) do update set
       status = excluded.status, source = excluded.source, wording = excluded.wording, changed_at = excluded.changed_at
       where mail_preferences.status <> excluded.status
-  `
-  if (rowCount > 0) return true
-  if (input.source !== 'admin') {
-    // Agreeing themselves counts from now. A "no" keeps its time: a link in an email must not pass for what gave it.
-    const at = nowIso()
-    await db`
-      update mail_preferences
-      set source = ${input.source}, wording = ${input.wording?.slice(0, 500) ?? null},
-          changed_at = case when status = 'subscribed' then ${at} else changed_at end
-      where member_id = ${input.memberId} and status = ${input.status} and source = 'admin'
-    `
-  }
-  return false
-}
-
-/**
- * Subscribe a member on an administrator's word. False when the member
- * unsubscribed themselves, which only they can take back. One statement, so a
- * "no" that arrives meanwhile stands.
- */
-export async function subscribeMemberAsAdmin(db: DbClient, memberId: string): Promise<boolean> {
-  const { rowCount } = await db`
-    insert into mail_preferences (member_id, status, source, changed_at)
-    values (${memberId}, 'subscribed', 'admin', ${nowIso()})
-    on conflict (member_id) do update set status = excluded.status, wording = null, changed_at = excluded.changed_at
-      where mail_preferences.status = 'unsubscribed' and mail_preferences.source = 'admin'
   `
   return rowCount > 0
 }

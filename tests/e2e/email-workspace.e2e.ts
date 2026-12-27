@@ -103,14 +103,17 @@ test('owner sets up outgoing email and edits a template (ADMIN-013)', async ({ p
   // ── Defaults: set the sender; the status follows ─────────────────────────
   await connector.getByRole('button', { name: 'Set a sender address' }).click()
   await expect(page.getByText('Development mode: emails are captured, not sent')).toBeVisible()
-  // The sender of every email; emails to members have their own form below.
-  const sender = page.locator('form', { has: page.getByRole('heading', { name: 'Every email' }) })
+  const sender = page.getByRole('form', { name: 'Email settings' })
   await expect(sender.getByRole('button', { name: 'Save' })).toBeDisabled()
   await sender.getByLabel('Sender name').fill('E2E Site')
   await sender.getByLabel('Sender address').fill('hello@example.com')
+  await sender.getByLabel('Postal address').fill('E2E Site, High Street 1, London')
   await sender.getByRole('button', { name: 'Save' }).click()
   await completeStepUp(page)
   await expect(page.getByText('Sending is on')).toBeVisible()
+  // Both halves of the form were saved.
+  await expect(sender.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await expect(sender.getByLabel('Postal address')).toHaveValue('E2E Site, High Street 1, London')
   await page.screenshot({ path: '.tmp/evidence/email-defaults.png' })
 
   // ── Templates: edit in place in Live mode, like a post ───────────────────

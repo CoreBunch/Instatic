@@ -35,7 +35,6 @@ import {
   MemberSettingsSchema,
   MemberTagInputSchema,
   MemberTagRemoveInputSchema,
-  SUBSCRIBE_REFUSED,
   memberDataFilename,
   type MemberAdminStatus,
   type MemberDetail,
@@ -72,7 +71,7 @@ import { parseAllowedRedirectUri } from '../../oauth/protocol'
 import { exportMemberDataWithPlugins } from '../../plugins/host/memberExport'
 import { memberLimits } from '../../members/limits'
 import { isCrossSiteFetch } from '../../auth/security'
-import { liftMailSuppression, setMailPreference, subscribeMemberAsAdmin } from '../../members/mailPreferences'
+import { liftMailSuppression, setMailPreference } from '../../members/mailPreferences'
 import { createAuditEvent, type AuditAction } from '../../repositories/audit'
 import type { AuthUser } from '../../repositories/users'
 import { CMS_API_PREFIX, requestAuditContext } from './shared'
@@ -216,15 +215,14 @@ async function handleSignOut(req: Request, db: DbClient, params: RouteParams): P
   return jsonResponse({ detail })
 }
 
-/** Subscribe a member who agreed, unsubscribe one who asked for it in person, or clear an address that was written off after a bounce. */
+/** Subscribe or unsubscribe a member, or clear an address that was written off after a bounce. */
 async function handleEmails(req: Request, db: DbClient, params: RouteParams, change: 'start' | 'stop' | 'allow'): Promise<Response> {
   const user = await manager(req, db)
   if (user instanceof Response) return user
   const before = await getMemberForAdmin(db, params.id)
   if (!before) return notFound()
-  if (change === 'start') {
-    if (!(await subscribeMemberAsAdmin(db, params.id))) return jsonResponse({ error: SUBSCRIBE_REFUSED }, { status: 409 })
-  } else if (change === 'stop') await setMailPreference(db, { memberId: params.id, status: 'unsubscribed', source: 'admin' })
+  if (change === 'start') await setMailPreference(db, { memberId: params.id, status: 'subscribed', source: 'admin' })
+  else if (change === 'stop') await setMailPreference(db, { memberId: params.id, status: 'unsubscribed', source: 'admin' })
   else await liftMailSuppression(db, before.member.email)
   await audit(db, req, user, `member.email.${change}`, params.id, emailOf(before))
   return jsonResponse({ detail: await getMemberForAdmin(db, params.id) })

@@ -28,7 +28,7 @@ import { siteMailVariables } from '../templates'
 import { getAutomation, isRunLeft, pauseAutomation } from './automations'
 import { pauseBroadcast, readBroadcast } from './broadcasts'
 import { findDelivery, noteDeliveryAddress, returnDelivery, takeSecondChance, type DeliveryRecord } from './deliveries'
-import { campaignLinkOrigin, campaignSender, getCampaignSettings, quietHoursOf } from './settings'
+import { campaignLinkOrigin, getCampaignSettings, quietHoursOf } from './settings'
 import { afterQuietHours } from './smartTiming'
 import { clickUrl, unsubscribeUrl } from './tokens'
 
@@ -240,7 +240,7 @@ export async function prepareCampaignMail(
   }
   await noteDeliveryAddress(db, deliveryId, await mailAddressHash(member.email))
   return {
-    sender: campaignSender(settings, defaults),
+    sender: defaults,
     mail: {
       kind: source.kind,
       to: member.email,

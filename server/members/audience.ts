@@ -218,8 +218,7 @@ export async function listAutomationEntrants(
       if (since) where.push(`m.email_verified_at >= ${params.add(since)}`)
       break
     case 'subscribed':
-      // Agreeing is something the member does: an administrator who puts a whole list on record sets nothing off.
-      where.push(`p.status = 'subscribed' and p.source <> 'admin'`)
+      where.push(`p.status = 'subscribed'`)
       if (since) where.push(`p.changed_at >= ${params.add(since)}`)
       break
     case 'tagged': {

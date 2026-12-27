@@ -1,8 +1,8 @@
 /** Emails to members, as the admin writes and previews them: their variables, with samples, and how they render. */
+import { renderPreview } from '../editor/previewRender'
 import { senderLine } from '../editor/senderLine'
 import {
   campaignMailVariables,
-  renderMailContent,
   sampleMailVariables,
   type CampaignPurpose,
   type CampaignOverview,
@@ -28,5 +28,5 @@ export function campaignMail(overview: CampaignOverview, purpose: CampaignPurpos
     variable.name in known ? { ...variable, sample: known[variable.name] } : variable)
   const values = sampleMailVariables(variables)
   const { fromAddress, fromName } = overview.sender
-  return { variables, from: senderLine(fromName, fromAddress), render: (content) => renderMailContent(content, { variables, values, marketing: purpose === 'marketing' }) }
+  return { variables, from: senderLine(fromName, fromAddress), render: (content) => renderPreview(content, { variables, values, marketing: purpose === 'marketing' }) }
 }

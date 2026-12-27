@@ -10,7 +10,6 @@ import {
   DEFAULT_CAMPAIGN_SETTINGS,
   type CampaignBlocker,
   type CampaignSettings,
-  type MailDefaults,
 } from '@core/mail'
 import { nowIso } from '@core/utils/isoDate'
 import { configuredPublicOrigin } from '../../auth/security'
@@ -58,16 +57,6 @@ export async function campaignLinkOrigin(db: DbClient): Promise<string | null> {
 
 export function quietHoursOf(settings: CampaignSettings): QuietHours {
   return { from: settings.quietFrom, to: settings.quietTo, timeZone: settings.timeZone }
-}
-
-/** Broadcasts may have a sender of their own; whatever is left empty comes from Defaults. */
-export function campaignSender(settings: CampaignSettings, defaults: MailDefaults): MailDefaults {
-  return {
-    ...defaults,
-    fromAddress: settings.fromAddress || defaults.fromAddress,
-    fromName: settings.fromName || defaults.fromName,
-    replyTo: settings.replyTo || defaults.replyTo,
-  }
 }
 
 /** What stands in the way of sending marketing email; `blockersFor` says which of it counts for another kind. `origin` is the address links can be built from right now, if any. */

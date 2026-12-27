@@ -101,7 +101,7 @@ export function ReplaceFileDialog({ asset, open, onClose, onReplace }: ReplaceFi
         </>
       )}
     >
-      <p className={styles.body}>
+      <p>
         The new file keeps this asset's public URL, so every page and content entry
         that uses it shows the new file straight away. It must be the same file type
         as the current one. The previous file is removed.

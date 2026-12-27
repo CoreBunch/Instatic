@@ -261,29 +261,24 @@ describe('broadcasts and automations', () => {
     // Nor without confirming who is asking.
     const manager = await h.createRoleUser({ name: 'Manager', slug: 'manager', capabilities: ['mail.manage', 'members.manage'] })
     expect((await h.cms('/admin/api/cms/mail/campaigns/subscribe', { method: 'POST', cookie: manager.cookie, json: { audience: vip } })).status).toBe(401)
-    // They did not just agree: nothing that welcomes a new subscriber starts.
+    // Subscribed is subscribed, whoever did it: what waits for new subscribers starts.
     await turn()
-    expect(sent).toEqual([])
+    expect(sent.map((mail) => mail.to)).toEqual(['ada@example.com'])
     expect(await setMailPreference(h.db, { memberId: bob, status: 'subscribed', source: 'form' })).toBe(true)
     await turn()
-    expect(sent.map((mail) => mail.to)).toEqual(['bob@example.com'])
-    // Agreeing themselves takes the place of what was said for them, wording included.
-    await setMailPreference(h.db, { memberId: ada, status: 'subscribed', source: 'signup', wording: 'Send me news' })
-    expect((await h.db`select source, wording from mail_preferences where member_id = ${ada}`).rows).toEqual([{ source: 'signup', wording: 'Send me news' }])
+    expect(sent.map((mail) => mail.to)).toEqual(['ada@example.com', 'bob@example.com'])
   })
 
-  it('subscribes one member by hand, unless they unsubscribed themselves', async () => {
+  it('subscribes and unsubscribes one member by hand, whatever they said before', async () => {
     const change = (id: string, action: string) => h.cms(`/admin/api/cms/members/${id}/${action}`, { method: 'POST', cookie })
     const ada = await member('Ada', null)
+    for (const [action, reach] of [['start-emails', 1], ['stop-emails', 0], ['start-emails', 1]] as const) {
+      expect((await change(ada, action)).status).toBe(200)
+      expect(await eligible()).toBe(reach)
+    }
+    await setMailPreference(h.db, { memberId: ada, status: 'unsubscribed', source: 'one_click' })
     expect((await change(ada, 'start-emails')).status).toBe(200)
     expect(await eligible()).toBe(1)
-    expect((await change(ada, 'stop-emails')).status).toBe(200)
-    expect((await change(ada, 'start-emails')).status).toBe(200)
-    // Unsubscribed by an administrator, and then by themselves: from here on it is their own answer.
-    expect((await change(ada, 'stop-emails')).status).toBe(200)
-    expect(await setMailPreference(h.db, { memberId: ada, status: 'unsubscribed', source: 'one_click' })).toBe(false)
-    expect((await change(ada, 'start-emails')).status).toBe(409)
-    expect(await eligible()).toBe(0)
   })
 
   it('pauses with what is left, resumes, and never sends twice', async () => {
@@ -544,7 +539,7 @@ describe('broadcasts and automations', () => {
     expect(await eligible()).toBe(1)
   })
 
-  it('does not let an old email say yes again for a member who said no elsewhere', async () => {
+  it('lets a member subscribe again through any email they were sent', async () => {
     const ada = await member('Ada')
     await send()
     await turn()
@@ -553,8 +548,8 @@ describe('broadcasts and automations', () => {
     const url = new URL('/_instatic/members/email/subscribe', ORIGIN)
     const req = new Request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: link.split('/').pop() }) })
     req.headers.set('origin', ORIGIN)
-    expect((await handleMemberRequest(req, h.db, url)).status).not.toBe(200)
-    expect(await eligible()).toBe(0)
+    expect((await handleMemberRequest(req, h.db, url)).status).toBe(200)
+    expect(await eligible()).toBe(1)
   })
 
   const automation = (patch: Partial<AutomationCreate> = {}): AutomationCreate => ({

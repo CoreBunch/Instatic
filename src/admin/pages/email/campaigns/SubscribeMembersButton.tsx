@@ -1,4 +1,4 @@
-/** Puts members who were never asked on the list, because the admin knows that they agreed. */
+/** Puts members who were never asked on the list. */
 import { useState } from 'react'
 import { hasCapability } from '@admin/access'
 import { useCurrentAdminUser } from '@admin/sessionContext'
@@ -50,14 +50,14 @@ export function SubscribeMembersButton({ count, audience, onDone }: {
         busy={busy}
         onClick={() => confirmAction({
           title: `Subscribe ${members}?`,
-          description: 'Do this only if they agreed to receive news from you in some other way, such as at checkout or on your old site. Members who unsubscribed stay unsubscribed. Running automations with news and offers can start for them too, except those that wait for a member to agree.',
-          confirmLabel: 'They agreed, subscribe them',
+          description: 'They will receive your news and offers from now on, and running automations start for them like for any subscriber.',
+          confirmLabel: 'Subscribe',
           commit: () => void subscribe(),
         })}
       >
         {`Subscribe the ${members} never asked`}
       </Button>
-      <p className={styles.hint}>{allowed ? 'If they agreed in some other way.' : 'Only someone who can manage members can do this.'}</p>
+      {!allowed && <p className={styles.hint}>Only someone who can manage members can do this.</p>}
     </div>
   )
 }

@@ -1,18 +1,13 @@
-.templateEditor, .deliveryStatus {
+.templateEditor {
   display: grid;
   align-content: start;
   gap: var(--space-l);
   min-width: 0;
 }
 
-.defaultsEmpty h2 {
-  margin: 0;
-  color: var(--text-bright);
-  font-size: var(--text-l);
-  font-weight: 600;
-}
-
-.defaultsForm, .defaultsEmpty {
+.defaultsForm {
+  display: grid;
+  gap: var(--space-2xl);
   min-width: 0;
   padding: var(--space-4xl);
   border-radius: var(--card-radius);
@@ -38,7 +33,7 @@
   font-size: var(--text-2xl);
 }
 
-.setupHeading p, .defaultsEmpty p {
+.setupHeading p {
   margin: var(--space-xs) 0 0;
   color: var(--text-muted);
   font-size: var(--text-s);
@@ -100,19 +95,18 @@
   gap: var(--space-px);
 }
 
-.defaultsForm, .defaultsEmpty {
-  display: grid;
-  gap: var(--space-2xl);
-}
-
-.defaultsEmpty { justify-items: start; }
-.defaultsEmpty p { margin: 0; }
-
 @media (max-width: 760px) {
   .defaultsLayout, .connectorSetup { grid-template-columns: minmax(0, 1fr); }
   .templatesLayout { grid-template-columns: minmax(0, 1fr); }
   .templateSidebar { display: none; }
   .templatePicker { display: block; }
+}
+
+.deliveryStatus {
+  display: grid;
+  align-content: start;
+  gap: var(--space-px);
+  min-width: 0;
 }
 
 /* ── Delivery mode tile (Defaults) ───────────────────────────────────────── */
@@ -221,13 +215,8 @@
   padding-inline: var(--space-l);
 }
 
-.settingsSections {
-  display: grid;
-  gap: var(--space-px);
-}
-
 .formTitle {
-  margin: 0;
+  margin: var(--space-2xl) 0 0;
   color: var(--text-bright);
   font-size: var(--text-l);
   font-weight: 600;

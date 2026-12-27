@@ -77,7 +77,7 @@ export type ExclusionReason = Static<typeof ExclusionReasonSchema>
 
 export const EXCLUSION_LABELS: Record<ExclusionReason, string> = {
   unsubscribed: 'unsubscribed',
-  not_asked: 'never agreed to receive email',
+  not_asked: 'never asked about email',
   suppressed: 'address bounced or complained',
   unverified: 'address not confirmed',
   suspended: 'suspended',
@@ -309,10 +309,6 @@ export const CampaignSettingsSchema = Type.Object(
   {
     /** Printed in every broadcast, as the law asks in most places. */
     postalAddress: Type.String({ maxLength: 300 }),
-    /** Broadcasts' own sender. Empty means the one under Defaults. */
-    fromAddress: Type.Union([MailAddressSchema, Type.Literal('')]),
-    fromName: OneLine(120),
-    replyTo: Type.Union([MailAddressSchema, Type.Literal('')]),
     timeZone: Type.String({ minLength: 1, maxLength: 60 }),
     /** Automations and smart-timed broadcasts send nothing between these hours in the site's time zone. Equal means no quiet hours. */
     quietFrom: Hour,
@@ -325,7 +321,7 @@ export const CampaignSettingsSchema = Type.Object(
 )
 export type CampaignSettings = Static<typeof CampaignSettingsSchema>
 export const DEFAULT_CAMPAIGN_SETTINGS: CampaignSettings = {
-  postalAddress: '', fromAddress: '', fromName: '', replyTo: '', timeZone: 'UTC', quietFrom: 22, quietTo: 7, includeUnasked: false, trackClicks: true,
+  postalAddress: '', timeZone: 'UTC', quietFrom: 22, quietTo: 7, includeUnasked: false, trackClicks: true,
 }
 
 /** What still stands between the site and sending campaigns, in the order to put it right. */
