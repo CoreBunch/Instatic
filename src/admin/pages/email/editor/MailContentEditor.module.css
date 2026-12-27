@@ -33,6 +33,22 @@
   min-width: 0;
 }
 
+.sender {
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-m);
+  overflow-wrap: anywhere;
+}
+
+.problem {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--text-s);
+}
+
+.sender + button { margin-left: auto; }
+
 .formats {
   display: flex;
   flex-wrap: wrap;

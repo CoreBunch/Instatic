@@ -299,7 +299,7 @@ export function AutomationEditor({ automation: loaded, overview, options, onBack
                       onChange={(content) => setStep({ ...step, content })}
                       variables={mail.variables}
                       render={mail.render}
-                      from={mail.from}
+                      sender={mail.sender}
                       test={{ send: sendCmsMailContentTest, blocked: () => testBlocked(step) }}
                       status={dirty ? 'Not saved yet. Save the automation when you are back.' : undefined}
                       footer={draft.purpose === 'marketing' ? <BroadcastFooter overview={overview} /> : <p>{overview.siteName}</p>}
@@ -314,7 +314,7 @@ export function AutomationEditor({ automation: loaded, overview, options, onBack
         {testing && step?.type === 'email' && (
           <SendTestDialog
             rendered={mail.render(step.content)}
-            from={mail.from}
+            from={mail.from(step.content)}
             send={(to) => sendCmsMailContentTest(to, step.content)}
             blocked={testBlocked(step)}
             onClose={() => setTesting(false)}

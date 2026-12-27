@@ -23,7 +23,6 @@ import {
   changesMemberTags,
   type AutomationSummary,
   type AutomationTrigger,
-  type CampaignSettings,
   type MailContent,
 } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
@@ -289,7 +288,7 @@ function dueAt(step: AutomationStep | undefined, from: number): number {
   return step?.type === 'wait' ? from + step.amount * (step.unit === 'days' ? 24 : 1) * HOUR_MS : from
 }
 
-async function enrol(db: DbClient, automation: StoredAutomation, settings: CampaignSettings, now: number): Promise<void> {
+async function enrol(db: DbClient, automation: StoredAutomation, now: number): Promise<void> {
   // Without the moment it was switched on, nobody can be told from new.
   if (!automation.includeExisting && automation.activatedAt === null) return
   const entrants = await listAutomationEntrants(
@@ -297,7 +296,6 @@ async function enrol(db: DbClient, automation: StoredAutomation, settings: Campa
     {
       ...automation,
       since: automation.includeExisting ? null : automation.activatedAt,
-      eligibility: { purpose: automation.purpose, includeUnasked: settings.includeUnasked },
     },
     200,
     now,
@@ -333,7 +331,6 @@ async function advanceRun(
   db: DbClient,
   automation: StoredAutomation,
   run: Run,
-  settings: CampaignSettings,
   planner: TimingPlanner,
   now: number,
 ): Promise<void> {
@@ -344,7 +341,7 @@ async function advanceRun(
        and exists (select 1 from mail_automations a where a.id = ${automation.id} and a.status = 'active' and a.revision = ${automation.revision})
   `
   if (claimed.rowCount === 0) return
-  const excluded = await memberExclusion(db, run.memberId, { purpose: automation.purpose, includeUnasked: settings.includeUnasked })
+  const excluded = await memberExclusion(db, run.memberId, automation.purpose)
   if (excluded) return leave(db, automation, run, excluded === 'deleted' ? 'deleted' : EXCLUSION_LABELS[excluded])
 
   const index = automation.steps.findIndex((step) => step.id === run.stepId)
@@ -384,7 +381,7 @@ async function advanceRun(
 }
 
 /** Take new members in, let out those who are done, and move everyone whose step is due. */
-export async function runAutomations(db: DbClient, settings: CampaignSettings, planner: TimingPlanner, now: number): Promise<void> {
+export async function runAutomations(db: DbClient, planner: TimingPlanner, now: number): Promise<void> {
   for (const automation of await listStored(db)) {
     if (automation.status !== 'active') continue
     if (automation.unreadable) {
@@ -395,7 +392,7 @@ export async function runAutomations(db: DbClient, settings: CampaignSettings, p
       if (automation.exitTag !== null) {
         for (const run of await runsHoldingTag(db, automation.id, automation.exitTag)) await leave(db, automation, run, `given the tag ${automation.exitTag}`)
       }
-      await enrol(db, automation, settings, now)
+      await enrol(db, automation, now)
       // Several rounds, so steps that take no time follow each other at once.
       for (let round = 0; round <= automation.steps.length; round += 1) {
         const { rows } = await db<{ id: string; member_id: string; step_id: string | null; next_at: Date | string }>`
@@ -405,7 +402,7 @@ export async function runAutomations(db: DbClient, settings: CampaignSettings, p
         `
         if (rows.length === 0) break
         for (const row of rows) {
-          await advanceRun(db, automation, { id: row.id, memberId: row.member_id, stepId: row.step_id, nextAt: isoDate(row.next_at) }, settings, planner, now)
+          await advanceRun(db, automation, { id: row.id, memberId: row.member_id, stepId: row.step_id, nextAt: isoDate(row.next_at) }, planner, now)
           await letOthersRun()
         }
       }

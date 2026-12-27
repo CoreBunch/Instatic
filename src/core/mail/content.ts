@@ -7,7 +7,7 @@ import { Type, type Static } from '@sinclair/typebox'
 import { MailDesignSchema, type MailDesign } from './design/schema'
 import { renderMailDesign, type MailDesignIssue } from './design/compile'
 import type { MailVariables } from './filling'
-import { MailFormatSchema, type MailTemplateVariable } from './schemas'
+import { mailSenderProblem, MailFormatSchema, OwnSenderFields, type MailTemplateVariable } from './schemas'
 import { renderMailTemplate, type RenderedMail } from './templates'
 
 export const OneLine = (maxLength: number) => Type.String({ maxLength, pattern: '^[^\\r\\n]*$' })
@@ -21,6 +21,8 @@ export const MailContentSchema = Type.Object(
     preheader: OneLine(200),
     body: Type.String({ maxLength: 20_000 }),
     design: Type.Union([MailDesignSchema, Type.Null()]),
+    /** Its own sender. Empty means the one it would have anyway. */
+    ...OwnSenderFields,
   },
   { additionalProperties: false },
 )
@@ -29,7 +31,7 @@ export interface MailContent extends Omit<MailContentInput, 'design'> {
   design: MailDesign | null
 }
 
-export const EMPTY_MAIL_CONTENT: MailContent = { format: 'text', subject: '', preheader: '', body: '', design: null }
+export const EMPTY_MAIL_CONTENT: MailContent = { format: 'text', subject: '', preheader: '', body: '', design: null, fromAddress: '', fromName: '', replyTo: '' }
 
 export const UNSUBSCRIBE_VARIABLE = 'unsubscribe.link'
 
@@ -74,6 +76,8 @@ export function renderMailContent(content: MailContent, options: RenderContentOp
   const issues: MailDesignIssue[] = []
   const problem = (level: MailDesignIssue['level'], message: string, nodeId: string | null = null) => issues.push({ level, message, nodeId })
   if (content.subject.trim() === '') problem('error', 'Write a subject.')
+  const senderProblem = mailSenderProblem(content)
+  if (senderProblem) problem('error', senderProblem)
   const texts = marketing ? shownTexts(content) : []
   const shows = (variable: string) => texts.some((text) => text.includes(`{${variable}}`))
   const wayOut = shows(UNSUBSCRIBE_VARIABLE)

@@ -36,6 +36,7 @@ import {
   CampaignPurposeSchema,
   CampaignSettingsSchema,
   EMPTY_MAIL_CONTENT,
+  resolveMailSender,
   EVERYONE,
   MailContentTestSchema,
   SavedMailDesignInputSchema,
@@ -72,14 +73,13 @@ import { MAIL_AUTOMATION_ROUTES } from './mailAutomations'
 
 async function readOverview(req: Request, db: DbClient): Promise<CampaignOverview> {
   const defaults = await getMailDefaults(db)
-  const { fromAddress, fromName } = defaults
   const connector = defaults.defaultConnectorId === null ? null : await getMailConnector(db, defaults.defaultConnectorId)
   const origin = await linkOrigin(req, db)
   const settings = await getCampaignSettings(db)
-  const { eligible } = await countAudience(db, EVERYONE, { purpose: 'marketing', includeUnasked: settings.includeUnasked }, Date.now())
+  const { eligible } = await countAudience(db, EVERYONE, 'marketing', Date.now())
   return {
     settings,
-    sender: { fromAddress, fromName },
+    sender: resolveMailSender(defaults, settings.sender),
     reach: eligible,
     blockers: await campaignBlockers(db, origin),
     consent: await countConsent(db),
@@ -145,15 +145,14 @@ async function handleAudience(req: Request, db: DbClient): Promise<Response> {
   const input = await readValidatedBody(req, AudienceRequestSchema)
   if (!input) return badRequest('Invalid audience')
   const settings = await getCampaignSettings(db)
-  const eligibility = { purpose: input.purpose, includeUnasked: settings.includeUnasked }
   const now = Date.now()
-  const counted = await countAudience(db, input.audience, eligibility, now)
+  const counted = await countAudience(db, input.audience, input.purpose, now)
   const timing: AudienceCount['timing'] = { personal: 0, site: 0, fixed: 0 }
   if (input.smart) {
     const planner = createTimingPlanner(db, settings, now)
     const from = Math.max(now, input.smart.at ? Date.parse(input.smart.at) || 0 : 0)
     // Ids are random, so the first of them speak for the rest.
-    const sample = await listAudience(db, input.audience, eligibility, { after: '', limit: TIMING_SAMPLE, now })
+    const sample = await listAudience(db, input.audience, input.purpose, { after: '', limit: TIMING_SAMPLE, now })
     const planned = await planner.planAll(sample, { mode: 'smart', from, windowHours: input.smart.windowHours })
     const share = { personal: 0, site: 0, fixed: 0 }
     for (const { tier } of planned.values()) share[tier] += 1
@@ -200,10 +199,14 @@ async function handleTest(req: Request, db: DbClient): Promise<Response> {
   const problem = rendered.issues.find((issue) => issue.level === 'error')
   if (problem) return refused(problem.message)
   try {
-    const status = await sendSiteMail(
-      db,
-      { kind: CONNECTOR_TEST_KIND, to: input.to, subject: `[Test] ${rendered.subject}`, text: rendered.text, html: rendered.html },
-    )
+    const status = await sendSiteMail(db, {
+      kind: CONNECTOR_TEST_KIND,
+      to: input.to,
+      subject: `[Test] ${rendered.subject}`,
+      text: rendered.text,
+      html: rendered.html,
+      sender: resolveMailSender((await getCampaignSettings(db)).sender, content),
+    })
     await audit(req, db, user, 'mail.campaigns.test', undefined, input.to)
     return jsonResponse({ status })
   } catch (err) {

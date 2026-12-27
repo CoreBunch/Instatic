@@ -6,7 +6,7 @@ import { MAIN_SCOPE } from '../../../server/branches/scope'
 import { getDraftSite, saveDraftSite } from '../../../server/repositories/site'
 import { publishMemberPages } from '../helpers/memberPages'
 import { createMailConnector } from '../../../server/mail/connectors'
-import { getMailDefaults, saveMailDefaults } from '../../../server/mail/defaults'
+import { saveMailDefaults } from '../../../server/mail/defaults'
 import { __resetMailQueuePauseForTesting, drainMailQueue, setCampaignRefill } from '../../../server/mail/delivery'
 import { getAutomation, saveAutomation } from '../../../server/mail/campaigns/automations'
 import { campaignHistory } from '../../../server/mail/campaigns/history'
@@ -21,14 +21,14 @@ import { setMailPreference } from '../../../server/members/mailPreferences'
 import { exportMemberData } from '../../../server/members/service'
 import { anonymizeMember, createMember, findMemberById, giveMemberTag, saveMemberSettings, setMemberEmail, setMemberProfile } from '../../../server/members/repository'
 import { listMailActivity } from '../../../server/mail/activity'
-import type { OutgoingMail } from '../../../server/mail/smtpDriver'
+import { MailDeliveryError, type OutgoingMail } from '../../../server/mail/smtpDriver'
 
 // Test JSON is asserted on, not trusted.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type CmsJson = any
 const ORIGIN = 'http://localhost'
 const DAY = 24 * 60 * 60 * 1000
-const TEXT = { format: 'text', subject: 'News for {member.firstName|you}', preheader: 'Hello', body: 'Hi {member.name|there}, [read it](https://example.com/post).', design: null } as const
+const TEXT = { format: 'text', subject: 'News for {member.firstName|you}', preheader: 'Hello', body: 'Hi {member.name|there}, [read it](https://example.com/post).', design: null, fromAddress: '', fromName: '', replyTo: '' } as const
 const ALL = { match: 'all', conditions: [] } as const
 
 describe('broadcasts and automations', () => {
@@ -365,10 +365,9 @@ describe('broadcasts and automations', () => {
     await run()
     const context = campaignContext(h.db)
     const { rows } = await h.db<{ id: string }>`select id from mail_deliveries order by id`
-    const defaults = await getMailDefaults(h.db)
-    expect(await prepareCampaignMail(h.db, rows[0]!.id, defaults, context)).toHaveProperty('mail')
+    expect(await prepareCampaignMail(h.db, rows[0]!.id, context)).toHaveProperty('mail')
     await h.db`update mail_broadcasts set status = 'cancelled' where id = ${id}`
-    expect(await prepareCampaignMail(h.db, rows[1]!.id, defaults, context)).toEqual({ skip: 'the broadcast was stopped' })
+    expect(await prepareCampaignMail(h.db, rows[1]!.id, context)).toEqual({ skip: 'the broadcast was stopped' })
   })
 
   it('asks for more campaign email as the queue empties, and for none when nothing left', async () => {
@@ -537,6 +536,56 @@ describe('broadcasts and automations', () => {
     expect(await eligible()).toBe(0)
     await member('Bob')
     expect(await eligible()).toBe(1)
+  })
+
+  const senders = async (carrier?: (from: string) => void, at = now) => {
+    const seen: string[] = []
+    await runCampaigns(h.db, at)
+    await drainMailQueue(h.db, {
+      now: () => Math.max(at, Date.now() + 1000),
+      paceMs: 0,
+      carrier: async (_connector, sender, mail) => {
+        carrier?.(sender.fromAddress)
+        seen.push(`${sender.fromHeader} / ${sender.replyTo}`)
+        return `provider-${mail.to}`
+      },
+    })
+    await runCampaigns(h.db, at)
+    return seen
+  }
+  const newsSender = { fromAddress: 'news@example.com', fromName: '', replyTo: 'desk@example.com' }
+
+  it('sends from the email itself, else from the broadcast sender, else from the site', async () => {
+    await member('Ada')
+    await send()
+    expect(await senders()).toEqual([expect.stringMatching(/^"?Site"? <site@example\.com> \/ $/)])
+    await saveCampaignSettings(h.db, { ...DEFAULT_CAMPAIGN_SETTINGS, postalAddress: 'x', quietFrom: 0, quietTo: 0, sender: newsSender }, userId)
+    await send()
+    expect(await senders()).toEqual([expect.stringMatching(/^"?Site"? <news@example\.com> \/ desk@example\.com$/)])
+    await send({ content: { ...TEXT, fromAddress: 'ada@example.com', fromName: 'Ada' } })
+    expect(await senders()).toEqual([expect.stringMatching(/^"?Ada"? <ada@example\.com> \/ desk@example\.com$/)])
+  })
+
+  it('keeps an unfinished sender address in a draft, and does not send with it', async () => {
+    await member('Ada')
+    const { id, revision } = await draft({ content: { ...TEXT, fromAddress: 'news@' } })
+    expect((await api('POST', `broadcasts/${id}/schedule`, { revision }, 422)).error).toContain('sender address is not a valid')
+  })
+
+  it('pauses only the broadcast whose own sender the provider refuses', async () => {
+    await member('Ada')
+    const id = await send({ content: { ...TEXT, fromAddress: 'typo@example.org' } })
+    const refuse = (from: string) => {
+      if (from === 'typo@example.org') throw new MailDeliveryError('Resend has not verified this domain.', { retry: 'connector' })
+    }
+    expect(await senders(refuse)).toEqual([])
+    const { broadcast } = await api('GET', `broadcasts/${id}`)
+    expect(broadcast).toMatchObject({ status: 'paused', stats: { waiting: 1, failed: 0 } })
+    expect(broadcast.lastError).toContain('typo@example.org')
+    // The site's other email goes on.
+    expect((await h.db`select delivery_paused_at from mail_connectors`).rows[0]).toEqual({ delivery_paused_at: null })
+    await send()
+    expect(await senders(refuse)).toHaveLength(1)
   })
 
   it('lets a member subscribe again through any email they were sent', async () => {

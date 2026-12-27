@@ -50,7 +50,7 @@ src/admin/pages/email/
 └── campaigns/                 — broadcasts, automations, audience, timing, report
 ```
 
-Tables (migration `054_email_broadcasts`): `mail_broadcasts`, `mail_automations`, `mail_automation_runs`, `mail_deliveries`, `mail_links`, `mail_link_clicks`, `mail_preferences`, `mail_suppressions`, `mail_designs`, `member_activity_hours`. Migration `055_email_sending_scale` adds `mail_provider_reports` and the two tables below. Migration `056_broadcast_purpose` adds `mail_broadcasts.purpose`.
+Tables (migration `054_email_broadcasts`): `mail_broadcasts`, `mail_automations`, `mail_automation_runs`, `mail_deliveries`, `mail_links`, `mail_link_clicks`, `mail_preferences`, `mail_suppressions`, `mail_designs`, `member_activity_hours`. Migration `055_email_sending_scale` adds `mail_provider_reports` and the two tables below. Migration `056_broadcast_purpose` adds `mail_broadcasts.purpose`, and `057_template_sender` a template's own sender.
 
 **Totals are kept, not counted.** Triggers on `mail_deliveries` keep `mail_delivery_totals` (per campaign and step) and `mail_delivery_hours` (per hour sent and clicked), so lists, reports and charts cost the same however much was ever sent. A transaction that settles several deliveries takes them in `inTotalsOrder`, or two of them can block each other on Postgres. Never write to these two tables; only deleting a campaign removes its row (`forgetCampaignStats`). A new number in `CampaignStats` needs a column, a change to all three triggers and a backfill in a new migration.
 
@@ -65,7 +65,7 @@ Every broadcast and automation has a `purpose` (`CampaignPurposeSchema`), and `e
 | | `marketing` (Subscribers) | `service` (All members) |
 |---|---|---|
 | For | news and offers | the site or service itself, or the member's own account |
-| Never asked | left out, unless the `includeUnasked` setting is on | included |
+| Never asked | left out | included |
 | Unsubscribed | left out | included |
 | Suppressed, unconfirmed or suspended | left out | left out |
 | Postal address, unsubscribe link and page, `List-Unsubscribe` | required | not needed (`blockersFor`); an email that has the link anyway needs the page |
@@ -77,7 +77,15 @@ A broadcast of either purpose goes to the provider's `broadcast` stream: Postmar
 - `POST mail/campaigns/subscribe` takes an audience and subscribes those in it who were never asked (`subscribeUnasked`), exactly the ones the count calls `not_asked`. It is offered beside that count in the composer (`SubscribeMembersButton`).
 - `POST members/:id/start-emails` subscribes one member, on their panel under Users, also one who unsubscribed before.
 
-Subscribed is subscribed, whoever did it: running automations treat these members like anyone who signed up, also those with the trigger "agrees to receive email".
+Neither sends a confirmation email. Subscribed is subscribed, whoever did it: running automations treat these members like anyone who signed up, also those with the trigger "agrees to receive email".
+
+---
+
+## Who it is from
+
+Three senders, each filling in what the next one leaves empty (`resolveMailSender`): the site's own (`mail_settings`), the one for broadcasts and automations (`CampaignSettings.sender`), and the email's own (`fromAddress`, `fromName`, `replyTo` in `MailContent`). A template has only the first and the last. The editor shows the result under "From" (`SenderEditor.tsx`).
+
+An unfinished address can be kept in a draft; `renderMailContent` reports it as an error, so it is never sent with. When a provider refuses an address that is not the site's own, only that broadcast or automation is paused, with the reason (`pauseForRefusedSender`); a template's email is tried again later. The connector is not paused, so the site's other email goes on.
 
 ---
 

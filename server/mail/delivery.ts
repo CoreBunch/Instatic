@@ -42,7 +42,7 @@ import { getErrorMessage } from '@core/utils/errorMessage'
 import { CAMPAIGN_MAIL_SOURCE, hasMailSentSince, markMailSent, updateMailProgress } from './activity'
 import { connectorPauseReason, getMailConnector, pauseConnectorDelivery, takeConnectorProbe } from './connectors'
 import { findMemberById } from '../members/repository'
-import { campaignContext, campaignRetryAt, returnUndeliverable, type CampaignContext } from './campaigns/compose'
+import { campaignContext, campaignRetryAt, pauseForRefusedSender, returnUndeliverable, type CampaignContext } from './campaigns/compose'
 import { returnDelivery } from './campaigns/deliveries'
 import { getMailDefaults } from './defaults'
 import { settleCampaign } from './discard'
@@ -126,9 +126,9 @@ const lastChanceOf = (mail: QueuedMail) => mail.deliverBefore - DELIVERY_MARGIN_
 /** How many emails one probe of a paused connector may try. */
 const PROBE_CANDIDATES = 3
 
-/** The provider judged this email or its recipient, plainly: not the account, and not ambiguously. */
+/** The provider judged this email, its own sender or its recipient, plainly: not the account, and not ambiguously. */
 function refusedForItsOwnReasons(attempt: Attempt): boolean {
-  return !attempt.sent && !attempt.outcome?.suspect && attempt.retry === 'never'
+  return !attempt.sent && !attempt.outcome?.suspect && (attempt.retry === 'never' || attempt.outcome?.ownSender === true)
 }
 
 /** Try one queued email once. */
@@ -163,13 +163,13 @@ async function attemptQueuedMail(db: DbClient, mail: QueuedMail, deps: DrainDeps
   }
   const prepared =
     mail.source === CAMPAIGN_MAIL_SOURCE
-      ? await prepareCampaign(db, mail, defaults, context, (deps.now ?? Date.now)(), lastChanceOf(mail))
-      : await prepareTemplate(db, mail, variables, defaults)
-  if (!('sender' in prepared)) return prepared
+      ? await prepareCampaign(db, mail, context, (deps.now ?? Date.now)(), lastChanceOf(mail))
+      : await prepareTemplate(db, mail, variables)
+  if (!('mail' in prepared)) return prepared
   const outcome = await carryThroughConnector(
     db,
     defaults.defaultConnectorId,
-    prepared.sender,
+    defaults,
     prepared.mail,
     deps.carrier,
     (deps.now ?? Date.now)(),
@@ -228,7 +228,13 @@ async function settleQueuedMail(
   const seen = { connector: attempt.outcome?.connector, error: attempt.message, durationMs: attempt.outcome?.durationMs }
   if (attempt.outcome?.suspect) await markQueuedMailSuspect(db, mail.id, now)
 
-  if (attempt.retry === 'connector') {
+  // An address only this email uses must never hold up the site's other email.
+  const ownSender = attempt.outcome?.ownSender === true
+  if (ownSender && mail.source === CAMPAIGN_MAIL_SOURCE && mail.reference) {
+    await pauseForRefusedSender(db, { id: mail.id, outboxId: mail.outboxId, reference: mail.reference }, attempt.message)
+    return 'continue'
+  }
+  if (attempt.retry === 'connector' && !ownSender) {
     // Not this email's failure, so no attempt is counted against it and it
     // is due the moment delivery resumes. The activity log shows the reason
     // now, not after a day of silent retries.

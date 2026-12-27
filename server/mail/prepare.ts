@@ -1,5 +1,5 @@
 /** Making a queued email ready to hand over, with the wording and the recipients of this moment. */
-import { getMailTemplateDefinition, type MailDefaults } from '@core/mail'
+import { getMailTemplateDefinition } from '@core/mail'
 import { pluginMailTemplateDefinitions } from '@core/plugins/manifestMail'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import type { DbClient } from '../db/client'
@@ -33,8 +33,8 @@ export type Attempt =
       outcome?: Extract<CarryOutcome, { ok: false }>
     }
 
-/** An email ready to hand over and who it is from, or why there is none. */
-type Prepared = { mail: SiteMail; sender: MailDefaults } | Extract<Attempt, { sent: false }>
+/** An email ready to hand over, or why there is none. */
+type Prepared = { mail: SiteMail } | Extract<Attempt, { sent: false }>
 
 /** Its campaign was paused while it was in line: it goes back to the campaign and leaves with the rest. */
 export type Returned = { returnTo: string }
@@ -56,7 +56,6 @@ export async function prepareTemplate(
   db: DbClient,
   mail: QueuedMail,
   variables: Record<string, string>,
-  sender: MailDefaults,
 ): Promise<Prepared> {
   if (!getMailTemplateDefinition(mail.kind)) {
     // A plugin's templates are in the catalogue only while it is enabled. If
@@ -99,19 +98,18 @@ export async function prepareTemplate(
           : 'template_removed',
     }
   }
-  return { mail: rendered, sender }
+  return { mail: rendered }
 }
 
 /** Render a broadcast's or an automation's email for its member, who may have changed their mind since. */
 export async function prepareCampaign(
   db: DbClient,
   mail: QueuedMail,
-  defaults: MailDefaults,
   context: CampaignContext,
   now: number,
   lastChance: number,
 ): Promise<Prepared | Returned | Waiting> {
-  const prepared = mail.reference === null ? { skip: 'gone' } : await prepareCampaignMail(db, mail.reference, defaults, context)
+  const prepared = mail.reference === null ? { skip: 'gone' } : await prepareCampaignMail(db, mail.reference, context)
   if ('wait' in prepared) return { returnTo: mail.reference! }
   if (!('skip' in prepared)) {
     const waitUntil = await campaignRetryAt(db, mail.reference!, now)

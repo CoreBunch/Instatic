@@ -21,9 +21,11 @@ import {
   getMailTemplateDefinition,
   renderMailContent,
   renderMailTemplate,
+  resolveMailSender,
   type MailActivityStatus,
   type MailDefaults,
   type MailDeliveryMode,
+  type MailSender,
   type RenderedMail,
 } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
@@ -45,6 +47,8 @@ export class MailNotConfiguredError extends Error {
 export interface SiteMail extends OutgoingMail {
   /** What the message is, for the activity log: a template key, or `test`. */
   kind: string
+  /** Who it is from, where that differs from the site's own sender. */
+  sender?: MailSender
   /** Something the owner should know about how this email was made, shown with it in Activity. */
   note?: string
 }
@@ -94,8 +98,6 @@ const carryMail: MailCarrier = (connector, sender, mail) => {
 
 export interface SendDeps {
   carrier?: MailCarrier
-  /** Who the email is from, when that is not the site's default sender. */
-  sender?: MailDefaults
   env?: Record<string, string | undefined>
 }
 
@@ -139,6 +141,8 @@ export type CarryOutcome =
       retry: Exclude<MailRetry, 'suspect'>
       /** The provider's refusal was ambiguous: the recipient's fault or the account's. */
       suspect?: true
+      /** The account refused an email that has a sender address of its own, which may be all that is wrong. */
+      ownSender?: true
       durationMs?: number
     }
 
@@ -193,7 +197,7 @@ export async function carryThroughConnector(
   db: DbClient,
   connectorId: string,
   defaults: MailDefaults,
-  mail: OutgoingMail,
+  mail: SiteMail,
   carrier: MailCarrier = carryMail,
   now: number = Date.now(),
   /**
@@ -217,12 +221,14 @@ export async function carryThroughConnector(
     return { ok: false, error, message: error.message, retry: 'connector' }
   }
 
+  const from = mail.sender ? resolveMailSender(defaults, mail.sender) : defaults
   const sender = {
-    fromAddress: defaults.fromAddress,
-    fromName: defaults.fromName,
-    fromHeader: formatFromHeader(defaults.fromName, defaults.fromAddress),
-    replyTo: defaults.replyTo,
+    fromAddress: from.fromAddress,
+    fromName: from.fromName,
+    fromHeader: formatFromHeader(from.fromName, from.fromAddress),
+    replyTo: from.replyTo,
   }
+  const ownSender = from.fromAddress.toLowerCase() !== defaults.fromAddress.toLowerCase()
   const used = { id: connector.id, label: connector.label }
   const startedAt = Date.now()
   try {
@@ -242,7 +248,8 @@ export async function carryThroughConnector(
       ok: false,
       connector: used,
       error: err,
-      message,
+      message: retry === 'connector' && ownSender ? `Refused with the sender ${from.fromAddress}. ${message}` : message,
+      ...(retry === 'connector' && ownSender ? { ownSender: true as const } : {}),
       retry,
       ...(raw === 'suspect' ? { suspect: true as const } : {}),
       durationMs: Date.now() - startedAt,
@@ -296,7 +303,7 @@ export async function sendSiteMail(db: DbClient, mail: SiteMail, deps: SendDeps 
     await recordMail(db, { kind: mail.kind, to: mail.to, subject: mail.subject, status: 'captured', body: mail.text })
     return 'captured'
   }
-  await deliver(db, defaults.defaultConnectorId, deps.sender ?? defaults, mail, deps.carrier ?? carryMail)
+  await deliver(db, defaults.defaultConnectorId, defaults, mail, deps.carrier ?? carryMail)
   return 'sent'
 }
 
@@ -370,6 +377,7 @@ export async function buildTemplateMail(
     subject: rendered.subject,
     text: rendered.text,
     html: rendered.html,
+    sender: { fromAddress: template.fromAddress, fromName: template.fromName, replyTo: template.replyTo },
     ...(note ? { note } : {}),
   }
 }

@@ -2444,4 +2444,14 @@ export const sqliteMigrations: Migration[] = [
       alter table mail_broadcasts add column purpose text not null default 'marketing';
     `,
   },
+  {
+    // An email the site sends by itself can have a sender of its own. Empty
+    // means the site's. Broadcasts and automations keep theirs in their JSON.
+    id: '057_template_sender',
+    sql: `
+      alter table mail_templates add column from_address text not null default '';
+      alter table mail_templates add column from_name text not null default '';
+      alter table mail_templates add column reply_to text not null default '';
+    `,
+  },
 ]

@@ -50,7 +50,7 @@ export function SubscribeMembersButton({ count, audience, onDone }: {
         busy={busy}
         onClick={() => confirmAction({
           title: `Subscribe ${members}?`,
-          description: 'They will receive your news and offers from now on, and running automations start for them like for any subscriber.',
+          description: 'They will receive your news and offers from now on. No confirmation email is sent. Running automations start for them like for any subscriber.',
           confirmLabel: 'Subscribe',
           commit: () => void subscribe(),
         })}

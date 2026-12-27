@@ -10,7 +10,7 @@ import { MEMBER_TAG_PATTERN, type MemberProfileField } from '@core/members'
 import { COMMON_MAIL_VARIABLES } from './catalog'
 import { MailContentSchema, OneLine, UNSUBSCRIBE_VARIABLE, type MailContent } from './content'
 import { MailDesignSchema } from './design'
-import { MailAddressSchema, type MailTemplateVariable } from './schemas'
+import { MailAddressSchema, MailSenderSchema, type MailTemplateVariable } from './schemas'
 
 const Nullable = <T extends Parameters<typeof Type.Union>[0][number]>(schema: T) => Type.Union([schema, Type.Null()])
 const strict = { additionalProperties: false }
@@ -307,21 +307,21 @@ export const AutomationResponseSchema = Type.Object({ automation: AutomationSche
 const Hour = Type.Integer({ minimum: 0, maximum: 23 })
 export const CampaignSettingsSchema = Type.Object(
   {
+    /** Who broadcasts and automations are from. What is empty comes from the site's own sender. */
+    sender: MailSenderSchema,
     /** Printed in every broadcast, as the law asks in most places. */
     postalAddress: Type.String({ maxLength: 300 }),
     timeZone: Type.String({ minLength: 1, maxLength: 60 }),
     /** Automations and smart-timed broadcasts send nothing between these hours in the site's time zone. Equal means no quiet hours. */
     quietFrom: Hour,
     quietTo: Hour,
-    /** Also write to members who were never asked. For a site that got consent some other way. */
-    includeUnasked: Type.Boolean(),
     trackClicks: Type.Boolean(),
   },
   strict,
 )
 export type CampaignSettings = Static<typeof CampaignSettingsSchema>
 export const DEFAULT_CAMPAIGN_SETTINGS: CampaignSettings = {
-  postalAddress: '', timeZone: 'UTC', quietFrom: 22, quietTo: 7, includeUnasked: false, trackClicks: true,
+  sender: { fromAddress: '', fromName: '', replyTo: '' }, postalAddress: '', timeZone: 'UTC', quietFrom: 22, quietTo: 7, trackClicks: true,
 }
 
 /** What still stands between the site and sending campaigns, in the order to put it right. */
@@ -355,8 +355,8 @@ export const SubscribeAudienceResponseSchema = Type.Object({ subscribed: Type.In
 export const CampaignOverviewSchema = Type.Object({
   settings: CampaignSettingsSchema,
   blockers: Type.Array(CampaignBlockerSchema),
-  /** Who broadcasts come from, with the site's own defaults filled in. */
-  sender: Type.Object({ fromAddress: Type.String(), fromName: Type.String() }),
+  /** Who broadcasts come from, with the site's own sender filled in. */
+  sender: MailSenderSchema,
   /** How many members a broadcast to everyone would reach right now. */
   reach: Type.Integer(),
   /** Members by their answer about receiving email. */

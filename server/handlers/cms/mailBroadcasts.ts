@@ -31,7 +31,7 @@ import {
 import { contentProblem } from '../../mail/campaigns/compose'
 import { broadcastReport, DELIVERY_FILTERS, type DeliveryFilter } from '../../mail/campaigns/deliveries'
 import { wakeCampaigns } from '../../mail/campaigns/scheduler'
-import { campaignBlockers, getCampaignSettings, rememberLinkOrigin } from '../../mail/campaigns/settings'
+import { campaignBlockers, rememberLinkOrigin } from '../../mail/campaigns/settings'
 import { getMailConnector } from '../../mail/connectors'
 import { getMailDefaults } from '../../mail/defaults'
 import { countAudience } from '../../members/audience'
@@ -127,8 +127,7 @@ async function scheduleReviewed(req: Request, db: DbClient, user: AuthUser, broa
   const now = Date.now()
   const sendAt = broadcastStart(broadcast.timing, now)
   if (sendAt < now) return refused('The chosen time has passed. Pick a later one.')
-  const { includeUnasked } = await getCampaignSettings(db)
-  const { eligible } = await countAudience(db, broadcast.audience, { purpose: broadcast.purpose, includeUnasked }, now)
+  const { eligible } = await countAudience(db, broadcast.audience, broadcast.purpose, now)
   // A broadcast for later may be waiting for its members; one that leaves now has none to wait for.
   if (eligible === 0 && sendAt - now <= SEND_NOW_DELAY_MS) return refused('Nobody would receive this broadcast. Change who it is for.')
   await rememberLinkOrigin(db, origin, user.id)

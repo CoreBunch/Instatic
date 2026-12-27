@@ -16,7 +16,7 @@ import { Switch } from '@ui/components/Switch'
 import { Button } from '@ui/components/Button'
 import { pushToast } from '@ui/components/Toast'
 import { EyeSolidIcon } from 'pixel-art-icons/icons/eye-solid'
-import { sampleMailVariables, type MailContent, type MailTemplate } from '@core/mail'
+import { resolveMailSender, sampleMailVariables, type MailContent, type MailSender, type MailTemplate } from '@core/mail'
 import {
   listCmsMailTemplates,
   readMailContent,
@@ -31,9 +31,10 @@ import { templateMark } from '../marks'
 import { MailContentEditor } from '../editor/MailContentEditor'
 import { SendTestDialog } from '../editor/SendTestDialog'
 import { renderPreview } from '../editor/previewRender'
+import { senderLine } from '../editor/senderLine'
 import styles from '../EmailPage.module.css'
 
-export function TemplatesTab({ initialKey, from }: { initialKey: string | null; from: string }) {
+export function TemplatesTab({ initialKey, sender }: { initialKey: string | null; sender: MailSender }) {
   const { data, loading, error, refresh } = useAsyncResource(
     (signal) => listCmsMailTemplates(signal),
     [],
@@ -59,7 +60,7 @@ export function TemplatesTab({ initialKey, from }: { initialKey: string | null; 
             // A reset replaces the wording: start again from it.
             key={`${selected.key}:${versions[selected.key] ?? 0}`}
             template={selected}
-            from={from}
+            sender={sender}
             onSaved={(template, startOver) => {
               setUpdated((current) => ({ ...current, [template.key]: template }))
               if (startOver) setVersions((current) => ({ ...current, [template.key]: (current[template.key] ?? 0) + 1 }))
@@ -72,11 +73,12 @@ export function TemplatesTab({ initialKey, from }: { initialKey: string | null; 
   )
 }
 
-const contentOf = ({ format, subject, preheader, body, design }: MailTemplate): MailContent => readMailContent({ format, subject, preheader, body, design })
+const contentOf = ({ format, subject, preheader, body, design, fromAddress, fromName, replyTo }: MailTemplate): MailContent => readMailContent({ format, subject, preheader, body, design, fromAddress, fromName, replyTo })
 
-function TemplateEditor({ template, from, onSaved }: {
+function TemplateEditor({ template, sender, onSaved }: {
   template: MailTemplate
-  from: string
+  /** The site's own. */
+  sender: MailSender
   /** `startOver`: the wording was replaced, so what is written here is no longer it. */
   onSaved: (template: MailTemplate, startOver: boolean) => void
 }) {
@@ -178,7 +180,7 @@ function TemplateEditor({ template, from, onSaved }: {
         variables={template.variables}
         render={render}
         footer={<p>{samples['site.name']}</p>}
-        from={from}
+        sender={sender}
         test={{ send: (to) => testCmsMailTemplate(template.key, to), blocked: () => testBlocked }}
         status={dirty ? 'Not saved yet. Save the template when you are back.' : undefined}
       />
@@ -186,7 +188,7 @@ function TemplateEditor({ template, from, onSaved }: {
       {testing && (
         <SendTestDialog
           rendered={render(content)}
-          from={from}
+          from={senderLine(resolveMailSender(sender, content))}
           send={(to) => testCmsMailTemplate(template.key, to)}
           blocked={testBlocked}
           onClose={() => setTesting(false)}

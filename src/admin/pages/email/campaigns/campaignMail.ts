@@ -3,18 +3,22 @@ import { renderPreview } from '../editor/previewRender'
 import { senderLine } from '../editor/senderLine'
 import {
   campaignMailVariables,
+  resolveMailSender,
   sampleMailVariables,
   type CampaignPurpose,
   type CampaignOverview,
   type MailContent,
+  type MailSender,
   type MailTemplateVariable,
   type RenderedMailContent,
 } from '@core/mail'
 
 export interface CampaignMail {
   variables: MailTemplateVariable[]
-  /** Who it comes from, as an inbox shows it. */
-  from: string
+  /** Who it comes from unless it says otherwise itself. */
+  sender: MailSender
+  /** Who this one comes from, as an inbox shows it. */
+  from: (content: MailContent) => string
   render: (content: MailContent) => RenderedMailContent
 }
 
@@ -27,6 +31,11 @@ export function campaignMail(overview: CampaignOverview, purpose: CampaignPurpos
   const variables = campaignMailVariables(overview.profileFields).map((variable) =>
     variable.name in known ? { ...variable, sample: known[variable.name] } : variable)
   const values = sampleMailVariables(variables)
-  const { fromAddress, fromName } = overview.sender
-  return { variables, from: senderLine(fromName, fromAddress), render: (content) => renderPreview(content, { variables, values, marketing: purpose === 'marketing' }) }
+  const { sender } = overview
+  return {
+    variables,
+    sender,
+    from: (content) => senderLine(resolveMailSender(sender, content)),
+    render: (content) => renderPreview(content, { variables, values, marketing: purpose === 'marketing' }),
+  }
 }

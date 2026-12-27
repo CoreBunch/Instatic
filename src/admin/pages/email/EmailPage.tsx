@@ -14,7 +14,6 @@ import { askBeforeLeaving } from '@admin/lib/routing'
 import { useInitialQueryParams, useUrlQuerySync } from '@admin/lib/urlState'
 import { getCmsCampaignOverview, getCmsMailOverview } from '@core/persistence'
 import directory from '@admin/shared/Directory/Directory.module.css'
-import { senderLine } from './editor/senderLine'
 import { AutomationsTab } from './campaigns/AutomationsTab'
 import { BroadcastsTab } from './campaigns/BroadcastsTab'
 import { ConnectorsTab } from './tabs/ConnectorsTab'
@@ -79,7 +78,7 @@ export function EmailPage() {
           <TabPanel value="automations">
             <AutomationsTab overview={campaigns.data} error={campaigns.error} openId={openId} onOpen={setOpenId} onOpenSetup={open} />
           </TabPanel>
-          <TabPanel value="templates"><TemplatesTab initialKey={templateKey} from={senderLine(overview.data?.defaults.fromName ?? '', overview.data?.defaults.fromAddress ?? '')} /></TabPanel>
+          <TabPanel value="templates"><TemplatesTab initialKey={templateKey} sender={overview.data?.defaults ?? { fromAddress: '', fromName: '', replyTo: '' }} /></TabPanel>
           <TabPanel value="activity">
             <ActivityTab
               capturing={overview.data?.mode === 'capture'}

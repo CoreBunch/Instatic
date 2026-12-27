@@ -20,6 +20,7 @@ import { __resetMasterKeyCacheForTesting } from '../../../server/secrets/masterK
 import { __resetSuspectRecipientsForTesting, MailNotConfiguredError, type MailCarrier } from '../../../server/mail/send'
 import { sendViaBrevo, sendViaMailgun, sendViaPostmark, sendViaResend } from '../../../server/mail/apiDrivers'
 import { retryForSesError, sendViaSes } from '../../../server/mail/sesDriver'
+import { getMailTemplate, saveMailTemplate } from '../../../server/mail/templates'
 import { MailDeliveryError, retryForHttpStatus, retryForSmtpFailure } from '../../../server/mail/smtpDriver'
 import { flushBackgroundMail } from '../../../server/mail/background'
 import { queueMemberMail } from '../../../server/members/mail'
@@ -413,6 +414,22 @@ describe('mail queue', () => {
     const refusing: MailCarrier = async () => {
       throw new MailDeliveryError('Resend rejected the API key or its permissions.', { retry: 'connector' })
     }
+
+    it('is not held up by a template whose own sender address is refused', async () => {
+      const connector = await readyConnector()
+      await saveMailTemplate(h.db, MAIL.key, { ...(await getMailTemplate(h.db, MAIL.key))!, fromAddress: 'typo@example.org' }, (await h.db<{ id: string }>`select id from users`).rows[0].id)
+      await queueTemplateMail(h.db, MAIL)
+      const from: string[] = []
+      await drain(async (_connector, sender) => {
+        from.push(sender.fromAddress)
+        throw new MailDeliveryError('The domain is not verified.', { retry: 'connector' })
+      })
+      expect(from).toEqual(['typo@example.org'])
+      expect((await getMailConnector(h.db, connector.id))!.deliveryPaused).toBe(false)
+      // Tried again later, by which time the owner may have put it right.
+      expect((await queueRows()).map((row) => row.attempts)).toEqual([1])
+      expect((await listMailActivity(h.db)).waitingError).toContain('typo@example.org')
+    })
 
     it('pauses delivery at once, holds every email and says why, instead of retrying for a day', async () => {
       const connector = await readyConnector()

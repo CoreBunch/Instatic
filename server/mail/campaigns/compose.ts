@@ -10,10 +10,10 @@ import {
   EXCLUSION_LABELS,
   MailValueJoinedError,
   renderMailContent,
+  resolveMailSender,
   type CampaignPurpose,
   type CampaignSettings,
   type MailContent,
-  type MailDefaults,
   type MailTemplateVariable,
   type RenderedMailContent,
 } from '@core/mail'
@@ -176,6 +176,19 @@ export async function campaignRetryAt(db: DbClient, deliveryId: string, at: numb
   return afterQuietHours(at, quietHoursOf(await getCampaignSettings(db)))
 }
 
+/** Pause the campaign an email belongs to, by the site itself. `reason` is for the owner. */
+async function pauseCampaignOf(db: DbClient, delivery: DeliveryRecord | null, reason: string): Promise<void> {
+  if (delivery?.broadcastId) await pauseBroadcast(db, delivery.broadcastId, reason)
+  if (delivery?.automationId) await pauseAutomation(db, delivery.automationId, reason)
+}
+
+/** The provider refused the campaign's own sender: none of its emails can leave, while the site's other email can. This one goes back in its place. */
+export async function pauseForRefusedSender(db: DbClient, mail: { id: string; outboxId: string; reference: string }, message: string): Promise<void> {
+  const delivery = await findDelivery(db, mail.reference)
+  await returnDelivery(db, mail)
+  await pauseCampaignOf(db, delivery, message)
+}
+
 /**
  * Give a campaign email whose time ran out its place back, if it was not its
  * own fault: the connector is down, it never got its turn, or nothing at all
@@ -194,13 +207,12 @@ export async function returnUndeliverable(
   await returnDelivery(db, mail)
   if (!seen.connectorDown && !wentQuiet) return true
   const reason = `Nothing could be sent for a day. ${seen.lastError ? `Last error: ${seen.lastError}` : 'Check the connector.'}`
-  if (delivery?.broadcastId) await pauseBroadcast(db, delivery.broadcastId, reason)
-  if (delivery?.automationId) await pauseAutomation(db, delivery.automationId, reason)
+  await pauseCampaignOf(db, delivery, reason)
   return true
 }
 
 export type PreparedCampaignMail =
-  | { mail: SiteMail; sender: MailDefaults }
+  | { mail: SiteMail }
   /** This member does not get it, and why. */
   | { skip: string }
   /** Nobody can be sent it until the owner has done something: it keeps its place. `why` is for the owner, null when they paused it. */
@@ -210,7 +222,6 @@ export type PreparedCampaignMail =
 export async function prepareCampaignMail(
   db: DbClient,
   deliveryId: string,
-  defaults: MailDefaults,
   context: CampaignContext,
 ): Promise<PreparedCampaignMail> {
   const delivery = await findDelivery(db, deliveryId)
@@ -223,8 +234,7 @@ export async function prepareCampaignMail(
     const left = await isRunLeft(db, delivery.automationId, delivery.memberId)
     if (left || (source.exitTag !== null && (await memberHoldsTag(db, delivery.memberId, source.exitTag)))) return { skip: 'the member left the automation' }
   }
-  const settings = await context.settings()
-  const excluded = await memberExclusion(db, delivery.memberId, { purpose: source.purpose, includeUnasked: settings.includeUnasked })
+  const excluded = await memberExclusion(db, delivery.memberId, source.purpose)
   if (excluded) return { skip: excluded === 'deleted' ? 'the member was deleted' : EXCLUSION_LABELS[excluded] }
   const member = await findMemberById(db, delivery.memberId)
   if (!member) return { skip: 'the member was deleted' }
@@ -240,9 +250,9 @@ export async function prepareCampaignMail(
   }
   await noteDeliveryAddress(db, deliveryId, await mailAddressHash(member.email))
   return {
-    sender: defaults,
     mail: {
       kind: source.kind,
+      sender: resolveMailSender((await context.settings()).sender, source.content),
       to: member.email,
       subject: rendered.subject,
       text: rendered.text,

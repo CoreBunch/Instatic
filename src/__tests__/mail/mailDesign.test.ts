@@ -246,7 +246,7 @@ describe('keeping the tree a shape an email can have', () => {
 })
 
 describe('what a broadcast must carry', () => {
-  const content = (patch: Partial<MailContent>): MailContent => ({ format: 'text', subject: 'S', preheader: 'P', body: 'Hello', design: null, ...patch })
+  const content = (patch: Partial<MailContent>): MailContent => ({ format: 'text', subject: 'S', preheader: 'P', body: 'Hello', design: null, fromAddress: '', fromName: '', replyTo: '', ...patch })
   const send = (patch: Partial<MailContent>) => renderMailContent(content(patch), { variables: VARIABLES, values: VALUES, marketing: true })
   const errors = (patch: Partial<MailContent>) => send(patch).issues.filter((issue) => issue.level === 'error').length
 
@@ -278,7 +278,7 @@ it('shows no script of a text block on the canvas', () => {
 
 it('lets no value of a plugin choose an image, though the owner draws the email', () => {
   const design = withNode('email.image', { src: '{pic}', alt: 'Picture', href: '' })
-  const content: MailContent = { format: 'design', subject: 'Hi', preheader: 'x', body: '', design }
+  const content: MailContent = { format: 'design', subject: 'Hi', preheader: 'x', body: '', design, fromAddress: '', fromName: '', replyTo: '' }
   const variables: MailTemplateVariable[] = [{ name: 'pic', label: 'Picture', sample: '', kind: 'link' }]
   const html = (key: string) => renderMailContent(content, { key, variables, values: { ...VALUES, pic: 'https://evil.test/p.png' }, marketing: false }).html
   expect(html('plugin.acme.shop~receipt')).not.toContain('evil.test')

@@ -158,7 +158,7 @@ export function BroadcastComposer({ broadcast, overview, options, onBack, onChan
                   variables={mail.variables}
                   render={mail.render}
                   footer={draft.purpose === 'marketing' ? <BroadcastFooter overview={overview} /> : <p>{overview.siteName}</p>}
-                  from={mail.from}
+                  sender={mail.sender}
                   test={{ send: sendCmsMailContentTest, blocked: (content) => testBlocked(content, overview) }}
                   status={saveNote(save)}
                 />
@@ -208,8 +208,8 @@ export function BroadcastComposer({ broadcast, overview, options, onBack, onChan
                   audience={audienceText}
                   problems={problems}
                   countAgain={countAgain}
-                  from={mail.from}
-                  preview={<MailPreview rendered={mail.render(draft.content)} from={mail.from} />}
+                  from={mail.from(draft.content)}
+                  preview={<MailPreview rendered={mail.render(draft.content)} from={mail.from(draft.content)} />}
                   sending={sending}
                   canSend={canSend}
                   onSend={() => void handleSend()}
@@ -223,7 +223,7 @@ export function BroadcastComposer({ broadcast, overview, options, onBack, onChan
         {testing && (
           <SendTestDialog
             rendered={mail.render(draft.content)}
-            from={mail.from}
+            from={mail.from(draft.content)}
             send={(to) => sendCmsMailContentTest(to, draft.content)}
             blocked={testBlocked(draft.content, overview)}
             onClose={() => setTesting(false)}

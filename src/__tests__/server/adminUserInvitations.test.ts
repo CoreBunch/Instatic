@@ -19,7 +19,7 @@ import { listAuditEvents } from '../../../server/repositories/audit'
 
 /** The wording an owner saves for a template, as plain text. */
 function textEdit(subject: string, body: string) {
-  return { format: 'text' as const, subject, preheader: '', body, design: null }
+  return { format: 'text' as const, subject, preheader: '', body, design: null, fromAddress: '', fromName: '', replyTo: '' }
 }
 
 const IP = '203.0.113.91'

@@ -11,7 +11,17 @@ import { useDebouncedValue } from '@admin/lib/useDebouncedValue'
 import { useConfirmAction } from '@admin/shared/dialogs/ConfirmDeleteDialog'
 import { ContentModeToggle } from '@admin/pages/content/components/ContentModeToggle/ContentModeToggle'
 import { TiptapBodyEditor, type TiptapBodyEditorHandle } from '@admin/pages/content/TiptapBodyEditor'
-import type { MailActivityStatus, MailContent, MailDesign, MailDesignPurpose, MailTemplateVariable, RenderedMailContent } from '@core/mail'
+import {
+  mailSenderProblem,
+  resolveMailSender,
+  type MailActivityStatus,
+  type MailContent,
+  type MailDesign,
+  type MailDesignPurpose,
+  type MailSender,
+  type MailTemplateVariable,
+  type RenderedMailContent,
+} from '@core/mail'
 import { InsertVariableButton } from '@site/property-controls/InsertVariableButton'
 import { VariableMenu } from '@site/property-controls/VariableMenu'
 import { Button } from '@ui/components/Button'
@@ -25,6 +35,8 @@ import { SaveSolidIcon } from 'pixel-art-icons/icons/save-solid'
 import { LazyEmailBuilder } from '../builder/LazyEmailBuilder'
 import { MailIssues } from './MailIssues'
 import { SaveDesignDialog } from './SaveDesignDialog'
+import { SenderEditor } from './SenderEditor'
+import { senderLine } from './senderLine'
 import { StarterPicker } from './StarterPicker'
 import styles from './MailContentEditor.module.css'
 
@@ -46,14 +58,15 @@ interface MailContentEditorProps {
   footer: ReactNode
   /** Say what is missing even before anything was written. */
   showAllIssues?: boolean
-  from: string
+  /** Who it is from unless it says otherwise itself. */
+  sender: MailSender
   /** Trying it out: send it to one address, unless something is in the way. */
   test: MailTest
   /** What the host says about saving, repeated in the builder. */
   status?: ReactNode
 }
 
-export function MailContentEditor({ name, purpose, content, onChange, variables, render, footer, showAllIssues = false, from, test, status }: MailContentEditorProps) {
+export function MailContentEditor({ name, purpose, content, onChange, variables, render, footer, showAllIssues = false, sender, test, status }: MailContentEditorProps) {
   const confirmAction = useConfirmAction()
   const subjectId = useId()
   const preheaderId = useId()
@@ -62,7 +75,9 @@ export function MailContentEditor({ name, purpose, content, onChange, variables,
   const checked = useDebouncedValue(content, 400)
   const { issues } = render(checked)
   const started = checked.format === 'design' ? checked.design !== null : checked.body.trim() !== ''
-  const shown = issues.filter((issue) => issue.level === 'error' ? showAllIssues || started : started)
+  // What is wrong with the sender is said beside it.
+  const senderProblem = mailSenderProblem(checked)
+  const shown = issues.filter((issue) => issue.message !== senderProblem && (issue.level === 'error' ? showAllIssues || started : started))
 
   const set = (patch: Partial<MailContent>) => onChange({ ...content, ...patch })
   const design = (next: MailDesign) => set({ design: next, format: 'design' })
@@ -70,6 +85,11 @@ export function MailContentEditor({ name, purpose, content, onChange, variables,
   return (
     <div className={styles.editor}>
       <div className={styles.fields}>
+        <SenderEditor
+          own={{ fromAddress: content.fromAddress, fromName: content.fromName, replyTo: content.replyTo }}
+          inherited={sender}
+          onChange={set}
+        />
         <div className={styles.field}>
           <label htmlFor={subjectId}>Subject</label>
           <div className={styles.fieldRow}>
@@ -138,7 +158,7 @@ export function MailContentEditor({ name, purpose, content, onChange, variables,
           purpose={purpose}
           variables={variables}
           render={(next) => render({ ...content, format: 'design', design: next })}
-          from={from}
+          from={senderLine(resolveMailSender(sender, content))}
           test={{
             send: (to, next) => test.send(to, { ...content, format: 'design', design: next }),
             blocked: (next) => test.blocked({ ...content, format: 'design', design: next }),

@@ -31,6 +31,9 @@ interface TemplateRow {
   format: string
   preheader: string
   design_json: unknown
+  from_address: string
+  from_name: string
+  reply_to: string
 }
 
 /** A template whose design was read and checked. */
@@ -75,6 +78,9 @@ function toTemplate(
     preheader: row?.preheader ?? '',
     body: row?.body_markdown ?? definition.defaultBody,
     design,
+    fromAddress: row?.from_address ?? '',
+    fromName: row?.from_name ?? '',
+    replyTo: row?.reply_to ?? '',
   } as const
   return {
     key: definition.key,
@@ -132,7 +138,7 @@ export async function listUnusableTemplateEdits(db: DbClient): Promise<Array<{ k
 }
 
 export async function listMailTemplates(db: DbClient): Promise<StoredMailTemplate[]> {
-  const { rows } = await db<TemplateRow>`select template_key, subject, body_markdown, format, preheader, design_json from mail_templates`
+  const { rows } = await db<TemplateRow>`select template_key, subject, body_markdown, format, preheader, design_json, from_address, from_name, reply_to from mail_templates`
   const disabled = await db<{ template_key: string }>`select template_key from disabled_mail_templates`
   const disabledKeys = new Set(disabled.rows.map((row) => row.template_key))
   const byKey = new Map(rows.map((row) => [row.template_key, row]))
@@ -145,7 +151,7 @@ export async function getMailTemplate(db: DbClient, key: string): Promise<Stored
   const definition = getMailTemplateDefinition(key)
   if (!definition) return null
   const { rows } = await db<TemplateRow>`
-    select template_key, subject, body_markdown, format, preheader, design_json from mail_templates where template_key = ${key}
+    select template_key, subject, body_markdown, format, preheader, design_json, from_address, from_name, reply_to from mail_templates where template_key = ${key}
   `
   const disabled = await db`select template_key from disabled_mail_templates where template_key = ${key}`
   return toTemplate(definition, rows[0], await siteMailVariables(db), disabled.rows.length === 0)
@@ -158,14 +164,17 @@ export async function saveMailTemplate(
   actorUserId: string,
 ): Promise<void> {
   await db`
-    insert into mail_templates (template_key, subject, body_markdown, format, preheader, design_json, updated_by_user_id, updated_at)
-    values (${key}, ${input.subject.trim()}, ${input.body}, ${input.format}, ${input.preheader.trim()}, ${input.design}, ${actorUserId}, ${nowIso()})
+    insert into mail_templates (template_key, subject, body_markdown, format, preheader, design_json, from_address, from_name, reply_to, updated_by_user_id, updated_at)
+    values (${key}, ${input.subject.trim()}, ${input.body}, ${input.format}, ${input.preheader.trim()}, ${input.design}, ${input.fromAddress.trim()}, ${input.fromName.trim()}, ${input.replyTo.trim()}, ${actorUserId}, ${nowIso()})
     on conflict (template_key) do update set
       subject = excluded.subject,
       body_markdown = excluded.body_markdown,
       format = excluded.format,
       preheader = excluded.preheader,
       design_json = excluded.design_json,
+      from_address = excluded.from_address,
+      from_name = excluded.from_name,
+      reply_to = excluded.reply_to,
       updated_by_user_id = excluded.updated_by_user_id,
       updated_at = excluded.updated_at
   `

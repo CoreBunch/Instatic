@@ -38,6 +38,7 @@ import {
   TEST_MAIL_TEMPLATE_KEY,
   getMailTemplateDefinition,
   MailDesignError,
+  mailSenderProblem,
   parseMailDesign,
   sampleMailVariables,
   type MailActivityPeriod,
@@ -270,7 +271,7 @@ async function handleSaveTemplate(req: Request, db: DbClient, params: RouteParam
   if (input instanceof Response) return input
   const definition = getMailTemplateDefinition(params.key)
   // A wording that would send an email with a variable still in it is not saved.
-  const problem = definition ? mailWordingProblem(definition, input) : null
+  const problem = mailSenderProblem(input) ?? (definition ? mailWordingProblem(definition, input) : null)
   if (problem) return badRequest(problem)
   await saveMailTemplate(db, params.key, input, user.id)
   await createAuditEvent(db, {

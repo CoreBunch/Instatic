@@ -15,7 +15,7 @@
  * queue, not this file, does the sending, with its retries and its pause for
  * a broken connector.
  */
-import { blockersFor, CAMPAIGN_BLOCKER_SENTENCES, type CampaignSettings, type MailDefaults } from '@core/mail'
+import { blockersFor, CAMPAIGN_BLOCKER_SENTENCES, type CampaignSettings } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { isoDate, nowIso } from '@core/utils/isoDate'
 import type { DbClient } from '../../db/client'
@@ -81,17 +81,11 @@ async function prepareBroadcast(db: DbClient, id: string, planner: TimingPlanner
   const broadcast = await readBroadcast(db, id)
   if (!broadcast) return
   if (broadcast.unreadable) return void (await pauseBroadcast(db, id, UNREADABLE_BROADCAST))
-  const settings = await getCampaignSettings(db)
   const from = Math.max(now, Date.parse(broadcast.sendAt ?? '') || 0)
   const pageSize = broadcast.timing.mode === 'smart' ? SMART_AUDIENCE_PAGE : AUDIENCE_PAGE
   let after = ''
   for (;;) {
-    const members = await listAudience(
-      db,
-      broadcast.audience,
-      { purpose: broadcast.purpose, includeUnasked: settings.includeUnasked },
-      { after, limit: pageSize, now },
-    )
+    const members = await listAudience(db, broadcast.audience, broadcast.purpose, { after, limit: pageSize, now })
     const times =
       broadcast.timing.mode === 'smart'
         ? await planner.planAll(members, { mode: 'smart', from, windowHours: broadcast.timing.windowHours })
@@ -144,8 +138,8 @@ async function roomInQueue(db: DbClient, now: number): Promise<number> {
 }
 
 /** Hand one due delivery to the mail queue, or settle it when its member does not get it. */
-async function feedDelivery(db: DbClient, delivery: DeliveryRecord, context: CampaignContext, defaults: MailDefaults, ready: boolean, now: number): Promise<void> {
-  const prepared = await prepareCampaignMail(db, delivery.id, defaults, context)
+async function feedDelivery(db: DbClient, delivery: DeliveryRecord, context: CampaignContext, ready: boolean, now: number): Promise<void> {
+  const prepared = await prepareCampaignMail(db, delivery.id, context)
   if ('skip' in prepared) return settleDelivery(db, delivery.id, { status: 'skipped', reason: prepared.skip })
   if ('wait' in prepared) {
     if (prepared.why === null) return
@@ -187,7 +181,7 @@ async function feedQueue(db: DbClient, now: number, waiting: { marketing: boolea
   for (const delivery of due) {
     if (stopping) break
     try {
-      await feedDelivery(db, delivery, context, defaults, ready, now)
+      await feedDelivery(db, delivery, context, ready, now)
     } catch (err) {
       // It keeps its place and is tried again; the ones after it go on.
       console.error(`[mail] campaign email ${delivery.id} could not be queued:`, getErrorMessage(err, 'unknown error'))
@@ -252,7 +246,7 @@ export async function runCampaigns(db: DbClient, now: number = Date.now(), env: 
       console.error(`[mail] broadcast ${id} could not be prepared:`, getErrorMessage(err, 'unknown error'))
     }
   }
-  await runAutomations(db, settings, planner, now)
+  await runAutomations(db, planner, now)
   await feedCampaigns(db, now, settings, env)
   await applyHeldReports(db)
   await closeBroadcasts(db)

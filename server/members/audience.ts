@@ -12,13 +12,6 @@ import { sqlParameters, type SqlParameters } from './sqlParameters'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/** What decides, apart from the audience, who may be written to. */
-interface MailEligibility {
-  /** `service` email is about the site or the member's own account and needs no consent. */
-  purpose: CampaignPurpose
-  includeUnasked: boolean
-}
-
 /** A profile field as trimmed text with its ASCII letters folded, the same on both databases. A checkbox reads as `yes` or `no`. */
 function profileText(key: string, db: DbClient): string {
   const ticked = jsonFieldTyped('profile_json', key, db.dialect, 'boolean').sql
@@ -91,14 +84,13 @@ function audienceSql(audience: Audience, params: SqlParameters, db: DbClient, no
 }
 
 /** The reason a member is left out, as a SQL expression that is null for one who is not. */
-function exclusionSql(eligibility: MailEligibility): string {
-  const marketing = eligibility.purpose === 'marketing'
+function exclusionSql(purpose: CampaignPurpose): string {
+  const marketing = purpose === 'marketing'
   const cases = [
     `when m.status <> 'active' then 'suspended'`,
     `when m.email_verified_at is null then 'unverified'`,
     `when m.id in (select s.member_id from mail_suppressions s where s.member_id is not null) then 'suppressed'`,
-    ...(marketing ? [`when p.status = 'unsubscribed' then 'unsubscribed'`] : []),
-    ...(marketing && !eligibility.includeUnasked ? [`when p.status is null then 'not_asked'`] : []),
+    ...(marketing ? [`when p.status = 'unsubscribed' then 'unsubscribed'`, `when p.status is null then 'not_asked'`] : []),
   ]
   return `case ${cases.join(' ')} else null end`
 }
@@ -108,14 +100,14 @@ const FROM = 'from members m left join mail_preferences p on p.member_id = m.id'
 export async function countAudience(
   db: DbClient,
   audience: Audience,
-  eligibility: MailEligibility,
+  purpose: CampaignPurpose,
   now: number,
 ): Promise<{ matched: number; eligible: number; excluded: Array<{ reason: ExclusionReason; count: number }> }> {
   const params = sqlParameters(db)
   const where = audienceSql(audience, params, db, now)
   const { rows } = await db.unsafe<{ reason: string | null; total: number }>(
     `select q.reason as reason, count(*) as total
-       from (select ${exclusionSql(eligibility)} as reason ${FROM} where m.deleted_at is null and ${where}) q
+       from (select ${exclusionSql(purpose)} as reason ${FROM} where m.deleted_at is null and ${where}) q
       group by q.reason`,
     params.values,
   )
@@ -144,7 +136,7 @@ export async function subscribeUnasked(db: DbClient, audience: Audience, now: nu
   const { rows } = await db.unsafe(
     `insert into mail_preferences (member_id, status, source, changed_at)
      select m.id, 'subscribed', 'admin', ${at} ${FROM}
-      where m.deleted_at is null and ${where} and ${exclusionSql({ purpose: 'marketing', includeUnasked: false })} = 'not_asked'
+      where m.deleted_at is null and ${where} and ${exclusionSql('marketing')} = 'not_asked'
      on conflict (member_id) do nothing
      returning member_id`,
     params.values,
@@ -156,14 +148,14 @@ export async function subscribeUnasked(db: DbClient, audience: Audience, now: nu
 export async function listAudience(
   db: DbClient,
   audience: Audience,
-  eligibility: MailEligibility,
+  purpose: CampaignPurpose,
   page: { after: string; limit: number; now: number },
 ): Promise<AudienceMember[]> {
   const params = sqlParameters(db)
   const where = audienceSql(audience, params, db, page.now)
   const { rows } = await db.unsafe<{ id: string; created_at: Date | string }>(
     `select m.id, m.created_at ${FROM}
-      where m.deleted_at is null and ${where} and ${exclusionSql(eligibility)} is null and m.id > ${params.add(page.after)}
+      where m.deleted_at is null and ${where} and ${exclusionSql(purpose)} is null and m.id > ${params.add(page.after)}
       order by m.id limit ${params.add(page.limit)}`,
     params.values,
   )
@@ -185,11 +177,11 @@ export async function memberMatchesAudience(db: DbClient, memberId: string, audi
 export async function memberExclusion(
   db: DbClient,
   memberId: string,
-  eligibility: MailEligibility,
+  purpose: CampaignPurpose,
 ): Promise<ExclusionReason | 'deleted' | null> {
   const params = sqlParameters(db)
   const { rows } = await db.unsafe<{ reason: string | null }>(
-    `select ${exclusionSql(eligibility)} as reason ${FROM} where m.deleted_at is null and m.id = ${params.add(memberId)}`,
+    `select ${exclusionSql(purpose)} as reason ${FROM} where m.deleted_at is null and m.id = ${params.add(memberId)}`,
     params.values,
   )
   if (rows.length === 0) return 'deleted'
@@ -203,7 +195,7 @@ export async function memberExclusion(
  */
 export async function listAutomationEntrants(
   db: DbClient,
-  automation: { id: string; trigger: AutomationTrigger; audience: Audience; exitTag: string | null; since: string | null; eligibility: MailEligibility },
+  automation: { id: string; trigger: AutomationTrigger; audience: Audience; exitTag: string | null; since: string | null; purpose: CampaignPurpose },
   limit: number,
   now: number,
 ): Promise<string[]> {
@@ -236,7 +228,7 @@ export async function listAutomationEntrants(
   }
   where.push(audienceSql(automation.audience, params, db, now))
   if (automation.exitTag !== null) where.push(conditionSql({ field: 'tag', op: 'hasNot', tag: automation.exitTag }, params, db, now))
-  where.push(`${exclusionSql(automation.eligibility)} is null`)
+  where.push(`${exclusionSql(automation.purpose)} is null`)
   where.push(`not exists (select 1 from mail_automation_runs r where r.automation_id = ${params.add(automation.id)} and r.member_id = m.id)`)
   const { rows } = await db.unsafe<{ id: string }>(
     `select m.id ${FROM} where ${where.join(' and ')} order by m.id limit ${params.add(limit)}`,

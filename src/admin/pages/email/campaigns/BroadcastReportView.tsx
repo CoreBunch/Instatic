@@ -221,7 +221,7 @@ export function BroadcastReportView({ broadcast, overview, names, onBack, onChan
 
         {previewing && (
           <Dialog open size="2xl" title={broadcast.name} onClose={() => setPreviewing(false)}>
-            <MailPreview rendered={mail.render(broadcast.content)} from={mail.from} />
+            <MailPreview rendered={mail.render(broadcast.content)} from={mail.from(broadcast.content)} />
           </Dialog>
         )}
       </div>

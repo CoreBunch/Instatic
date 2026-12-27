@@ -174,15 +174,50 @@ export const MailConnectorSchema = Type.Union([
 ])
 export type MailConnector = Static<typeof MailConnectorSchema>
 
+// ─── Sender ────────────────────────────────────────────────────────────────
+
+/** Who an email is from. The site has one, broadcasts may have another, and so may a single email: what is left empty comes from the one before. */
+export interface MailSender {
+  fromAddress: string
+  fromName: string
+  replyTo: string
+}
+
+/** The sender after every step, the most general first. */
+export function resolveMailSender(...senders: readonly MailSender[]): MailSender {
+  const last = (key: keyof MailSender) => senders.map((sender) => sender[key].trim()).findLast((value) => value !== '') ?? ''
+  return { fromAddress: last('fromAddress'), fromName: last('fromName'), replyTo: last('replyTo') }
+}
+
+/** What is wrong with a sender's addresses, or null. */
+export function mailSenderProblem({ fromAddress, replyTo }: MailSender): string | null {
+  const valid = (address: string) => address.trim() === '' || (address.trim().length <= 320 && new RegExp(MAIL_ADDRESS_PATTERN).test(address.trim()))
+  if (!valid(fromAddress)) return 'The sender address is not a valid email address.'
+  if (!valid(replyTo)) return 'The reply-to address is not a valid email address.'
+  return null
+}
+
+/** The sender of one email, as it is being typed: `mailSenderProblem` says whether it can be used. */
+export const OwnSenderFields = {
+  fromAddress: Type.String({ maxLength: 320, pattern: SINGLE_LINE }),
+  fromName: Type.String({ maxLength: 120, pattern: SINGLE_LINE }),
+  replyTo: Type.String({ maxLength: 320, pattern: SINGLE_LINE }),
+}
+
 // ─── Defaults ──────────────────────────────────────────────────────────────
+
+const SenderFields = {
+  fromAddress: Type.Union([MailAddressSchema, Type.Literal('')]),
+  fromName: Type.String({ maxLength: 120, pattern: SINGLE_LINE }),
+  replyTo: Type.Union([MailAddressSchema, Type.Literal('')]),
+}
+export const MailSenderSchema = Type.Object(SenderFields, { additionalProperties: false })
 
 export const MailDefaultsSchema = Type.Object(
   {
     /** The connector every email goes through, or null when none is chosen. */
     defaultConnectorId: Type.Union([Type.String(), Type.Null()]),
-    fromAddress: Type.Union([MailAddressSchema, Type.Literal('')]),
-    fromName: Type.String({ maxLength: 120, pattern: SINGLE_LINE }),
-    replyTo: Type.Union([MailAddressSchema, Type.Literal('')]),
+    ...SenderFields,
   },
   { additionalProperties: false },
 )
@@ -253,6 +288,8 @@ export const MailTemplateSchema = Type.Object({
   body: Type.String(),
   /** The canvas version of the email, when one was made. */
   design: Type.Union([MailDesignSchema, Type.Null()]),
+  /** Its own sender. Empty means the site's. */
+  ...OwnSenderFields,
   sendingEnabled: Type.Boolean(),
   /** False while the template still has its built-in wording. */
   customised: Type.Boolean(),
@@ -277,6 +314,7 @@ export const MailTemplateInputSchema = Type.Object(
     preheader: Type.String({ maxLength: 200, pattern: SINGLE_LINE }),
     body: Type.String({ minLength: 1, maxLength: 20000 }),
     design: Type.Union([MailDesignSchema, Type.Null()]),
+    ...OwnSenderFields,
   },
   { additionalProperties: false },
 )
