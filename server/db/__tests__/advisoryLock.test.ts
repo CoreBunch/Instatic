@@ -1,120 +1,124 @@
-import { describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn, type Mock } from 'bun:test'
 import { createSqliteClient } from '../sqlite'
 import type { DbClient } from '../client'
-import { releaseLeader, tryAcquireLeader, withSchedulerLeaderLock } from '../advisoryLock'
+import { withSchedulerLeaderLock } from '../advisoryLock'
 
 const LOCK_KEY = 123456
 const PREFIX = '[test-scheduler]'
 
 /**
- * Minimal DbClient stub that only honors the two advisory-lock statements the
- * module issues. `throwOnLock` simulates SQLite (the PG function is absent).
+ * Fake Postgres client that answers only the two advisory-lock statements, and
+ * only on a dedicated connection. Issuing either on the pooled client throws:
+ * that is the bug this module exists to prevent. The real thing is tested in
+ * `src/__tests__/server/schedulerLeaderLockPostgres.test.ts`.
  */
-function makeFakeDb(opts: { got?: boolean; throwOnLock?: boolean }): DbClient & { calls: string[] } {
+function makeFakePostgres(opts: {
+  got?: boolean
+  released?: boolean
+  acquireError?: Error
+  releaseError?: Error
+}): { db: DbClient; calls: string[] } {
   const calls: string[] = []
-  const db = (async (strings: TemplateStringsArray) => {
+  const connection = (async (strings: TemplateStringsArray) => {
     const sql = strings.join('?')
-    calls.push(sql)
     if (sql.includes('pg_try_advisory_lock')) {
-      if (opts.throwOnLock) throw new Error('no such function: pg_try_advisory_lock')
-      return { rows: [{ got: opts.got }], rowCount: 1 }
+      calls.push('lock')
+      if (opts.acquireError) throw opts.acquireError
+      return { rows: [{ got: opts.got ?? true }], rowCount: 1 }
     }
     if (sql.includes('pg_advisory_unlock')) {
-      return { rows: [{ unlocked: true }], rowCount: 1 }
+      calls.push('unlock')
+      if (opts.releaseError) throw opts.releaseError
+      return { rows: [{ released: opts.released ?? true }], rowCount: 1 }
     }
-    return { rows: [], rowCount: 0 }
-  }) as unknown as DbClient & { calls: string[] }
-  db.calls = calls
-  return db
+    throw new Error(`unexpected statement: ${sql}`)
+  }) as unknown as DbClient
+
+  const pooled = (async () => {
+    throw new Error('lock statement issued on the pooled client')
+  }) as unknown as DbClient
+  pooled.withDedicatedConnection = async (fn) => {
+    calls.push('open')
+    try {
+      return await fn(connection)
+    } finally {
+      calls.push('close')
+    }
+  }
+  return { db: Object.assign(pooled, { dialect: 'postgres' as const }), calls }
 }
 
-describe('tryAcquireLeader', () => {
-  it('returns the pg token when the advisory lock is acquired', async () => {
-    const db = makeFakeDb({ got: true })
-    expect(await tryAcquireLeader(db, LOCK_KEY)).toBe('pg-advisory')
-  })
-
-  it('returns null when another instance holds the lock', async () => {
-    const db = makeFakeDb({ got: false })
-    expect(await tryAcquireLeader(db, LOCK_KEY)).toBeNull()
-  })
-
-  it('falls through to the sqlite sentinel when the PG function is absent', async () => {
-    const db = makeFakeDb({ throwOnLock: true })
-    expect(await tryAcquireLeader(db, LOCK_KEY)).toBe('sqlite-leader')
-  })
+let errorLog: Mock<typeof console.error>
+beforeEach(() => {
+  errorLog = spyOn(console, 'error').mockImplementation(() => {})
 })
+afterEach(() => errorLog.mockRestore())
 
-describe('releaseLeader', () => {
-  it('issues pg_advisory_unlock for a pg token', async () => {
-    const db = makeFakeDb({ got: true })
-    await releaseLeader(db, 'pg-advisory', LOCK_KEY, PREFIX)
-    expect(db.calls.some((sql) => sql.includes('pg_advisory_unlock'))).toBe(true)
-  })
-
-  it('is a no-op for the sqlite sentinel', async () => {
-    const db = makeFakeDb({ throwOnLock: true })
-    await releaseLeader(db, 'sqlite-leader', LOCK_KEY, PREFIX)
-    expect(db.calls.length).toBe(0)
-  })
-
-  it('is a no-op for a null (non-leader) token', async () => {
-    const db = makeFakeDb({ got: false })
-    await releaseLeader(db, null, LOCK_KEY, PREFIX)
-    expect(db.calls.length).toBe(0)
-  })
-})
-
-describe('withSchedulerLeaderLock', () => {
-  it('runs the body and releases when it wins leadership', async () => {
-    const db = makeFakeDb({ got: true })
-    let ran = false
+describe('withSchedulerLeaderLock on Postgres', () => {
+  it('locks, runs the body and unlocks on one dedicated connection', async () => {
+    const { db, calls } = makeFakePostgres({})
     const result = await withSchedulerLeaderLock(db, LOCK_KEY, PREFIX, async () => {
-      ran = true
+      calls.push('body')
       return 'done'
     })
-    expect(ran).toBe(true)
     expect(result).toBe('done')
-    expect(db.calls.some((sql) => sql.includes('pg_advisory_unlock'))).toBe(true)
+    expect(calls).toEqual(['open', 'lock', 'body', 'unlock', 'close'])
+    expect(errorLog).not.toHaveBeenCalled()
   })
 
-  it('skips the body and returns undefined when another instance is leader', async () => {
-    const db = makeFakeDb({ got: false })
-    let ran = false
+  it('skips the body and does not unlock when another instance is leader', async () => {
+    const { db, calls } = makeFakePostgres({ got: false })
     const result = await withSchedulerLeaderLock(db, LOCK_KEY, PREFIX, async () => {
-      ran = true
+      calls.push('body')
       return 'done'
     })
-    expect(ran).toBe(false)
     expect(result).toBeUndefined()
-    expect(db.calls.some((sql) => sql.includes('pg_advisory_unlock'))).toBe(false)
+    expect(calls).toEqual(['open', 'lock', 'close'])
   })
 
-  it('releases the lock even when the body throws', async () => {
-    const db = makeFakeDb({ got: true })
+  it('releases the lock when the body throws, and rethrows its error', async () => {
+    const { db, calls } = makeFakePostgres({})
     await expect(
       withSchedulerLeaderLock(db, LOCK_KEY, PREFIX, async () => {
         throw new Error('boom')
       }),
     ).rejects.toThrow('boom')
-    expect(db.calls.some((sql) => sql.includes('pg_advisory_unlock'))).toBe(true)
+    expect(calls).toEqual(['open', 'lock', 'unlock', 'close'])
+  })
+
+  it('does not lead when Postgres fails to answer', async () => {
+    const { db, calls } = makeFakePostgres({ acquireError: new Error('connection refused') })
+    await expect(
+      withSchedulerLeaderLock(db, LOCK_KEY, PREFIX, async () => {
+        calls.push('body')
+      }),
+    ).rejects.toThrow('connection refused')
+    expect(calls).toEqual(['open', 'lock', 'close'])
+  })
+
+  it('reports an unlock that released nothing, and keeps the result', async () => {
+    const { db } = makeFakePostgres({ released: false })
+    expect(await withSchedulerLeaderLock(db, LOCK_KEY, PREFIX, async () => 'done')).toBe('done')
+    expect(errorLog).toHaveBeenCalledTimes(1)
+    expect(String(errorLog.mock.calls[0]?.[0])).toContain(`${PREFIX} advisory lock ${LOCK_KEY} was no longer held`)
+  })
+
+  it('reports an unlock that threw without hiding the error of the body', async () => {
+    const { db } = makeFakePostgres({ releaseError: new Error('connection closed') })
+    await expect(
+      withSchedulerLeaderLock(db, LOCK_KEY, PREFIX, async () => {
+        throw new Error('boom')
+      }),
+    ).rejects.toThrow('boom')
+    expect(errorLog).toHaveBeenCalledTimes(1)
+    expect(String(errorLog.mock.calls[0]?.[0])).toContain(`${PREFIX} failed to release advisory lock ${LOCK_KEY}`)
   })
 })
 
-describe('SQLite fallthrough (real client)', () => {
-  it('always returns a usable leader token and runs the body', async () => {
+describe('withSchedulerLeaderLock on SQLite', () => {
+  it('always runs the body', async () => {
     const db = createSqliteClient(':memory:')
-    const token = await tryAcquireLeader(db, LOCK_KEY)
-    expect(token).toBe('sqlite-leader')
-    // Releasing the sentinel must not throw against a real sqlite client.
-    await releaseLeader(db, token, LOCK_KEY, PREFIX)
-
-    let ran = false
-    const result = await withSchedulerLeaderLock(db, LOCK_KEY, PREFIX, async () => {
-      ran = true
-      return 42
-    })
-    expect(ran).toBe(true)
-    expect(result).toBe(42)
+    expect(await withSchedulerLeaderLock(db, LOCK_KEY, PREFIX, async () => 42)).toBe(42)
+    await db.close()
   })
 })
