@@ -2219,4 +2219,207 @@ export const pgMigrations: Migration[] = [
       on conflict do nothing;
     `,
   },
+  {
+    // Totals per campaign and step, and emails per hour, kept by triggers so
+    // that no way of changing a delivery can leave them wrong. Also: how fast
+    // each connector may send, and provider reports that came before the
+    // email they are about was on record.
+    id: '055_email_sending_scale',
+    sql: `
+      alter table mail_connectors add column if not exists emails_per_second integer;
+
+      create index if not exists mail_outbox_source_idx
+        on mail_outbox (source, created_at, id);
+
+      create table if not exists mail_delivery_totals (
+        campaign_id text not null,
+        step_id text not null default '',
+        recipients integer not null default 0,
+        waiting integer not null default 0,
+        sent integer not null default 0,
+        failed integer not null default 0,
+        skipped integer not null default 0,
+        clicked integer not null default 0,
+        bounced integer not null default 0,
+        complained integer not null default 0,
+        unsubscribed integer not null default 0,
+        problems integer not null default 0,
+        primary key (campaign_id, step_id)
+      );
+
+      create table if not exists mail_delivery_hours (
+        sent_hour text not null,
+        clicked_hour text not null default '',
+        broadcasts integer not null default 0,
+        automations integer not null default 0,
+        primary key (sent_hour, clicked_hour)
+      );
+
+      create table if not exists mail_provider_reports (
+        connector_id text not null,
+        provider_message_id text not null,
+        what text not null,
+        received_at timestamptz not null,
+        primary key (connector_id, provider_message_id, what)
+      );
+
+      create index if not exists mail_provider_reports_message_idx
+        on mail_provider_reports (provider_message_id);
+      create index if not exists mail_provider_reports_received_idx
+        on mail_provider_reports (received_at);
+
+      insert into mail_delivery_totals (campaign_id, step_id, recipients, waiting, sent, failed, skipped, clicked, bounced, complained, unsubscribed, problems)
+      select coalesce(broadcast_id, automation_id), coalesce(step_id, ''),
+             count(*),
+             sum(case when status in ('pending', 'queued') then 1 else 0 end),
+             sum(case when status = 'sent' then 1 else 0 end),
+             sum(case when status = 'failed' then 1 else 0 end),
+             sum(case when status = 'skipped' then 1 else 0 end),
+             sum(case when clicked_at is not null then 1 else 0 end),
+             sum(case when bounced_at is not null then 1 else 0 end),
+             sum(case when complained_at is not null then 1 else 0 end),
+             sum(case when unsubscribed_at is not null then 1 else 0 end),
+             sum(case when (status in ('failed', 'skipped') or bounced_at is not null or complained_at is not null) then 1 else 0 end)
+        from mail_deliveries group by 1, 2;
+      insert into mail_delivery_hours (sent_hour, clicked_hour, broadcasts, automations)
+      select to_char(sent_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24'), coalesce(to_char(clicked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24'), ''),
+             sum(case when broadcast_id is null then 0 else 1 end), sum(case when broadcast_id is null then 1 else 0 end)
+        from mail_deliveries where status = 'sent' and sent_at is not null group by 1, 2;
+
+      create or replace function mail_deliveries_added() returns trigger language plpgsql as $$
+      begin
+        insert into mail_delivery_totals as t (campaign_id, step_id, recipients, waiting, sent, failed, skipped, clicked, bounced, complained, unsubscribed, problems)
+        select * from (
+        select coalesce(broadcast_id, automation_id) as campaign_id, coalesce(step_id, '') as step_id,
+               sum(n) as recipients,
+               sum(case when status in ('pending', 'queued') then n else 0 end) as waiting,
+               sum(case when status = 'sent' then n else 0 end) as sent,
+               sum(case when status = 'failed' then n else 0 end) as failed,
+               sum(case when status = 'skipped' then n else 0 end) as skipped,
+               sum(case when clicked_at is not null then n else 0 end) as clicked,
+               sum(case when bounced_at is not null then n else 0 end) as bounced,
+               sum(case when complained_at is not null then n else 0 end) as complained,
+               sum(case when unsubscribed_at is not null then n else 0 end) as unsubscribed,
+               sum(case when (status in ('failed', 'skipped') or bounced_at is not null or complained_at is not null) then n else 0 end) as problems
+          from (select 1 as n, * from added) changed group by 1, 2) d
+         where d.recipients <> 0 or d.waiting <> 0 or d.sent <> 0 or d.failed <> 0 or d.skipped <> 0 or d.clicked <> 0 or d.bounced <> 0 or d.complained <> 0 or d.unsubscribed <> 0 or d.problems <> 0
+         order by 1, 2
+        on conflict (campaign_id, step_id) do update
+          set recipients = t.recipients + excluded.recipients,
+              waiting = t.waiting + excluded.waiting,
+              sent = t.sent + excluded.sent,
+              failed = t.failed + excluded.failed,
+              skipped = t.skipped + excluded.skipped,
+              clicked = t.clicked + excluded.clicked,
+              bounced = t.bounced + excluded.bounced,
+              complained = t.complained + excluded.complained,
+              unsubscribed = t.unsubscribed + excluded.unsubscribed,
+              problems = t.problems + excluded.problems;
+        insert into mail_delivery_hours as t (sent_hour, clicked_hour, broadcasts, automations)
+        select * from (
+        select to_char(sent_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24') as sent_hour, coalesce(to_char(clicked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24'), '') as clicked_hour,
+               sum(case when broadcast_id is null then 0 else n end) as broadcasts, sum(case when broadcast_id is null then n else 0 end) as automations
+          from (select 1 as n, * from added) changed where status = 'sent' and sent_at is not null group by 1, 2) d
+         where d.broadcasts <> 0 or d.automations <> 0
+         order by 1, 2
+        on conflict (sent_hour, clicked_hour) do update
+          set broadcasts = t.broadcasts + excluded.broadcasts, automations = t.automations + excluded.automations;
+        return null;
+      end;
+      $$;
+      drop trigger if exists mail_deliveries_added on mail_deliveries;
+      create trigger mail_deliveries_added after insert on mail_deliveries referencing new table as added
+        for each statement execute function mail_deliveries_added();
+
+      create or replace function mail_deliveries_removed() returns trigger language plpgsql as $$
+      begin
+        insert into mail_delivery_totals as t (campaign_id, step_id, recipients, waiting, sent, failed, skipped, clicked, bounced, complained, unsubscribed, problems)
+        select * from (
+        select coalesce(broadcast_id, automation_id) as campaign_id, coalesce(step_id, '') as step_id,
+               sum(n) as recipients,
+               sum(case when status in ('pending', 'queued') then n else 0 end) as waiting,
+               sum(case when status = 'sent' then n else 0 end) as sent,
+               sum(case when status = 'failed' then n else 0 end) as failed,
+               sum(case when status = 'skipped' then n else 0 end) as skipped,
+               sum(case when clicked_at is not null then n else 0 end) as clicked,
+               sum(case when bounced_at is not null then n else 0 end) as bounced,
+               sum(case when complained_at is not null then n else 0 end) as complained,
+               sum(case when unsubscribed_at is not null then n else 0 end) as unsubscribed,
+               sum(case when (status in ('failed', 'skipped') or bounced_at is not null or complained_at is not null) then n else 0 end) as problems
+          from (select -1 as n, * from removed) changed group by 1, 2) d
+         where d.recipients <> 0 or d.waiting <> 0 or d.sent <> 0 or d.failed <> 0 or d.skipped <> 0 or d.clicked <> 0 or d.bounced <> 0 or d.complained <> 0 or d.unsubscribed <> 0 or d.problems <> 0
+         order by 1, 2
+        on conflict (campaign_id, step_id) do update
+          set recipients = t.recipients + excluded.recipients,
+              waiting = t.waiting + excluded.waiting,
+              sent = t.sent + excluded.sent,
+              failed = t.failed + excluded.failed,
+              skipped = t.skipped + excluded.skipped,
+              clicked = t.clicked + excluded.clicked,
+              bounced = t.bounced + excluded.bounced,
+              complained = t.complained + excluded.complained,
+              unsubscribed = t.unsubscribed + excluded.unsubscribed,
+              problems = t.problems + excluded.problems;
+        insert into mail_delivery_hours as t (sent_hour, clicked_hour, broadcasts, automations)
+        select * from (
+        select to_char(sent_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24') as sent_hour, coalesce(to_char(clicked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24'), '') as clicked_hour,
+               sum(case when broadcast_id is null then 0 else n end) as broadcasts, sum(case when broadcast_id is null then n else 0 end) as automations
+          from (select -1 as n, * from removed) changed where status = 'sent' and sent_at is not null group by 1, 2) d
+         where d.broadcasts <> 0 or d.automations <> 0
+         order by 1, 2
+        on conflict (sent_hour, clicked_hour) do update
+          set broadcasts = t.broadcasts + excluded.broadcasts, automations = t.automations + excluded.automations;
+        return null;
+      end;
+      $$;
+      drop trigger if exists mail_deliveries_removed on mail_deliveries;
+      create trigger mail_deliveries_removed after delete on mail_deliveries referencing old table as removed
+        for each statement execute function mail_deliveries_removed();
+
+      create or replace function mail_deliveries_changed() returns trigger language plpgsql as $$
+      begin
+        insert into mail_delivery_totals as t (campaign_id, step_id, recipients, waiting, sent, failed, skipped, clicked, bounced, complained, unsubscribed, problems)
+        select * from (
+        select coalesce(broadcast_id, automation_id) as campaign_id, coalesce(step_id, '') as step_id,
+               sum(n) as recipients,
+               sum(case when status in ('pending', 'queued') then n else 0 end) as waiting,
+               sum(case when status = 'sent' then n else 0 end) as sent,
+               sum(case when status = 'failed' then n else 0 end) as failed,
+               sum(case when status = 'skipped' then n else 0 end) as skipped,
+               sum(case when clicked_at is not null then n else 0 end) as clicked,
+               sum(case when bounced_at is not null then n else 0 end) as bounced,
+               sum(case when complained_at is not null then n else 0 end) as complained,
+               sum(case when unsubscribed_at is not null then n else 0 end) as unsubscribed,
+               sum(case when (status in ('failed', 'skipped') or bounced_at is not null or complained_at is not null) then n else 0 end) as problems
+          from (select 1 as n, * from added union all select -1, * from removed) changed group by 1, 2) d
+         where d.recipients <> 0 or d.waiting <> 0 or d.sent <> 0 or d.failed <> 0 or d.skipped <> 0 or d.clicked <> 0 or d.bounced <> 0 or d.complained <> 0 or d.unsubscribed <> 0 or d.problems <> 0
+         order by 1, 2
+        on conflict (campaign_id, step_id) do update
+          set recipients = t.recipients + excluded.recipients,
+              waiting = t.waiting + excluded.waiting,
+              sent = t.sent + excluded.sent,
+              failed = t.failed + excluded.failed,
+              skipped = t.skipped + excluded.skipped,
+              clicked = t.clicked + excluded.clicked,
+              bounced = t.bounced + excluded.bounced,
+              complained = t.complained + excluded.complained,
+              unsubscribed = t.unsubscribed + excluded.unsubscribed,
+              problems = t.problems + excluded.problems;
+        insert into mail_delivery_hours as t (sent_hour, clicked_hour, broadcasts, automations)
+        select * from (
+        select to_char(sent_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24') as sent_hour, coalesce(to_char(clicked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24'), '') as clicked_hour,
+               sum(case when broadcast_id is null then 0 else n end) as broadcasts, sum(case when broadcast_id is null then n else 0 end) as automations
+          from (select 1 as n, * from added union all select -1, * from removed) changed where status = 'sent' and sent_at is not null group by 1, 2) d
+         where d.broadcasts <> 0 or d.automations <> 0
+         order by 1, 2
+        on conflict (sent_hour, clicked_hour) do update
+          set broadcasts = t.broadcasts + excluded.broadcasts, automations = t.automations + excluded.automations;
+        return null;
+      end;
+      $$;
+      drop trigger if exists mail_deliveries_changed on mail_deliveries;
+      create trigger mail_deliveries_changed after update on mail_deliveries referencing old table as removed new table as added
+        for each statement execute function mail_deliveries_changed();
+    `,
+  },
 ]

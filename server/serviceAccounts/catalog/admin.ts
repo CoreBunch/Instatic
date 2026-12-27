@@ -1,7 +1,7 @@
 import { Type } from '@core/utils/typeboxHelpers'
 import {
   AutomationCreateSchema, AutomationInputSchema, BroadcastCreateSchema, BroadcastInputSchema, CampaignSettingsSchema,
-  MailConnectorInputSchema, MailConnectorSecretInputSchema, MailContentTestSchema, MailDefaultsSchema,
+  MailConnectorInputSchema, MailConnectorSecretInputSchema, MailConnectorSpeedInputSchema, MailContentTestSchema, MailDefaultsSchema,
   MailTemplateInputSchema, MailTemplateSendingSchema, MailTestInputSchema, SavedMailDesignInputSchema,
 } from '@core/mail'
 import { CreateMemberAppBodySchema, MemberInviteInputSchema, MemberSettingsSchema, MemberTagInputSchema, MemberTagRemoveInputSchema } from '@core/members'
@@ -50,6 +50,7 @@ export const adminOperations = [
   op('POST', 'mail/connectors', mail, 'Create an outgoing email connector', { bodySchema: MailConnectorInputSchema }),
   op('DELETE', 'mail/connectors/:id', mail, 'Remove an outgoing email connector'),
   op('PUT', 'mail/connectors/:id/secret', mail, 'Replace the secret of an email connector', { bodySchema: MailConnectorSecretInputSchema }),
+  op('PUT', 'mail/connectors/:id/speed', mail, 'Set how many emails a second a connector is handed', { bodySchema: MailConnectorSpeedInputSchema }),
   op('POST', 'mail/connectors/:id/test', mail, 'Send a test email through this connector', { bodySchema: MailTestInputSchema }),
   op('PUT', 'mail/defaults', mail, 'Set the default email connector and sender', { bodySchema: MailDefaultsSchema }),
   op('GET', 'mail/templates', mail, 'List effective email templates'),

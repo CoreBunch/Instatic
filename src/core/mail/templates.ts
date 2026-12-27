@@ -14,15 +14,13 @@
  * The plain-text part and the HTML part are read off that one tree.
  */
 import { escapeHtml } from '@core/publisher'
-import { renderMarkdownToHtml } from '@core/markdown/renderMarkdown'
-import { sanitizeToFragment } from '@core/sanitize'
 import {
   createFilling,
   fill,
   fillPieces,
   isPluginMailTemplateKey,
   MAIL_BODY_CONFIG,
-  MailRendererUnavailableError,
+  parseMailBody,
   PLUGIN_MAIL_BODY_CONFIG,
   readTree,
   restoreEscapedBraces,
@@ -101,12 +99,7 @@ export interface RenderTemplateOptions {
 
 /** Render Markdown with its values in, as HTML and as text. */
 function renderBody(source: string, filling: Filling, strict: boolean): { html: string; text: string } {
-  const body = sanitizeToFragment(
-    renderMarkdownToHtml(setEscapedBracesAside(source)),
-    strict ? PLUGIN_MAIL_BODY_CONFIG : MAIL_BODY_CONFIG,
-  )
-  // No parser, no email: the rules above are only as good as the tree they run on.
-  if (!body) throw new MailRendererUnavailableError()
+  const body = parseMailBody(source, strict ? PLUGIN_MAIL_BODY_CONFIG : MAIL_BODY_CONFIG)
   const text = fillPieces(readTree(body, filling), filling)
   const holder = body.ownerDocument.createElement('div')
   holder.appendChild(body)

@@ -10,7 +10,8 @@
  * carry a secret value (a member's single-use link) somewhere else.
  */
 import { isSafeUrl } from '@core/publisher'
-import type { SanitizerConfig } from '@core/sanitize'
+import { renderMarkdownToHtml } from '@core/markdown/renderMarkdown'
+import { sanitizeToFragment, type SanitizerConfig } from '@core/sanitize'
 import type { MailTemplateVariable } from './schemas'
 
 /** `{name}`, or `{name|fallback}`: the fallback is what is written when the value is empty. */
@@ -414,6 +415,29 @@ export const PLUGIN_MAIL_BODY_CONFIG: SanitizerConfig = {
   ALLOWED_TAGS: MAIL_BODY_TAGS,
   ALLOWED_ATTR: ['href', 'title', 'target', 'rel', 'align', 'start'],
   ALLOW_DATA_ATTR: false,
+}
+
+/** Parsed wordings kept at once. A broadcast needs one per text block. */
+const PARSED_AT_MOST = 200
+const parsedBodies = new Map<SanitizerConfig, Map<string, DocumentFragment>>()
+
+/**
+ * A body written in Markdown, as the sanitized tree values are put into. The
+ * wording is the same for everyone an email goes to, so it is parsed once and
+ * copied. Never pass a source that already holds a recipient's values.
+ */
+export function parseMailBody(source: string, config: SanitizerConfig): DocumentFragment {
+  const parsed = parsedBodies.get(config) ?? new Map<string, DocumentFragment>()
+  parsedBodies.set(config, parsed)
+  let body = parsed.get(source)
+  if (!body) {
+    // No parser, no email: the rules in this file are only as good as the tree they run on.
+    const tree = sanitizeToFragment(renderMarkdownToHtml(setEscapedBracesAside(source)), config)
+    if (!tree) throw new MailRendererUnavailableError()
+    if (parsed.size >= PARSED_AT_MOST) parsed.clear()
+    parsed.set(source, (body = tree))
+  }
+  return body.cloneNode(true) as DocumentFragment
 }
 
 const ELEMENT_NODE = 1

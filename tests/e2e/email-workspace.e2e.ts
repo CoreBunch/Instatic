@@ -89,6 +89,15 @@ test('owner sets up outgoing email and edits a template (ADMIN-013)', async ({ p
   await expect(connector.getByRole('button', { name: 'Send test' })).toHaveCount(0)
   const overview = await page.request.get('/admin/api/cms/mail')
   expect(await overview.text()).not.toContain('smtp-e2e-secret')
+  await expect(connector.getByText('10 emails a second')).toBeVisible()
+  await connector.getByRole('button', { name: 'Change speed' }).click()
+  const speed = page.getByLabel('Emails a second, at most')
+  await speed.fill('101')
+  await expect(page.getByRole('button', { name: 'Save speed' })).toBeDisabled()
+  await speed.fill('25')
+  await page.screenshot({ path: '.tmp/evidence/email-connector-speed.png' })
+  await page.getByRole('button', { name: 'Save speed' }).click()
+  await expect(connector.getByText('25 emails a second')).toBeVisible()
   await page.screenshot({ path: '.tmp/evidence/email-connector.png' })
 
   // ── Defaults: set the sender; the status follows ─────────────────────────

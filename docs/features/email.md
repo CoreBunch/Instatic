@@ -12,7 +12,7 @@ This is the engine: account emails, plugin emails and tests. Broadcasts and auto
 - **Defaults** choose the one connector the site sends through, plus the sender name, sender address and reply-to.
 - **Templates** are a subject, an optional preview text and either a Markdown body, edited in place in the post editor (`TiptapBodyEditor`) with the same Write / Live switch as a post, or a design made in the email builder. Both use `{variables}`. Only edited templates are stored; the built-in wording lives in code.
 - **Activity** is the delivery log: per-period totals and a volume chart, search and filters, and a detail panel for each email.
-- **Two entry points:** `queueTemplateMail(db, { key, to, variables })` in `server/mail/delivery.ts` for every email nobody is waiting on (it is queued, sent by a worker, retried), and `sendSiteMail(db, mail)` in `server/mail/send.ts` for the admin's own tests, which send now and report the answer.
+- **Two entry points:** `queueTemplateMail(db, { key, to, variables })` in `server/mail/accept.ts` for every email nobody is waiting on (it is queued, sent by a worker, retried), and `sendSiteMail(db, mail)` in `server/mail/send.ts` for the admin's own tests, which send now and report the answer.
 - **Three delivery modes**, decided when an email is accepted:
 
   | Mode | When | What happens |
@@ -43,8 +43,10 @@ server/mail/
 ├── apiDrivers.ts              — Resend, Postmark, Mailgun, Brevo: one POST each
 ├── activity.ts                — mail_outbox (2000 newest rows kept per sender)
 ├── send.ts                    — one delivery attempt (carryThroughConnector), sendSiteMail, delivery mode
+├── speed.ts                   — how fast a connector is sent to, and slowing down when it asks
 ├── queue.ts                   — mail_queue: enqueue, claim, reschedule, remove; payload encryption
-├── delivery.ts                — queueTemplateMail, the worker (drain, retry schedule, start / wake / stop)
+├── accept.ts                  — queueTemplateMail: check, log and store an email for the worker
+├── delivery.ts                — the worker (drain, retry schedule, start / wake / stop)
 ├── background.ts              — queueMailInBackground: queue without making the request wait; flushBackgroundMail
 ├── linkOrigin.ts              — mailLinkOrigin: the origin links in emails are built from
 ├── prepare.ts                 — one queued email → ready to hand over, or why not
@@ -71,6 +73,7 @@ A connector row holds a `kind`, a public `config_json` and one encrypted secret.
 - The hostname is resolved once. **Every** DNS answer must be a public address (`isBlockedAddress`), and the socket is pinned to the validated IP while TLS still verifies the original hostname.
 - Port 465 uses implicit TLS. Every other port must upgrade with STARTTLS before authenticating.
 - An IP literal is rejected as a host.
+- Connections stay open between messages (one pool, closed after 8 idle seconds). The name is still resolved and checked for every message; a changed answer, login or setting means new connections.
 - `MAIL_ALLOW_PRIVATE_HOSTS=1` lifts the public-address rule and makes STARTTLS opportunistic, for a relay on the same machine or network. It is an environment variable, not an admin setting: only someone who can already configure the server can point mail at the internal network. The connector form names the variable only when the typed host reads as local (`looksLikeLocalMailHost`: no dot, a local-only suffix, or a private IPv4 address); the server's refusal names it in every case.
 
 **SES** (`sesDriver.ts`) posts to `email.<region>.amazonaws.com`. The region is validated against a strict pattern when the connector is saved, so the host is always an AWS one. `signAwsRequest` is tested against AWS's published Signature Version 4 example.
@@ -149,7 +152,8 @@ A `mail_queue` row holds the template key, the recipient, `source` (`core`, or a
 
 **The worker** (`startMailQueue` at boot, `stopMailQueue` on shutdown) drains the queue on a wake and on a 15-second tick:
 
-- One email at a time, 100 ms apart, ordered by `lane` (0 = core, always first), then emails not tried yet before retries, then due time, then acceptance order. A fresh sign-in link is never behind a stack of retries.
+- **Several emails on their way at once**, started at the connector's speed (`emails_per_second`, 1 to 100, `DEFAULT_MAIL_SPEED` until the owner sets one; `connectorPace` in `speed.ts`). A pass starts with a single email and opens up when one got through, so a wrong key costs one refused login. At most 50 are on their way, and five through SMTP (`SMTP_CONNECTIONS`). The speed is per server process: two instances on one database send twice as fast.
+- Emails are claimed one after another, ordered by `lane` (0 = core, always first), then emails not tried yet before retries, then due time, then acceptance order. A fresh sign-in link is never behind a stack of retries.
 - **No lock between workers.** A row is claimed with one conditional update (`update … set claimed_at … where id = … and claimed_at is null`), so any number of instances on one Postgres database drain side by side and none takes an email another has. The worker deliberately does not use `withSchedulerLeaderLock`: that helper takes a session-scoped advisory lock through a pooled client, so the unlock can run on another connection, leave the lock held and stop a second instance from ever draining. (The helper's other callers are not changed here.)
 - Each driver marks its `MailDeliveryError` with `retry`. An HTTP driver reads the provider's own error body first (`classify…Error` in `apiDrivers.ts`, `retryForSesError`) and falls back to the status (`retryForHttpStatus`). A bare status is not trusted to mean the account: one visitor giving an address the provider refuses must never pause everyone's mail.
 
@@ -157,12 +161,13 @@ A `mail_queue` row holds the template key, the recipient, `source` (`core`, or a
   |---|---|---|
   | `never` | the provider judged this message or this recipient: SMTP 5xx, an HTTP 4xx, Postmark `ErrorCode` 300 / 406 / 412, Mailgun's "authorized recipients" sandbox refusal, SES `MessageRejected` | fails it |
   | `later` | this message's or this moment's trouble: unreachable, a 5xx, a timeout, every other SMTP 4yz, so greylisting and a full mailbox (450 / 451 / 452) and a login answered with 454, and an SES request refused for its timestamp (`InvalidSignatureException`, `RequestExpired`: check the server's clock) | retries this email with backoff; everything else carries on |
-  | `slow-down` | the provider throttles the whole account: HTTP 429, a rate or quota error by name (Resend `rate_limit_exceeded` / `daily_quota_exceeded`, Brevo `too_many_requests`, SES `ThrottlingException` / `LimitExceededException`, which arrive as HTTP 400 too), SMTP 421, a 4yz whose text speaks of rate or quota and not of a recipient (a throttled recipient, or a refusal at `RCPT TO`, is `later`) | retries it and sends nothing else from this process for a minute |
+  | `slow-down` | the provider throttles the whole account: HTTP 429, a rate or quota error by name (Resend `rate_limit_exceeded` / `daily_quota_exceeded`, Brevo `too_many_requests`, SES `ThrottlingException` / `LimitExceededException`, which arrive as HTTP 400 too), SMTP 421, a 4yz whose text speaks of rate or quota and not of a recipient (a throttled recipient, or a refusal at `RCPT TO`, is `later`) | retries it and sends nothing else from this process for a minute, then goes on at half the speed, which comes back by a tenth a minute (`slowConnectorDown`) |
   | `connector` | the provider refuses the account, by a signal that names it: HTTP 401, the provider's own key, permission, credit or unverified-sender error (Resend `invalid_api_key`, Postmark `ErrorCode` 10 / 400 / 401 / 405, Brevo `unauthorized` / `account_under_validation`, SES `AccessDeniedException` / `SignatureDoesNotMatch` / `SendingPausedException` and the like), SMTP 530 / 535 or `EAUTH`, no TLS offered, an unreadable secret, no connector or sender set | pauses delivery (below) |
   | `suspect` | a refusal that could be the account's or one recipient's: a 403 whose body does not say (providers also answer 403 for a blocked or suppressed recipient, or one a sandbox account may not write to) | retries this email like `later`; pauses only once three different recipients in a row got it with no success in between (`settleSuspect` in `send.ts`) |
 
 - Retries wait 30 s, 2 min, 10 min, 30 min, 1 h, 2 h, 4 h, 6 h, 8 h (`RETRY_DELAYS_MS`; each moved by up to 20% either way), until the deadline. A wait that would run past the last useful moment (the deadline less the one-minute margin and two worker ticks, `LAST_TRY_LEAD_MS`, so the worker finds it whatever the phase of its 15-second tick) is cut short to it, so an email always gets its last try.
 - An email whose template no longer exists, or whose payload can no longer be decrypted (`QueuedMailUnreadableError`: the master key changed), is failed at once.
+- While a broadcast leaves, the worker asks the campaigns for more email as the queue empties (`setCampaignRefill`), so one pass can run for hours. `tidyQueue` (dead claims, unrecorded acceptances, expired email) therefore runs every 15 seconds inside a pass too.
 - A provider's "slow down" is per process (`pausedUntil`): each instance backs off on its own refused request. Not knowing about another instance's costs one refused request and nothing else, so it is not stored.
 
 **A connector that refuses the account trips a breaker.** Retrying every queued email against a wrong key or password can get an account locked. On a `connector` failure the email goes back untouched, with no attempt counted (`holdQueuedMail`), its activity row shows the reason at once, `pauseConnectorDelivery` sets `mail_connectors.delivery_paused_at` to the time of the refusal, and the drain stops. While it is set:
@@ -175,7 +180,7 @@ A new secret (`setMailConnectorSecret`) or a successful send through the connect
 
 **Which refusals can pause.** A clear account signal pauses on the first occurrence. An ambiguous 403 (`suspect`) pauses only when three different recipients got one within ten minutes with no success in between; a 403 whose text names the recipient, a suppression or a testing restriction is `never` and does not count. That leaves one way a visitor-chosen address can contribute to a pause: a provider that answers a recipient-specific refusal with a 403 whose body says nothing about the recipient. Of the built-in drivers that is possible with Mailgun (free-text messages only), Brevo (`permission_denied`) and a typeless SES 403; Resend and Postmark name their errors. Three distinct such addresses in ten minutes would pause delivery for at most the two minutes until the next probe, which is a different email, succeeds. An email that got such a refusal is marked (`suspect_at`) and no longer counts towards a pause when it is retried, so the same junk addresses cannot pause delivery again and again.
 
-**Delivery is at least once, and a failed record does not multiply it.** When the provider accepts an email the worker first sets `mail_queue.accepted_at` in one small statement (`markQueuedMailAccepted`), then updates the log and deletes the row. A row so marked is never claimed for sending again; if the later writes failed, `finishAcceptedMail` completes them at the start of the next drain. If even the mark cannot be written, the process remembers the id and will not send it again, and the row is put back with a growing wait (`backOffQueuedMail`) instead of being retried every pass. A duplicate is therefore possible only when a worker dies, or the database is unreachable and the process restarts, between the provider's acceptance and the mark: at most one.
+**Delivery is at least once, and a failed record does not multiply it.** When the provider accepts an email the worker first sets `mail_queue.accepted_at` in one small statement (`markQueuedMailAccepted`), then updates the log and deletes the row. A row so marked is never claimed for sending again; if the later writes failed, `tidyQueue` completes them once the row is no longer claimed. If even the mark cannot be written, the process remembers the id and will not send it again, and the row is put back with a growing wait (`backOffQueuedMail`) instead of being retried every pass. A duplicate is therefore possible only when a worker dies, or the database is unreachable and the process restarts, between the provider's acceptance and the mark: at most one.
 
 **Claims and clocks.** A claim older than two minutes (`STALE_CLAIM_MS`; a hand-over is cut off by its driver after ten seconds) is released. The claim time is written by one instance's clock and judged by another's, so the rule tolerates clocks that differ by up to about 110 seconds; beyond that a live claim could be taken over, which costs a duplicate, not a lost email.
 
@@ -197,6 +202,7 @@ All under `/admin/api/cms/mail`, all gated by `mail.manage`. "Step-up" marks the
 | POST | `/connectors` | add a connector. Step-up. Audited `mail.connector.create` |
 | DELETE | `/connectors/:id` | Step-up. Audited `mail.connector.delete` |
 | PUT | `/connectors/:id/secret` | replace the secret. Step-up. Audited `mail.connector.secret` |
+| PUT | `/connectors/:id/speed` | `{ emailsPerSecond }`, 1 to 100. Audited `mail.connector.speed` |
 | POST | `/connectors/:id/test` | send the test template through this connector; `422` with a safe message on failure |
 | PUT | `/defaults` | Step-up. Audited `mail.defaults.update` |
 | GET | `/templates` | every template with the owner's edits applied |

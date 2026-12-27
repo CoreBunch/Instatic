@@ -354,11 +354,12 @@ export async function markQueuedMailAccepted(db: DbClient, id: string): Promise<
 
 /**
  * Rows whose email was accepted but whose bookkeeping did not finish (the
- * log update or the delete failed, or the worker died in between).
+ * log update or the delete failed, or the worker died in between). One still
+ * claimed is left to the worker that is finishing it.
  */
 export async function listAcceptedMail(db: DbClient): Promise<QueuedMail[]> {
   const { rows } = await db.unsafe<QueueRow>(
-    `select ${QUEUE_COLUMNS} from mail_queue where accepted_at is not null`,
+    `select ${QUEUE_COLUMNS} from mail_queue where accepted_at is not null and claimed_at is null`,
   )
   return rows.map(toQueuedMail)
 }
@@ -366,16 +367,17 @@ export async function listAcceptedMail(db: DbClient): Promise<QueuedMail[]> {
 /**
  * The email left, or was given up on: nothing of it stays in the queue. A
  * plugin's email also gives its place in that plugin's backlog back, in the
- * same transaction, so the count never drifts from the rows.
+ * same transaction, so the count never drifts from the rows. False when it
+ * was gone already: whoever took it out tells its sender.
  */
-export async function removeQueuedMail(db: DbClient, mail: Pick<QueuedMail, 'id' | 'source'>): Promise<void> {
+export async function removeQueuedMail(db: DbClient, mail: Pick<QueuedMail, 'id' | 'source'>): Promise<boolean> {
   if (!isPluginMailSource(mail.source)) {
-    await db`delete from mail_queue where id = ${mail.id}`
-    return
+    return (await db`delete from mail_queue where id = ${mail.id}`).rowCount > 0
   }
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const removed = await tx`delete from mail_queue where id = ${mail.id}`
     if (removed.rowCount > 0) await releaseBacklogSlot(tx, mail.source)
+    return removed.rowCount > 0
   })
 }
 

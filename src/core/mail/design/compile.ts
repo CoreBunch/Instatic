@@ -13,8 +13,6 @@
  * where a value may go are the same as for a text email.
  */
 import { escapeHtml } from '@core/publisher'
-import { renderMarkdownToHtml } from '@core/markdown/renderMarkdown'
-import { sanitizeToFragment } from '@core/sanitize'
 import type { PageNode } from '@core/page-tree'
 import {
   createFilling,
@@ -22,7 +20,7 @@ import {
   fillPieces,
   isPluginMailTemplateKey,
   MAIL_BODY_CONFIG,
-  MailRendererUnavailableError,
+  parseMailBody,
   readTree,
   resolveAddress,
   restoreEscapedBraces,
@@ -327,8 +325,7 @@ class Compiler {
       return { html: '', text: '' }
     }
     this.checkReadable(node, styles)
-    const body = sanitizeToFragment(renderMarkdownToHtml(setEscapedBracesAside(source)), MAIL_BODY_CONFIG)
-    if (!body) throw new MailRendererUnavailableError()
+    const body = parseMailBody(source, MAIL_BODY_CONFIG)
     const text = fillPieces(readTree(body, this.filling), this.filling)
     for (const link of Array.from(body.querySelectorAll('a[href="#"]'))) {
       this.issue('error', node, `The link "${(link.textContent ?? '').trim() || 'without words'}" has no usable address.`)

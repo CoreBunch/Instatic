@@ -65,6 +65,7 @@ const AuditActionSchema = Type.Union([
   Type.Literal('mail.connector.create'),
   Type.Literal('mail.connector.delete'),
   Type.Literal('mail.connector.secret'),
+  Type.Literal('mail.connector.speed'),
   Type.Literal('mail.defaults.update'),
   Type.Literal('mail.template.update'),
   Type.Literal('mail.template.reset'),

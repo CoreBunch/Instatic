@@ -30,10 +30,11 @@ import { getErrorMessage } from '@core/utils/errorMessage'
 import { isoDate, isoDateOrNull, nowIso } from '@core/utils/isoDate'
 import type { DbClient } from '../../db/client'
 import { isJsonColumnReadable, readJsonColumn } from '../../db/jsonColumn'
+import { sqlParameters } from '../../members/sqlParameters'
 import { listAutomationEntrants, memberExclusion, memberMatchesAudience, runsHoldingTag } from '../../members/audience'
 import { dropMemberTag, giveMemberTag } from '../../members/repository'
 import { readStoredContent } from './content'
-import { campaignStats, findStepDelivery, NO_STATS, planDeliveries, recallDeliveries, skipPendingDeliveries } from './deliveries'
+import { campaignStepStats, forgetCampaignStats, listCampaignStats, findStepDelivery, NO_STATS, planDeliveries, recallDeliveries, skipPendingDeliveries } from './deliveries'
 import { letOthersRun } from './letOthersRun'
 import type { TimingPlanner } from './planner'
 
@@ -139,7 +140,7 @@ async function countRuns(db: DbClient): Promise<Map<string, typeof NO_MEMBERS>> 
 }
 
 export async function listAutomations(db: DbClient): Promise<AutomationSummary[]> {
-  const [automations, members, stats] = [await listStored(db), await countRuns(db), await campaignStats(db, 'automation_id')]
+  const [automations, members, stats] = [await listStored(db), await countRuns(db), await listCampaignStats(db)]
   return automations.map((automation) => ({
     id: automation.id,
     name: automation.name,
@@ -158,7 +159,7 @@ export async function listAutomations(db: DbClient): Promise<AutomationSummary[]
 export async function describeAutomation(db: DbClient, id: string): Promise<Automation | null> {
   const automation = await getAutomation(db, id)
   if (!automation) return null
-  const stats = await campaignStats(db, 'step_id', { column: 'automation_id', id })
+  const stats = await campaignStepStats(db, id)
   const { rows } = await db<{ step_id: string | null; total: number }>`
     select step_id, count(*) as total from mail_automation_runs where automation_id = ${id} and status = 'active' group by step_id
   `
@@ -214,18 +215,25 @@ export async function saveAutomation(db: DbClient, before: StoredAutomation, inp
        where id = ${id} and revision = ${input.revision} and status = ${before.status}
     `
     if (rowCount === 0) return false
+    const params = sqlParameters(tx)
+    const removed: string[] = []
     for (const [index, step] of before.steps.entries()) {
       if (kept.has(step.id)) continue
+      removed.push(step.id)
       const nextId = before.steps.slice(index + 1).find((candidate) => kept.has(candidate.id))?.id
       const next = input.steps.find((candidate) => candidate.id === nextId)
       await tx`
         update mail_automation_runs set step_id = ${next?.id ?? null}, next_at = ${new Date(dueAt(next, Date.now())).toISOString()}
          where automation_id = ${id} and step_id = ${step.id} and status = 'active'
       `
-      await tx`
-        update mail_deliveries set status = 'skipped', reason = 'the step was removed'
-         where automation_id = ${id} and step_id = ${step.id} and status = 'pending'
-      `
+    }
+    if (removed.length > 0) {
+      // One statement for all of them: it takes the steps' totals in a fixed order, so it cannot block another save or a member's deletion.
+      await tx.unsafe(
+        `update mail_deliveries set status = 'skipped', reason = 'the step was removed'
+          where automation_id = ${params.add(id)} and step_id in (${removed.map((step) => params.add(step)).join(', ')}) and status = 'pending'`,
+        params.values,
+      )
     }
     return true
   })
@@ -253,8 +261,10 @@ export async function deleteAutomation(db: DbClient, id: string): Promise<boolea
   return db.transaction(async (tx) => {
     const { rowCount } = await tx`delete from mail_automations where id = ${id} and status <> 'active'`
     // The links of its emails, kept under `<automation>:<step>`.
-    if (rowCount > 0) await tx`delete from mail_links where substr(owner_key, 1, ${id.length + 1}) = ${`${id}:`}`
-    return rowCount > 0
+    if (rowCount === 0) return false
+    await tx`delete from mail_links where substr(owner_key, 1, ${id.length + 1}) = ${`${id}:`}`
+    await forgetCampaignStats(tx, id)
+    return true
   })
 }
 

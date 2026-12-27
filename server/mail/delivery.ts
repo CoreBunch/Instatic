@@ -1,8 +1,8 @@
 /**
  * Queued delivery: how every email nobody is waiting on leaves the server.
  *
- * `queueTemplateMail` accepts an email and returns at once. A worker in each
- * server process drains the queue: it hands each email to the site's
+ * `queueTemplateMail` (`accept.ts`) stores an email and returns at once. A
+ * worker in each server process drains the queue: it hands each email to the site's
  * connector, and when the provider is unreachable or busy it tries again
  * with growing pauses, until the email's deadline. The activity log follows
  * each email from `queued` to `sent` or `failed`.
@@ -11,12 +11,16 @@
  *
  *  - **At least once.** A row is deleted after the provider accepts the
  *    email. A worker that dies between those two steps leaves a claimed row,
- *    which is released after a minute and sent again.
+ *    which is released after two minutes and sent again.
  *  - **No lock between workers.** Each row is claimed with one conditional
  *    update (`queue.ts`), so several server instances drain side by side and
- *    none takes an email another has. Pacing and a provider's "slow down"
- *    are per process: each instance learns of a throttle from its own
- *    refused request, which costs one request per instance and nothing else.
+ *    none takes an email another has. Speed and a provider's "slow down"
+ *    are per process: each instance keeps to the connector's speed by
+ *    itself and learns of a throttle from its own refused request.
+ *  - **Several on their way at once.** Emails are claimed one after another,
+ *    at the connector's speed (`speed.ts`), and handed over side by side. A
+ *    pass begins with a single email and opens up when one got through, so a
+ *    wrong key costs one refused login, not fifty.
  *  - **Never after its deadline.** Every email has a `deliverBefore`: the
  *    expiry of the link it carries, or a day. Past it the email is failed,
  *    not sent: a sign-in link that arrives after it stopped working is worse
@@ -34,17 +38,18 @@
  */
 import { announceOutcome } from './outcomes'
 import type { DbClient } from '../db/client'
-import { getMailTemplateDefinition } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
-import { CAMPAIGN_MAIL_SOURCE, CORE_MAIL_SOURCE, hasMailSentSince, markMailSent, recordMail, updateMailProgress } from './activity'
-import { connectorPauseReason, pauseConnectorDelivery, takeConnectorProbe } from './connectors'
+import { CAMPAIGN_MAIL_SOURCE, hasMailSentSince, markMailSent, updateMailProgress } from './activity'
+import { connectorPauseReason, getMailConnector, pauseConnectorDelivery, takeConnectorProbe } from './connectors'
 import { findMemberById } from '../members/repository'
-import { campaignRetryAt, returnUndeliverable } from './campaigns/compose'
+import { campaignContext, campaignRetryAt, returnUndeliverable, type CampaignContext } from './campaigns/compose'
 import { returnDelivery } from './campaigns/deliveries'
 import { getMailDefaults } from './defaults'
 import { settleCampaign } from './discard'
 import { prepareCampaign, prepareTemplate, type Attempt, type Returned, type Waiting } from './prepare'
-import { reserveBacklogSlot, reserveRecipientSlot } from './limits'
+import { remember } from './remember'
+import { closeSmtpConnections } from './smtpDriver'
+import { __resetMailSpeedForTesting, connectorPace, slowConnectorDown } from './speed'
 import {
   backOffQueuedMail,
   claimExpiredMail,
@@ -53,8 +58,6 @@ import {
   hasDueMail,
   markQueuedMailSuspect,
   DELIVERY_MARGIN_MS,
-  encryptQueuedVariables,
-  enqueueMail,
   holdQueuedMail,
   listAcceptedMail,
   markQueuedMailAccepted,
@@ -64,23 +67,20 @@ import {
   removeQueuedMail,
   rescheduleQueuedMail,
   type QueuedMail,
-  type QueueTemplateMailInput,
 } from './queue'
 import {
-  assertSendable,
-  buildTemplateMail,
-  captureAllowed,
   carryThroughConnector,
   MailNotConfiguredError,
-  MailTemplateDisabledError,
   readyToSend,
   type SendDeps,
 } from './send'
 
 /** How often an idle worker looks for due retries, expired email and a lifted pause. */
 const TICK_INTERVAL_MS = 15_000
-/** The pause between two emails: ten a second through one connector. */
-const PACE_MS = 100
+/** For how long a pass keeps to a speed before it looks whether the owner changed it. */
+const PACE_TTL_MS = 2000
+/** Campaign emails handed out before the campaigns are asked for more. */
+const REFILL_AFTER = 100
 /** After a provider says "slow down", this process sends nothing for this long. */
 const SLOW_DOWN_PAUSE_MS = 60_000
 /** How long an email with no deadline of its own may wait to be delivered. */
@@ -89,109 +89,6 @@ export const MAIL_DELIVERY_WINDOW_MS = 24 * 60 * 60 * 1000
 const RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000, 3_600_000, 2 * 3_600_000, 4 * 3_600_000, 6 * 3_600_000, 8 * 3_600_000]
 /** Each wait is moved by up to this share either way, so retries do not arrive in step. */
 const RETRY_JITTER = 0.2
-
-/**
- * Accept an email for delivery. Resolves `queued` once it is safely stored,
- * `captured` on a development server with no connector, or `disabled` when
- * the owner has turned off this template. Throws
- * `MailNotConfiguredError` in production when email is not set up, and
- * `MailDeliveryError` for a recipient or subject that could add headers:
- * both are known before anything is queued.
- */
-export async function queueTemplateMail(
-  db: DbClient,
-  input: QueueTemplateMailInput,
-  deps: Pick<SendDeps, 'env'> & {
-    /** Commit together with real delivery. Capture is unavailable because it exposes the body in Activity. */
-    onQueued?: (tx: DbClient) => Promise<void>
-  } = {},
-): Promise<'queued' | 'captured' | 'disabled'> {
-  // Rendering now proves the template exists and gives the log its subject.
-  // The email is rendered again when it is sent, with the wording of then.
-  let mail
-  try {
-    mail = await buildTemplateMail(db, input)
-  } catch (err) {
-    if (err instanceof MailTemplateDisabledError) return 'disabled'
-    throw err
-  }
-  assertSendable(mail)
-  const log = {
-    kind: mail.kind,
-    to: mail.to,
-    subject: subjectForLog(input, mail.subject),
-    source: input.source,
-    sourceLabel: input.sourceLabel,
-  }
-  // A plugin's email takes its places in that plugin's limits inside the
-  // transaction that accepts it, so a refusal or a failure gives them back.
-  const limited = input.source !== undefined && input.source !== CORE_MAIL_SOURCE ? input.source : null
-  // Counted under the name the sender used. A member and an address are
-  // separate counts even when they are the same inbox: a shared count would
-  // tell the sender which address a member has.
-  const recipient = input.memberId !== undefined ? { member: input.memberId } : { address: input.to }
-  const defaults = await getMailDefaults(db)
-  if (!readyToSend(defaults)) {
-    if (deps.onQueued || !captureAllowed(deps.env ?? process.env)) throw new MailNotConfiguredError()
-    await db.transaction(async (tx) => {
-      if (input.acceptOnce && !(await input.acceptOnce(tx))) return
-      if (limited) await reserveRecipientSlot(tx, limited, recipient)
-      await recordMail(tx, { ...log, status: 'captured', body: mail.text, error: mail.note })
-    })
-    return 'captured'
-  }
-  // An email accepted while delivery is paused says so from the start,
-  // rather than looking as if it were about to leave.
-  const paused = await connectorPauseReason(db, defaults.defaultConnectorId)
-  const waitingFor = paused === null ? undefined : pausedMailMessage(paused)
-  // Encrypted before the transaction opens: see `encryptQueuedVariables`.
-  const payload = await encryptQueuedVariables(input.variables)
-  const deliverBefore = input.deliverBefore ?? Date.now() + MAIL_DELIVERY_WINDOW_MS
-  // One transaction: the log never shows a waiting email the queue does not hold.
-  await db.transaction(async (tx) => {
-    if (input.acceptOnce && !(await input.acceptOnce(tx))) return
-    if (limited) {
-      await reserveRecipientSlot(tx, limited, recipient)
-      await reserveBacklogSlot(tx, limited)
-    }
-    await deps.onQueued?.(tx)
-    const outboxId = await recordMail(tx, { ...log, status: 'queued', error: waitingFor })
-    await enqueueMail(tx, {
-      outboxId,
-      kind: input.key,
-      to: input.to,
-      payload,
-      deliverBefore,
-      source: input.source,
-      reference: input.reference,
-      memberId: input.memberId,
-      installId: input.installId,
-    })
-  })
-  wakeMailQueue()
-  return 'queued'
-}
-
-/**
- * The subject as the activity log keeps it. A customised subject may carry
- * the email's link, and a core template's link is a single-use credential
- * (invitation, password reset): the log must never hold it.
- */
-function subjectForLog(input: QueueTemplateMailInput, subject: string): string {
-  // A plugin's template never receives such a link: its subject is logged as sent.
-  if (input.source !== undefined && input.source !== CORE_MAIL_SOURCE) return subject
-  let logged = subject
-  for (const variable of getMailTemplateDefinition(input.key)?.variables ?? []) {
-    const value = input.variables[variable.name]
-    if (variable.kind === 'link' && value) logged = logged.replaceAll(value, '[link]')
-  }
-  return logged
-}
-
-/** What the activity log says of an email accepted while its connector is paused. */
-export function pausedMailMessage(reason: string): string {
-  return `Waiting: the connector is paused. ${reason}`
-}
 
 /** The wait before retry number `attempts`, with jitter. `random` is in [0, 1). */
 export function mailRetryDelayMs(attempts: number, random: number = Math.random()): number {
@@ -202,7 +99,7 @@ export function mailRetryDelayMs(attempts: number, random: number = Math.random(
 interface DrainDeps extends Pick<SendDeps, 'carrier'> {
   now?: () => number
   random?: () => number
-  /** The pause between two emails. Tests pass 0. */
+  /** The time between two emails, in place of the connector's own speed. Tests pass 0. */
   paceMs?: number
 }
 
@@ -212,7 +109,7 @@ interface DrainDeps extends Pick<SendDeps, 'carrier'> {
  * the only cost of not knowing about another's is one refused request.
  */
 let pausedUntil = 0
-/** Set by `stopMailQueue`: the drain in progress finishes its email and returns. */
+/** Set by `stopMailQueue`: the drain in progress finishes the emails on their way and returns. */
 let stopping = false
 
 /**
@@ -235,7 +132,7 @@ function refusedForItsOwnReasons(attempt: Attempt): boolean {
 }
 
 /** Try one queued email once. */
-async function attemptQueuedMail(db: DbClient, mail: QueuedMail, deps: DrainDeps): Promise<Attempt | Returned | Waiting> {
+async function attemptQueuedMail(db: DbClient, mail: QueuedMail, deps: DrainDeps, context: CampaignContext): Promise<Attempt | Returned | Waiting> {
   let variables: Record<string, string>
   try {
     variables = await readQueuedVariables(mail)
@@ -265,7 +162,9 @@ async function attemptQueuedMail(db: DbClient, mail: QueuedMail, deps: DrainDeps
     return { sent: false, message: new MailNotConfiguredError().message, retry: 'connector', reason: 'expired' }
   }
   const prepared =
-    mail.source === CAMPAIGN_MAIL_SOURCE ? await prepareCampaign(db, mail, defaults, (deps.now ?? Date.now)(), lastChanceOf(mail)) : await prepareTemplate(db, mail, variables, defaults)
+    mail.source === CAMPAIGN_MAIL_SOURCE
+      ? await prepareCampaign(db, mail, defaults, context, (deps.now ?? Date.now)(), lastChanceOf(mail))
+      : await prepareTemplate(db, mail, variables, defaults)
   if (!('sender' in prepared)) return prepared
   const outcome = await carryThroughConnector(
     db,
@@ -323,8 +222,7 @@ async function settleQueuedMail(
       // Not an error: what the owner should know about this email (see `SiteMail.note`).
       error: attempt.note,
     })
-    await removeQueuedMail(db, mail)
-    announceOutcome(db, mail, 'sent', null)
+    if (await removeQueuedMail(db, mail)) announceOutcome(db, mail, 'sent', null)
     return 'continue'
   }
   const seen = { connector: attempt.outcome?.connector, error: attempt.message, durationMs: attempt.outcome?.durationMs }
@@ -348,16 +246,20 @@ async function settleQueuedMail(
   }
 
   const attempts = mail.attempts + 1
-  if (attempt.retry === 'slow-down') pausedUntil = now + SLOW_DOWN_PAUSE_MS
+  if (attempt.retry === 'slow-down') {
+    // Several on their way at once may all be told so: that is one refusal, not many.
+    if (now >= pausedUntil && attempt.connectorId) slowConnectorDown(attempt.connectorId, now)
+    pausedUntil = now + SLOW_DOWN_PAUSE_MS
+  }
   const delay = mailRetryDelayMs(attempts, (deps.random ?? Math.random)())
   if (attempt.retry === 'never') {
     await updateMailProgress(db, mail.outboxId, { ...seen, attempts, status: 'failed' })
     // Not wanted any more is not a failure.
     const status = attempt.reason === 'recipient_unavailable' ? 'skipped' : 'failed'
     await settleCampaign(db, mail, { status, reason: attempt.message })
-    await removeQueuedMail(db, mail)
+    const removed = await removeQueuedMail(db, mail)
     console.error(`[mail] gave up on a "${mail.kind}" email after ${attempts} attempt(s)`)
-    announceOutcome(db, mail, 'failed', attempt.reason)
+    if (removed) announceOutcome(db, mail, 'failed', attempt.reason)
     return 'continue'
   }
   // A wait that would run past the last chance is cut short to it, so the
@@ -418,9 +320,9 @@ async function failExpiredMail(
     error: expiredMailMessage(seen.lastError),
   })
   await settleCampaign(db, mail, { status: 'failed', reason: expiredMailMessage(seen.lastError) })
-  await removeQueuedMail(db, mail)
+  const removed = await removeQueuedMail(db, mail)
   console.error(`[mail] a "${mail.kind}" email expired before it could be delivered`)
-  announceOutcome(db, mail, 'failed', 'expired')
+  if (removed) announceOutcome(db, mail, 'failed', 'expired')
 }
 
 /** Fail, without sending, every email whose deadline has passed. */
@@ -441,105 +343,200 @@ const acceptedUnrecorded = new Set<string>()
 /** How often in a row the outcome of an attempt could not be recorded, per email. */
 const unrecordedAttempts = new Map<string, number>()
 
-/** Finish the bookkeeping of emails that were accepted but not recorded. */
-async function finishAcceptedMail(db: DbClient): Promise<void> {
-  for (const row of await listAcceptedMail(db)) {
-    try {
-      await markMailSent(db, row.outboxId, row.attempts + 1)
-      await settleCampaign(db, row, { status: 'sent', providerMessageId: null })
-      await removeQueuedMail(db, row)
-      // The sender hears of it now: the pass that sent it never got this far.
-      announceOutcome(db, row, 'sent', null)
-      acceptedUnrecorded.delete(row.id)
-      unrecordedAttempts.delete(row.id)
-    } catch (err) {
-      // Still not recordable. The row stays marked, so it is not sent, and
-      // the rest of the queue is not held up by it.
-      console.error('[mail] an accepted email could not be recorded yet:', getErrorMessage(err, 'unknown error'))
+/** Finish the bookkeeping of an email that was accepted but not recorded. */
+async function finishAcceptedMail(db: DbClient, mail: QueuedMail): Promise<void> {
+  try {
+    await markMailSent(db, mail.outboxId, mail.attempts + 1)
+    await settleCampaign(db, mail, { status: 'sent', providerMessageId: null })
+    // The sender hears of it now: the pass that sent it never got this far.
+    if (await removeQueuedMail(db, mail)) announceOutcome(db, mail, 'sent', null)
+    acceptedUnrecorded.delete(mail.id)
+    unrecordedAttempts.delete(mail.id)
+  } catch (err) {
+    // Still not recordable. The row stays marked, so it is not sent, and
+    // the rest of the queue is not held up by it.
+    console.error('[mail] an accepted email could not be recorded yet:', getErrorMessage(err, 'unknown error'))
+  }
+}
+
+/** What has to be looked at now and then, whether or not anything can be sent. */
+async function tidyQueue(db: DbClient, now: number): Promise<void> {
+  await releaseStaleMailClaims(db, now)
+  for (const mail of await listAcceptedMail(db)) await finishAcceptedMail(db, mail)
+  // Expired email is failed even while nothing can be sent.
+  await expireOverdueMail(db, now)
+}
+
+/** What became of one claimed email. */
+interface Delivered {
+  /** The provider has it. */
+  accepted: boolean
+  /** Whether the pass goes on. */
+  next: AfterAttempt
+  /** Nothing was learned about the connector from it. */
+  neutral: boolean
+}
+
+/** Try one claimed email and record what came of it. Never throws. */
+async function deliverQueuedMail(db: DbClient, mail: QueuedMail, deps: DrainDeps, context: CampaignContext): Promise<Delivered> {
+  let accepted = acceptedUnrecorded.has(mail.id)
+  try {
+    if (accepted) {
+      // The provider already has this one: record it, do not send it.
+      await markQueuedMailAccepted(db, mail.id)
+      await finishAcceptedMail(db, mail)
+      return { accepted: false, next: 'continue', neutral: true }
     }
+    let attempt: Attempt | Returned | Waiting
+    try {
+      attempt = await attemptQueuedMail(db, mail, deps, context)
+    } catch (err) {
+      // Not a delivery answer (the database, a bug): leave the email for a later try.
+      attempt = { sent: false, message: getErrorMessage(err, 'Delivery failed'), retry: 'later', reason: 'expired' }
+    }
+    accepted = 'sent' in attempt && attempt.sent
+    const next = await settleQueuedMail(db, mail, attempt, deps)
+    unrecordedAttempts.delete(mail.id)
+    return { accepted, next, neutral: !('sent' in attempt) || refusedForItsOwnReasons(attempt) }
+  } catch (err) {
+    // The outcome could not be recorded. If the provider took the email,
+    // this process must not send it again; either way the row is put back
+    // with a growing wait rather than tried again on every pass. Then
+    // stop: whatever broke will break the next email too.
+    console.error('[mail] an attempt could not be recorded:', getErrorMessage(err, 'unknown error'))
+    if (accepted) acceptedUnrecorded.add(mail.id)
+    const failures = (unrecordedAttempts.get(mail.id) ?? 0) + 1
+    unrecordedAttempts.set(mail.id, failures)
+    const retryAt = new Date((deps.now ?? Date.now)() + mailRetryDelayMs(failures, (deps.random ?? Math.random)())).toISOString()
+    await backOffQueuedMail(db, mail.id, retryAt).catch(() => {
+      // The database is unreachable; the stale-claim sweep frees the row later.
+    })
+    return { accepted, next: 'stop', neutral: false }
   }
 }
 
 /**
- * Send everything that is due, one email after another, then return.
- * Several drains, in one process or in several, may run at once. Exported
- * for tests; production code calls `startMailQueue` and `wakeMailQueue`.
+ * Try a paused connector with an email or a few, one after another. True when
+ * one got through: the connector works again (`noteConnectorUse` lifted the
+ * pause). An email refused for its recipient's own reasons says nothing about
+ * the connector, so the next candidate gets the turn; any other answer leaves
+ * it paused until the next turn.
+ */
+async function probeConnector(db: DbClient, deps: DrainDeps, context: CampaignContext): Promise<boolean> {
+  const clock = deps.now ?? Date.now
+  const probed: string[] = []
+  while (probed.length < PROBE_CANDIDATES && !stopping && clock() >= pausedUntil) {
+    const mail = await claimProbeMail(db, clock(), probed)
+    if (!mail) return false
+    const { accepted, next, neutral } = await deliverQueuedMail(db, mail, deps, context)
+    if (accepted) return next === 'continue'
+    if (!neutral || next === 'stop') return false
+    probed.push(mail.id)
+  }
+  return false
+}
+
+/** When this process may hand over its next email, by the real clock. */
+let nextSendAt = 0
+
+/** Wait for this process's next turn to send, `intervalMs` after the last one. */
+async function takeTurn(intervalMs: number): Promise<void> {
+  if (intervalMs <= 0) return
+  const now = Date.now()
+  // A turn that came a little late is made up for, so that the speed holds; more than one never is.
+  const at = Math.max(nextSendAt, now - intervalMs)
+  nextSendAt = at + intervalMs
+  if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now))
+}
+
+/** Told when more campaign email fits in the queue. */
+let onRoomForCampaigns: (() => void) | null = null
+
+/** The campaigns hand their email over a little at a time, and are asked here for more. */
+export function setCampaignRefill(refill: (() => void) | null): void {
+  onRoomForCampaigns = refill
+}
+
+/**
+ * Send everything that is due, several emails at once, then return. Several
+ * drains, in one process or in several, may run at once. Exported for tests;
+ * production code calls `startMailQueue` and `wakeMailQueue`.
  */
 export async function drainMailQueue(db: DbClient, deps: DrainDeps = {}): Promise<void> {
   const clock = deps.now ?? Date.now
-  await releaseStaleMailClaims(db, clock())
-  await finishAcceptedMail(db)
-  // Expired email is failed even while nothing can be sent.
-  await expireOverdueMail(db, clock())
+  const context = campaignContext(db)
+  await tidyQueue(db, clock())
+  let tidiedAt = clock()
 
+  // Until an email got through, one at a time.
+  let proven = false
   // A paused connector lets an email through now and then, as a probe. The
   // turn is only taken when there is something to probe with.
   const defaults = await getMailDefaults(db)
-  let probesLeft = 0
   if (readyToSend(defaults) && (await connectorPauseReason(db, defaults.defaultConnectorId)) !== null) {
     if (!(await hasDueMail(db, clock()))) return
     const gate = await takeConnectorProbe(db, defaults.defaultConnectorId, clock())
     if (gate === 'held') return
-    if (gate === 'probe') probesLeft = PROBE_CANDIDATES
+    if (gate === 'probe') {
+      proven = await probeConnector(db, deps, context)
+      if (!proven) return
+    }
   }
-  const probed: string[] = []
 
-  while (!stopping && clock() >= pausedUntil) {
-    const mail = probesLeft > 0 ? await claimProbeMail(db, clock(), probed) : await claimNextDueMail(db, clock())
-    if (!mail) break
-    let next: AfterAttempt
-    let accepted = acceptedUnrecorded.has(mail.id)
-    let attempt: Attempt | Returned | Waiting
-    try {
-      if (accepted) {
-        // The provider already has this one: record it, do not send it.
-        await markQueuedMailAccepted(db, mail.id)
-        await finishAcceptedMail(db)
+  const pace = remember(async () => {
+    const { defaultConnectorId } = await getMailDefaults(db)
+    const connector = defaultConnectorId === null ? null : await getMailConnector(db, defaultConnectorId)
+    return connector ? connectorPace(connector, clock()) : { intervalMs: 0, inFlight: 1 }
+  }, PACE_TTL_MS)
+  const onTheirWay = new Set<Promise<void>>()
+  let going = true
+  let campaignMail = 0
+  const askForMore = () => {
+    campaignMail = 0
+    onRoomForCampaigns?.()
+  }
+  const send = (mail: QueuedMail) => {
+    const sending = deliverQueuedMail(db, mail, deps, context).then(({ accepted, next }) => {
+      if (accepted) proven = true
+      if (next === 'stop') going = false
+      onTheirWay.delete(sending)
+    })
+    onTheirWay.add(sending)
+  }
+  try {
+    while (going && !stopping && clock() >= pausedUntil) {
+      const { intervalMs, inFlight } = await pace()
+      if (onTheirWay.size >= (proven ? inFlight : 1)) {
+        await Promise.race(onTheirWay)
         continue
       }
-      try {
-        attempt = await attemptQueuedMail(db, mail, deps)
-      } catch (err) {
-        // Not a delivery answer (the database, a bug): leave the email for a later try.
-        attempt = { sent: false, message: getErrorMessage(err, 'Delivery failed'), retry: 'later', reason: 'expired' }
+      await takeTurn(deps.paceMs ?? intervalMs)
+      // A pass may go on for hours while a broadcast leaves.
+      if (clock() - tidiedAt >= TICK_INTERVAL_MS) {
+        await tidyQueue(db, clock())
+        tidiedAt = clock()
       }
-      accepted = 'sent' in attempt && attempt.sent
-      next = await settleQueuedMail(db, mail, attempt, deps)
-      unrecordedAttempts.delete(mail.id)
-    } catch (err) {
-      // The outcome could not be recorded. If the provider took the email,
-      // this process must not send it again; either way the row is put back
-      // with a growing wait rather than tried again on every pass. Then
-      // stop: whatever broke will break the next email too.
-      console.error('[mail] an attempt could not be recorded:', getErrorMessage(err, 'unknown error'))
-      if (accepted) acceptedUnrecorded.add(mail.id)
-      const failures = (unrecordedAttempts.get(mail.id) ?? 0) + 1
-      unrecordedAttempts.set(mail.id, failures)
-      const retryAt = new Date(clock() + mailRetryDelayMs(failures, (deps.random ?? Math.random)())).toISOString()
-      await backOffQueuedMail(db, mail.id, retryAt).catch(() => {
-        // The database is unreachable; the stale-claim sweep frees the row later.
-      })
-      break
-    }
-    if (probesLeft > 0) {
-      if (accepted) {
-        // The connector works again (`noteConnectorUse` lifted the pause).
-        probesLeft = 0
-      } else {
-        // An email refused for its recipient's own reasons says nothing about
-        // the connector: the next candidate gets this turn, a few at most.
-        // Any other answer leaves the connector paused until the next turn.
-        probed.push(mail.id)
-        probesLeft -= 1
-        if (probesLeft === 0 || ('sent' in attempt && !refusedForItsOwnReasons(attempt))) break
+      // What was learned while waiting counts for this email already.
+      if (!going || stopping || clock() < pausedUntil) break
+      const news = arrival.promise
+      const mail = await claimNextDueMail(db, clock())
+      if (mail) {
+        send(mail)
+        if (mail.source === CAMPAIGN_MAIL_SOURCE && ++campaignMail >= REFILL_AFTER) askForMore()
         continue
       }
+      if (campaignMail > 0) askForMore()
+      if (onTheirWay.size === 0) break
+      // Nothing is due now, but a sign-in link may be before the slowest of these is done.
+      await Promise.race([...onTheirWay, news])
     }
-    if (next === 'stop') break
-    const pace = deps.paceMs ?? PACE_MS
-    if (pace > 0) await new Promise((resolve) => setTimeout(resolve, pace))
+  } finally {
+    await Promise.all(onTheirWay)
   }
 }
+
+/** Settled, and replaced, whenever something may have become due. */
+let arrival = Promise.withResolvers<void>()
 
 let boundDb: DbClient | null = null
 let tickTimer: ReturnType<typeof setInterval> | null = null
@@ -549,8 +546,11 @@ let wakeAgain = false
 function runDrain(): void {
   if (!boundDb || stopping) return
   if (draining) {
-    // A drain may be past the row that was just added: go round once more.
+    // A drain waiting for its last emails looks again now; one that is past
+    // the row that was just added goes round once more.
     wakeAgain = true
+    arrival.resolve()
+    arrival = Promise.withResolvers<void>()
     return
   }
   const db = boundDb
@@ -583,7 +583,7 @@ export function wakeMailQueue(): void {
 }
 
 /**
- * Stop the worker and wait for the email in hand, so a shutdown never cuts
+ * Stop the worker and wait for the emails in hand, so a shutdown never cuts
  * a hand-over in half. What is still queued goes out after the restart.
  */
 export async function stopMailQueue(): Promise<void> {
@@ -593,13 +593,16 @@ export async function stopMailQueue(): Promise<void> {
     tickTimer = null
   }
   await draining
+  closeSmtpConnections()
   boundDb = null
 }
 
 /** Test seam: forget a provider's "slow down" between tests. */
 export function __resetMailQueuePauseForTesting(): void {
   pausedUntil = 0
+  nextSendAt = 0
   stopping = false
+  __resetMailSpeedForTesting()
   acceptedUnrecorded.clear()
   unrecordedAttempts.clear()
 }

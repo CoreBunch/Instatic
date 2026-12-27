@@ -32,7 +32,8 @@ server/mail/campaigns/
 ├── compose.ts                 — one delivery → one finished email
 ├── history.ts                 — the last thirty days, day by day, for the charts above the lists
 ├── tokens.ts, publicHandler.ts — signed links, /_instatic/email/*
-└── providerEvents.ts          — bounce and complaint webhooks
+├── providerEvents.ts          — what each provider's bounce and complaint webhook says
+└── reports.ts                 — acting on it, or holding it until its email is on record
 server/members/
 ├── audience.ts                — the only place an audience becomes SQL
 ├── mailPreferences.ts         — consent and suppressed addresses
@@ -47,9 +48,21 @@ src/admin/pages/email/
 └── campaigns/                 — broadcasts, automations, audience, timing, report
 ```
 
-Tables (migration `054_email_broadcasts`): `mail_broadcasts`, `mail_automations`, `mail_automation_runs`, `mail_deliveries`, `mail_links`, `mail_link_clicks`, `mail_preferences`, `mail_suppressions`, `mail_designs`, `member_activity_hours`.
+Tables (migration `054_email_broadcasts`): `mail_broadcasts`, `mail_automations`, `mail_automation_runs`, `mail_deliveries`, `mail_links`, `mail_link_clicks`, `mail_preferences`, `mail_suppressions`, `mail_designs`, `member_activity_hours`. Migration `055_email_sending_scale` adds `mail_provider_reports` and the two tables below.
+
+**Totals are kept, not counted.** Triggers on `mail_deliveries` keep `mail_delivery_totals` (per campaign and step) and `mail_delivery_hours` (per hour sent and clicked), so lists, reports and charts cost the same however much was ever sent. A transaction that settles several deliveries takes them in `inTotalsOrder`, or two of them can block each other on Postgres. Never write to these two tables; only deleting a campaign removes its row (`forgetCampaignStats`). A new number in `CampaignStats` needs a column, a change to all three triggers and a backfill in a new migration.
 
 The lists of broadcasts and automations open with four numbers (`campaigns/campaignStats.tsx`). `GET mail/campaigns/history` feeds their charts: thirty days in the site's time zone (`CAMPAIGN_HISTORY_DAYS`). Clicks are those on emails sent in the same days, so the click rate is a true share. "New" counts members who said yes in that time and still receive email.
+
+---
+
+## How a long list leaves
+
+1. `prepareBroadcast` writes a `mail_deliveries` row for everyone, a page of the audience at a time.
+2. `feedQueue` puts up to 300 of them in the mail queue (`QUEUE_AHEAD`). It runs on the clock, and whenever the worker says there is room (`setCampaignRefill`). A short queue is one that can be paused.
+3. The worker sends them at the connector's speed, after the site's own email and plugins' ([email.md](email.md), "The queue").
+
+What the emails of a run share (settings, wording, site name) is read once for two seconds (`campaignContext`), and each wording is parsed once (`parseMailBody`). Whether the campaign is still running and whether a member may be written to are never kept: both are read for each email as it leaves.
 
 ---
 
@@ -102,7 +115,7 @@ Smart timing is a histogram of `member_activity_hours`, not a prediction. A memb
 ## Links and provider reports
 
 - `/_instatic/email/click/<token>` counts a click and redirects. Links are signed: an address that is not in the email is refused. Personal links are never counted, and opens are not measured.
-- Resend, Postmark, Mailgun, Brevo and Amazon SES can report bounces and complaints to a webhook address holding a secret (`providerEvents.ts`). The secret in the address is what is checked; provider signatures are not. A report about an unknown message id is accepted and dropped: a provider may tell of an email before its id is stored, and of email that is not the site's. SMTP reports nothing back, and the report says so instead of showing zero.
+- Resend, Postmark, Mailgun, Brevo and Amazon SES can report bounces and complaints to a webhook address holding a secret (`providerEvents.ts`). The secret in the address is what is checked; provider signatures are not. A report can come before its email is on record as sent, so one that fits no email is held in `mail_provider_reports` for a day and looked at again on every turn of the campaign clock (`reports.ts`). Reports about the site's other email never fit and are dropped after the day. SMTP reports nothing back, and the report says so instead of showing zero.
 
 ---
 

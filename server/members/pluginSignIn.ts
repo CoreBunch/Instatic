@@ -1,6 +1,6 @@
 import { configuredPublicOrigin } from '../auth/security'
 import type { DbClient } from '../db/client'
-import { queueTemplateMail } from '../mail/delivery'
+import { queueTemplateMail } from '../mail/accept'
 import { ensurePluginInstallId } from '../repositories/plugins'
 import { memberTokenLink } from './mail'
 import { MEMBER_MAIL_KEYS } from './mailTemplates'

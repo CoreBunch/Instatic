@@ -160,6 +160,7 @@ export {
   saveCmsMailTemplate,
   setCmsMailTemplateSending,
   setCmsMailConnectorSecret,
+  setCmsMailConnectorSpeed,
   testCmsMailConnector,
   testCmsMailTemplate,
   type CmsMailActivityQuery,

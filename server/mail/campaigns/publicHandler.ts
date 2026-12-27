@@ -12,12 +12,12 @@ import { getErrorMessage } from '@core/utils/errorMessage'
 import type { DbClient } from '../../db/client'
 import { jsonResponse, readTextBodyWithLimit, RequestBodyTooLargeError } from '../../http'
 import { recordMemberActivity } from '../../members/activityHours'
-import { setMailPreference, suppressMailAddress } from '../../members/mailPreferences'
 import { getMemberPagePaths } from '../../members/pages'
-import { findMemberById, recordMemberEvent } from '../../members/repository'
+import { findMemberById } from '../../members/repository'
 import { getMailConnector } from '../connectors'
-import { findDeliveryByProviderId, markDelivery, recordClick } from './deliveries'
+import { markDelivery, recordClick } from './deliveries'
 import { readProviderEvents, snsConfirmationUrl } from './providerEvents'
+import { receiveReport, unsubscribeMember } from './reports'
 import { isProviderEventsSecret, PUBLIC_MAIL_PREFIX, readClickToken, readUnsubscribeToken } from './tokens'
 
 const NO_STORE = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }
@@ -26,20 +26,12 @@ const MAX_EVENT_BYTES = 512 * 1024
 const notFound = () => jsonResponse({ error: 'Not found' }, { status: 404, headers: NO_STORE })
 const redirect = (location: string) => new Response(null, { status: 302, headers: { ...NO_STORE, location } })
 
-/** Stop a member's broadcasts, and leave a line about it on their page. False when they were stopped already. */
-async function unsubscribe(req: Request, db: DbClient, memberId: string, source: 'one_click' | 'provider'): Promise<boolean> {
-  if (!(await setMailPreference(db, { memberId, status: 'unsubscribed', source }))) return false
-  // Mail clients and providers post this, not the member: their address says nothing about the member.
-  await recordMemberEvent(db, memberId, 'email_unsubscribed', { ipAddress: null, userAgent: req.headers.get('user-agent') })
-  return true
-}
-
 async function handleUnsubscribe(req: Request, db: DbClient, token: string): Promise<Response> {
   const read = readUnsubscribeToken(token)
   if (!read) return notFound()
   if (req.method === 'POST') {
     if (!(await findMemberById(db, read.memberId))) return notFound()
-    const changed = await unsubscribe(req, db, read.memberId, 'one_click')
+    const changed = await unsubscribeMember(db, read.memberId, 'one_click', req.headers.get('user-agent'))
     await markDelivery(db, read.deliveryId, 'unsubscribed_at', changed)
     return jsonResponse({ ok: true }, { headers: NO_STORE })
   }
@@ -79,16 +71,7 @@ async function handleEvents(req: Request, db: DbClient, connectorId: string, sec
     await fetch(confirm, { signal: AbortSignal.timeout(10_000), redirect: 'error' })
     return jsonResponse({ ok: true }, { headers: NO_STORE })
   }
-  for (const event of readProviderEvents(connector.kind, text)) {
-    const delivery = await findDeliveryByProviderId(db, event.providerMessageId)
-    // The site's other email (sign-in links and the like) is reported here too, and is none of a campaign's business.
-    if (!delivery) continue
-    await markDelivery(db, delivery.id, `${event.what}_at`)
-    const member = await findMemberById(db, delivery.memberId)
-    // The address the email went to, which need not be the member's address of today, nor belong to a member any more.
-    if (event.what !== 'unsubscribed' && delivery.addressHash) await suppressMailAddress(db, delivery.addressHash, member, event.what)
-    if (member && event.what !== 'bounced') await unsubscribe(req, db, member.id, 'provider')
-  }
+  for (const event of readProviderEvents(connector.kind, text)) await receiveReport(db, connector.id, event)
   return jsonResponse({ ok: true }, { headers: NO_STORE })
 }
 

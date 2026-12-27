@@ -4,7 +4,7 @@
  */
 import type { DbClient } from '../db/client'
 import { CAMPAIGN_MAIL_SOURCE, isPluginMailSource, updateMailProgress } from './activity'
-import { settleDelivery } from './campaigns/deliveries'
+import { inTotalsOrder, settleDelivery } from './campaigns/deliveries'
 import { releaseBacklogSlot } from './limits'
 import { announceOutcome, type MailFailureReason } from './outcomes'
 import { listQueuedMailBy, type QueuedMail } from './queue'
@@ -63,9 +63,10 @@ async function removeWaitingMail(
     if (gone.rowCount === 0) continue
     if (isPluginMailSource(mail.source)) await releaseBacklogSlot(tx, mail.source)
     await updateMailProgress(tx, mail.outboxId, { status: 'failed', attempts: mail.attempts, error })
-    await settleCampaign(tx, mail, { status: 'failed', reason: error })
     removed.push(mail)
   }
+  const deliveries = removed.flatMap((mail) => (mail.source === CAMPAIGN_MAIL_SOURCE && mail.reference !== null ? [mail.reference] : []))
+  for (const id of await inTotalsOrder(tx, deliveries)) await settleDelivery(tx, id, { status: 'failed', reason: error })
   return removed
 }
 

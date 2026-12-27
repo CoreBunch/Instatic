@@ -63,21 +63,26 @@ export interface PlannedDelivery {
   tier: TimingTier
 }
 
+/** Rows in one insert: a round trip each would take a networked database minutes on a long list. */
+const PLAN_AT_ONCE = 100
+
 export async function planDeliveries(db: DbClient, planned: readonly PlannedDelivery[]): Promise<void> {
-  if (planned.length === 0) return
   const now = nowIso()
-  await db.transaction(async (tx) => {
-    for (const delivery of planned) {
-      await tx`
-        insert into mail_deliveries (id, broadcast_id, automation_id, step_id, member_id, status, tier, send_at, created_at)
-        values (
-          ${nanoid()}, ${delivery.broadcastId ?? null}, ${delivery.automationId ?? null}, ${delivery.stepId ?? null},
-          ${delivery.memberId}, 'pending', ${delivery.tier}, ${new Date(delivery.sendAt).toISOString()}, ${now}
-        )
-        on conflict do nothing
-      `
-    }
-  })
+  for (let from = 0; from < planned.length; from += PLAN_AT_ONCE) {
+    const params = sqlParameters(db)
+    const rows = planned.slice(from, from + PLAN_AT_ONCE).map((delivery) => {
+      const values = [
+        nanoid(), delivery.broadcastId ?? null, delivery.automationId ?? null, delivery.stepId ?? null, delivery.memberId,
+        'pending', delivery.tier, new Date(delivery.sendAt).toISOString(), now,
+      ]
+      return `(${values.map((value) => params.add(value)).join(', ')})`
+    })
+    await db.unsafe(
+      `insert into mail_deliveries (id, broadcast_id, automation_id, step_id, member_id, status, tier, send_at, created_at)
+       values ${rows.join(', ')} on conflict do nothing`,
+      params.values,
+    )
+  }
 }
 
 export async function findDelivery(db: DbClient, id: string): Promise<DeliveryRecord | null> {
@@ -141,6 +146,23 @@ export async function claimDelivery(tx: DbClient, delivery: DeliveryRecord): Pro
        )
   `
   return rowCount > 0
+}
+
+/**
+ * Deliveries in the order of the totals they count in. A transaction that
+ * settles several takes them in this order: each settling holds its
+ * campaign's totals until the end, and two transactions that take the same
+ * ones in a different order would wait for each other.
+ */
+export async function inTotalsOrder(tx: DbClient, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return []
+  const params = sqlParameters(tx)
+  const { rows } = await tx.unsafe<{ id: string }>(
+    `select id from mail_deliveries where id in (${ids.map((id) => params.add(id)).join(', ')})
+      order by coalesce(broadcast_id, automation_id), coalesce(step_id, ''), id`,
+    params.values,
+  )
+  return rows.map((row) => row.id)
 }
 
 /** What became of a delivery. One that was already sent stays sent. */
@@ -219,7 +241,7 @@ export async function returnDelivery(db: DbClient, mail: { id: string; outboxId:
   })
 }
 
-/** What came back about a broadcast's emails, of those sent since `since`. */
+/** What came back about a broadcast's emails, of those sent since `since`. Reads them all: ask only when something did come back. */
 export async function countReturns(db: DbClient, broadcastId: string, since: string): Promise<{ sent: number; bounced: number; complained: number }> {
   const { rows } = await db<{ sent: number; bounced: number; complained: number }>`
     select count(*) as sent, count(bounced_at) as bounced, count(complained_at) as complained
@@ -245,35 +267,43 @@ export const NO_STATS: CampaignStats = {
   recipients: 0, waiting: 0, sent: 0, failed: 0, skipped: 0, clicked: 0, bounced: 0, complained: 0, unsubscribed: 0, problems: 0,
 }
 
-/** Totals per broadcast, automation, or step of one automation. */
-export async function campaignStats(
-  db: DbClient,
-  by: 'broadcast_id' | 'automation_id' | 'step_id',
-  only?: Owner,
-): Promise<Map<string, CampaignStats>> {
+type TotalsRow = { campaign_id: string; step_id: string } & Record<keyof CampaignStats, string | number>
+
+const toStats = (row: TotalsRow): CampaignStats => ({
+  recipients: Number(row.recipients), waiting: Number(row.waiting), sent: Number(row.sent), failed: Number(row.failed),
+  skipped: Number(row.skipped), clicked: Number(row.clicked), bounced: Number(row.bounced),
+  complained: Number(row.complained), unsubscribed: Number(row.unsubscribed), problems: Number(row.problems),
+})
+
+const TOTALS = Object.keys(NO_STATS).map((name) => `sum(${name}) as ${name}`).join(', ')
+
+/**
+ * Totals of every campaign, by its id. They come from `mail_delivery_totals`,
+ * which triggers keep in step with `mail_deliveries`, so they cost the same
+ * however much was ever sent.
+ */
+export async function listCampaignStats(db: DbClient): Promise<Map<string, CampaignStats>> {
+  const { rows } = await db.unsafe<TotalsRow>(`select campaign_id, ${TOTALS} from mail_delivery_totals group by campaign_id`)
+  return new Map(rows.map((row) => [row.campaign_id, toStats(row)]))
+}
+
+/** Totals of one campaign per step. A broadcast has one, named `''`. */
+export async function campaignStepStats(db: DbClient, campaignId: string): Promise<Map<string, CampaignStats>> {
   const params = sqlParameters(db)
-  const where = only ? `${only.column} = ${params.add(only.id)}` : `${by} is not null`
-  const count = (condition: string) => `sum(case when ${condition} then 1 else 0 end)`
-  const { rows } = await db.unsafe<Record<string, string | number>>(
-    `select ${by} as owner, count(*) as recipients,
-            ${count(`status in ('pending', 'queued')`)} as waiting, ${count(`status = 'sent'`)} as sent,
-            ${count(`status = 'failed'`)} as failed, ${count(`status = 'skipped'`)} as skipped,
-            ${count('clicked_at is not null')} as clicked, ${count('bounced_at is not null')} as bounced,
-            ${count('complained_at is not null')} as complained, ${count('unsubscribed_at is not null')} as unsubscribed,
-            ${count(DELIVERY_FILTERS.problems)} as problems
-       from mail_deliveries where ${where} group by ${by}`,
+  const { rows } = await db.unsafe<TotalsRow>(
+    `select step_id, ${TOTALS} from mail_delivery_totals where campaign_id = ${params.add(campaignId)} group by step_id`,
     params.values,
   )
-  return new Map(
-    rows.map((row) => [
-      String(row.owner),
-      {
-        recipients: Number(row.recipients), waiting: Number(row.waiting), sent: Number(row.sent), failed: Number(row.failed),
-        skipped: Number(row.skipped), clicked: Number(row.clicked), bounced: Number(row.bounced),
-        complained: Number(row.complained), unsubscribed: Number(row.unsubscribed), problems: Number(row.problems),
-      },
-    ]),
-  )
+  return new Map(rows.map((row) => [row.step_id, toStats(row)]))
+}
+
+export async function broadcastStats(db: DbClient, id: string): Promise<CampaignStats> {
+  return (await campaignStepStats(db, id)).get('') ?? NO_STATS
+}
+
+/** A deleted campaign has no totals either. */
+export async function forgetCampaignStats(tx: DbClient, campaignId: string): Promise<void> {
+  await tx`delete from mail_delivery_totals where campaign_id = ${campaignId}`
 }
 
 // ─── What the recipient did ────────────────────────────────────────────────
@@ -347,7 +377,6 @@ export async function broadcastReport(
 ): Promise<Omit<BroadcastReport, 'providerReports'>> {
   const params = sqlParameters(db)
   const where = `broadcast_id = ${params.add(broadcastId)} and ${DELIVERY_FILTERS[filter]}`
-  const { rows: total } = await db.unsafe<{ total: number }>(`select count(*) as total from mail_deliveries where ${where}`, params.values)
   const { rows } = await db.unsafe<ReportRow>(
     `select id, broadcast_id, automation_id, step_id, member_id, status, reason, tier, send_at, sent_at,
             clicked_at, bounced_at, complained_at, unsubscribed_at
@@ -385,7 +414,7 @@ export async function broadcastReport(
   )
   return {
     deliveries,
-    matching: Number(total[0]?.total ?? 0),
+    matching: (await broadcastStats(db, broadcastId))[filter === 'all' ? 'recipients' : filter],
     links: links.map((link) => ({ url: link.url, members: Number(link.members) })),
     hours: hours.map((row) => ({ at: `${row.hour}:00:00.000Z`, sent: Number(row.sent), planned: Number(row.planned) })),
   }

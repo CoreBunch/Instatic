@@ -4,11 +4,11 @@ import { DEFAULT_CAMPAIGN_SETTINGS, mailStarters, parseMailDesign, type Automati
 import { createCapabilityTestHarness, readJson, type CapabilityTestHarness } from '../helpers/capabilityHarness'
 import { publishMemberPages } from '../helpers/memberPages'
 import { createMailConnector } from '../../../server/mail/connectors'
-import { saveMailDefaults } from '../../../server/mail/defaults'
-import { __resetMailQueuePauseForTesting, drainMailQueue } from '../../../server/mail/delivery'
+import { getMailDefaults, saveMailDefaults } from '../../../server/mail/defaults'
+import { __resetMailQueuePauseForTesting, drainMailQueue, setCampaignRefill } from '../../../server/mail/delivery'
 import { getAutomation, saveAutomation } from '../../../server/mail/campaigns/automations'
 import { campaignHistory } from '../../../server/mail/campaigns/history'
-import { campaignRetryAt } from '../../../server/mail/campaigns/compose'
+import { campaignContext, campaignRetryAt, prepareCampaignMail } from '../../../server/mail/campaigns/compose'
 import { readProviderEvents } from '../../../server/mail/campaigns/providerEvents'
 import { runCampaigns } from '../../../server/mail/campaigns/scheduler'
 import { saveCampaignSettings } from '../../../server/mail/campaigns/settings'
@@ -51,7 +51,40 @@ describe('broadcasts and automations', () => {
     now = Date.now() + 60_000
     __resetMailQueuePauseForTesting()
   })
-  afterEach(() => h.cleanup())
+  // Whatever a test did to its emails, the totals kept by the triggers match them.
+  afterEach(async () => {
+    try {
+      await expectTotalsToMatch()
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  async function expectTotalsToMatch(): Promise<void> {
+    const iso = (value: CmsJson) => (value === null ? null : new Date(value).toISOString())
+    const totals: Record<string, number[]> = {}
+    const hours: Record<string, number[]> = {}
+    const add = (into: Record<string, number[]>, key: string, flags: boolean[]) => {
+      into[key] = flags.map((flag, at) => (into[key]?.[at] ?? 0) + Number(flag))
+    }
+    for (const row of (await h.db<CmsJson>`select * from mail_deliveries`).rows) {
+      const back = row.bounced_at !== null || row.complained_at !== null
+      add(totals, `${row.broadcast_id ?? row.automation_id}/${row.step_id ?? ''}`, [
+        true, ['pending', 'queued'].includes(row.status), row.status === 'sent', row.status === 'failed', row.status === 'skipped',
+        row.clicked_at !== null, row.bounced_at !== null, row.complained_at !== null, row.unsubscribed_at !== null,
+        ['failed', 'skipped'].includes(row.status) || back,
+      ])
+      if (row.status === 'sent') {
+        add(hours, `${iso(row.sent_at)!.slice(0, 13)}/${iso(row.clicked_at)?.slice(0, 13) ?? ''}`, [row.broadcast_id !== null, row.broadcast_id === null])
+      }
+    }
+    const kept = (rows: CmsJson[], key: (row: CmsJson) => string, names: string[]) =>
+      Object.fromEntries(rows.map((row) => [key(row), names.map((name) => Number(row[name]))]).filter(([, values]) => (values as number[]).some(Boolean)))
+    expect(kept((await h.db`select * from mail_delivery_totals`).rows, (row) => `${row.campaign_id}/${row.step_id}`, [
+      'recipients', 'waiting', 'sent', 'failed', 'skipped', 'clicked', 'bounced', 'complained', 'unsubscribed', 'problems',
+    ])).toEqual(totals)
+    expect(kept((await h.db`select * from mail_delivery_hours`).rows, (row) => `${row.sent_hour}/${row.clicked_hour}`, ['broadcasts', 'automations'])).toEqual(hours)
+  }
 
   async function member(name: string, consent: 'subscribed' | 'unsubscribed' | null = 'subscribed'): Promise<string> {
     const created = await createMember(h.db, { email: `${name.toLowerCase()}@example.com`, passwordHash: null, profile: { name }, verified: true })
@@ -227,6 +260,63 @@ describe('broadcasts and automations', () => {
     expect(count).toMatchObject({ eligible: 0, excluded: [{ reason: 'suppressed', count: 1 }] })
   })
 
+  it('keeps a bounce that is reported before the email is on record', async () => {
+    await member('Ada')
+    const broadcast = await draft()
+    await api('POST', `broadcasts/${broadcast.id}/schedule`, { revision: 1 }, 200)
+    const event = JSON.stringify({ type: 'email.bounced', data: { email_id: 'provider-ada@example.com', bounce: { type: 'Permanent' } } })
+    expect((await pub('POST', providerEventsPath(connectorId), event)).status).toBe(200)
+    expect((await pub('POST', providerEventsPath(connectorId), event)).status).toBe(200)
+    await turn()
+    expect((await api('GET', `broadcasts/${broadcast.id}`)).broadcast.stats).toMatchObject({ sent: 1, bounced: 1 })
+    expect(await eligible()).toBe(0)
+    expect((await h.db`select what from mail_provider_reports`).rows).toEqual([])
+  })
+
+  it('sends a broadcast its owner timed while emails held for the morning fill the queue', async () => {
+    await member('Ada')
+    const later = new Date(now + 8 * 60 * 60 * 1000).toISOString()
+    for (let at = 0; at < 310; at += 1) {
+      await h.db`
+        insert into mail_queue (id, outbox_id, kind, to_address, source, lane, payload_ciphertext, payload_iv, attempts, next_attempt_at, deliver_before)
+        values (${`q${at}`}, ${`o${at}`}, 'broadcast', 'x@example.com', 'campaign', 2, ${new Uint8Array([1])}, ${new Uint8Array([1])}, 0, ${later}, ${new Date(now + DAY).toISOString()})
+      `
+    }
+    await send()
+    await turn()
+    expect(sent.map((mail) => mail.to)).toEqual(['ada@example.com'])
+  })
+
+  it('notices at once that a broadcast was stopped, whatever a run remembers', async () => {
+    await member('Ada')
+    await member('Bob')
+    const id = await send()
+    await run()
+    const context = campaignContext(h.db)
+    const { rows } = await h.db<{ id: string }>`select id from mail_deliveries order by id`
+    const defaults = await getMailDefaults(h.db)
+    expect(await prepareCampaignMail(h.db, rows[0]!.id, defaults, context)).toHaveProperty('mail')
+    await h.db`update mail_broadcasts set status = 'cancelled' where id = ${id}`
+    expect(await prepareCampaignMail(h.db, rows[1]!.id, defaults, context)).toEqual({ skip: 'the broadcast was stopped' })
+  })
+
+  it('asks for more campaign email as the queue empties, and for none when nothing left', async () => {
+    for (let at = 0; at < 120; at += 1) await member(`M${at}`)
+    let asked = 0
+    setCampaignRefill(() => { asked += 1 })
+    try {
+      const broadcast = await draft()
+      await api('POST', `broadcasts/${broadcast.id}/schedule`, { revision: 1 }, 200)
+      await turn()
+      // After a hundred, and when the queue had nothing left.
+      expect([sent.length, asked]).toEqual([120, 2])
+      await turn()
+      expect(asked).toBe(2)
+    } finally {
+      setCampaignRefill(null)
+    }
+  })
+
   it('walks a new member through an automation, once, and lets them out on a tag', async () => {
     const automation: AutomationCreate = {
       name: 'Welcome',
@@ -287,7 +377,7 @@ describe('broadcasts and automations', () => {
   it('goes on while many emails wait for another try', async () => {
     await member('Ada')
     const later = new Date(now + DAY).toISOString()
-    for (let at = 0; at < 160; at += 1) {
+    for (let at = 0; at < 310; at += 1) {
       await h.db`
         insert into mail_queue (id, outbox_id, kind, to_address, source, lane, payload_ciphertext, payload_iv, attempts, next_attempt_at, deliver_before)
         values (${`q${at}`}, ${`o${at}`}, 'broadcast', 'x@example.com', 'campaign', 2, ${new Uint8Array([1])}, ${new Uint8Array([1])}, 3, ${later}, ${later})
@@ -299,18 +389,18 @@ describe('broadcasts and automations', () => {
   })
 
   it('pauses when too many addresses bounce, and once told to go on it does', async () => {
-    for (let at = 0; at < 160; at += 1) await member(`M${at}`)
+    for (let at = 0; at < 310; at += 1) await member(`M${at}`)
     const id = await send()
     await run()
     await drainMailQueue(h.db, { now: () => Date.now() + 1000, paceMs: 0, carrier: async (_c, _s, mail) => `provider-${mail.to}` })
     await h.db`update mail_deliveries set bounced_at = ${new Date().toISOString()} where status = 'sent'`
     await run()
-    expect(await read(id)).toMatchObject({ status: 'paused', stats: { sent: 150, waiting: 10 } })
-    expect((await read(id)).lastError).toContain('150 of 150 addresses bounced')
+    expect(await read(id)).toMatchObject({ status: 'paused', stats: { sent: 300, waiting: 10 } })
+    expect((await read(id)).lastError).toContain('300 of 300 addresses bounced')
     await Bun.sleep(5)
     await api('POST', `broadcasts/${id}/resume`, undefined, 200)
     await turn()
-    expect(await read(id)).toMatchObject({ status: 'sent', stats: { sent: 160 } })
+    expect(await read(id)).toMatchObject({ status: 'sent', stats: { sent: 310 } })
   })
 
   it('puts an email in the queue back when its broadcast was paused under it', async () => {

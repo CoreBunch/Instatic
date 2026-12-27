@@ -130,6 +130,24 @@ export const MailConnectorSecretInputSchema = Type.Object(
   { additionalProperties: false },
 )
 
+/** How many emails a second a connector may be asked to send. */
+export const MAIL_SPEED_LIMITS = { min: 1, max: 100 } as const
+
+/**
+ * The speed a connector starts with: a little under what a new account at
+ * that provider is allowed, or a careful ten where the provider names no number.
+ */
+export const DEFAULT_MAIL_SPEED: Readonly<Record<MailConnectorKind, number>> = {
+  smtp: 10, ses: 10, resend: 8, postmark: 10, mailgun: 10, brevo: 50,
+}
+
+const EmailsPerSecondSchema = Type.Integer({ minimum: MAIL_SPEED_LIMITS.min, maximum: MAIL_SPEED_LIMITS.max })
+
+export const MailConnectorSpeedInputSchema = Type.Object(
+  { emailsPerSecond: EmailsPerSecondSchema },
+  { additionalProperties: false },
+)
+
 const ConnectorCommon = {
   id: Type.String(),
   label: Type.String(),
@@ -141,6 +159,8 @@ const ConnectorCommon = {
   lastError: Type.Union([Type.String(), Type.Null()]),
   /** True while queued email is held because this connector refuses the account (see `lastError`). */
   deliveryPaused: Type.Boolean(),
+  /** The most emails a second this server hands to it. */
+  emailsPerSecond: EmailsPerSecondSchema,
   createdAt: Type.String(),
 }
 

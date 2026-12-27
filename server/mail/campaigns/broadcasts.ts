@@ -24,7 +24,7 @@ import { isoDate, isoDateOrNull, nowIso } from '@core/utils/isoDate'
 import type { DbClient } from '../../db/client'
 import { isJsonColumnReadable, readJsonColumn } from '../../db/jsonColumn'
 import { readStoredContent } from './content'
-import { campaignStats, NO_STATS, recallDeliveries, skipPendingDeliveries } from './deliveries'
+import { broadcastStats, forgetCampaignStats, listCampaignStats, NO_STATS, recallDeliveries, skipPendingDeliveries } from './deliveries'
 
 interface BroadcastRow {
   id: string
@@ -78,14 +78,14 @@ function toBroadcast(row: BroadcastRow): StoredBroadcast {
 
 export async function listBroadcasts(db: DbClient): Promise<BroadcastSummary[]> {
   const { rows } = await db.unsafe<BroadcastRow>(`select ${COLUMNS} from mail_broadcasts order by updated_at desc, id`)
-  const stats = await campaignStats(db, 'broadcast_id')
+  const stats = await listCampaignStats(db)
   return rows.map((row) => {
     const { content: _content, audience: _audience, revision: _revision, unreadable: _unreadable, ...summary } = toBroadcast(row)
     return { ...summary, stats: stats.get(row.id) ?? NO_STATS }
   })
 }
 
-/** A broadcast without its totals, which take a while to add up on a long list. */
+/** A broadcast without its totals. */
 export async function readBroadcast(db: DbClient, id: string): Promise<StoredBroadcast | null> {
   const { rows } = await db.unsafe<BroadcastRow>(
     `select ${COLUMNS} from mail_broadcasts where id = ${db.dialect === 'postgres' ? '$1' : '?'}`,
@@ -97,8 +97,7 @@ export async function readBroadcast(db: DbClient, id: string): Promise<StoredBro
 export async function getBroadcast(db: DbClient, id: string): Promise<(StoredBroadcast & { stats: Broadcast['stats'] }) | null> {
   const broadcast = await readBroadcast(db, id)
   if (!broadcast) return null
-  const stats = await campaignStats(db, 'broadcast_id', { column: 'broadcast_id', id })
-  return { ...broadcast, stats: stats.get(id) ?? NO_STATS }
+  return { ...broadcast, stats: await broadcastStats(db, id) }
 }
 
 export async function createBroadcast(
@@ -211,7 +210,9 @@ export async function broadcastUsedBy(db: DbClient, id: string): Promise<string 
 export async function deleteBroadcast(db: DbClient, id: string): Promise<boolean> {
   return db.transaction(async (tx) => {
     const { rowCount } = await tx`delete from mail_broadcasts where id = ${id} and status in ('draft', 'sent', 'cancelled')`
-    if (rowCount > 0) await tx`delete from mail_links where owner_key = ${id}`
-    return rowCount > 0
+    if (rowCount === 0) return false
+    await tx`delete from mail_links where owner_key = ${id}`
+    await forgetCampaignStats(tx, id)
+    return true
   })
 }

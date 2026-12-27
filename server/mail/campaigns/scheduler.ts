@@ -5,7 +5,8 @@
  *   1. starts the broadcasts whose time has come,
  *   2. works out who they go to and when each email leaves,
  *   3. moves members through the automations,
- *   4. hands what is due to the mail queue, a little at a time,
+ *   4. hands what is due to the mail queue, a little at a time (and again
+ *      whenever the queue has room),
  *   5. pauses a broadcast that bounces or is reported too much, and closes
  *      the ones that are done.
  *
@@ -14,21 +15,22 @@
  * queue, not this file, does the sending, with its retries and its pause for
  * a broken connector.
  */
-import { CAMPAIGN_BLOCKER_SENTENCES, type MailDefaults } from '@core/mail'
+import { CAMPAIGN_BLOCKER_SENTENCES, type CampaignSettings, type MailDefaults } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { isoDate, nowIso } from '@core/utils/isoDate'
 import type { DbClient } from '../../db/client'
 import { listAudience } from '../../members/audience'
 import { pruneMemberActivity } from '../../members/activityHours'
-import { CAMPAIGN_MAIL_SOURCE, recordMail } from '../activity'
+import { CAMPAIGN_MAIL_SOURCE, pruneMailLog, recordMail } from '../activity'
 import { getMailDefaults } from '../defaults'
-import { MAIL_DELIVERY_WINDOW_MS, wakeMailQueue } from '../delivery'
+import { MAIL_DELIVERY_WINDOW_MS, setCampaignRefill, wakeMailQueue } from '../delivery'
 import { encryptQueuedVariables, enqueueMail } from '../queue'
 import { captureAllowed, readyToSend } from '../send'
 import { pauseAutomation, runAutomations } from './automations'
 import { pauseBroadcast, readBroadcast, UNREADABLE_BROADCAST } from './broadcasts'
-import { prepareCampaignMail, sourceReader, type ReadSource } from './compose'
+import { campaignContext, prepareCampaignMail, type CampaignContext } from './compose'
 import {
+  broadcastStats,
   claimDelivery,
   countReturns,
   hasUnfinishedDeliveries,
@@ -39,6 +41,7 @@ import {
   type DeliveryRecord,
 } from './deliveries'
 import { letOthersRun } from './letOthersRun'
+import { applyHeldReports, pruneHeldReports } from './reports'
 import { createTimingPlanner, type TimingPlanner } from './planner'
 import { campaignBlockers, campaignLinkOrigin, getCampaignSettings, quietHoursOf } from './settings'
 import { isQuiet } from './smartTiming'
@@ -48,10 +51,14 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** Working out each member's own hour takes longer, and nothing else runs meanwhile. */
 const SMART_AUDIENCE_PAGE = 100
 const AUDIENCE_PAGE = 500
-/** Campaign emails in the mail queue at once: what it sends in one tick. A short line is one that can be paused. */
-const QUEUE_AHEAD = 150
-/** Emails waiting for another try before nothing new is added: by then the trouble is not with single addresses. */
-const RETRYING_AT_MOST = 2000
+/**
+ * Campaign emails in the mail queue at once. The queue asks for more as they
+ * leave (`setCampaignRefill`), so this is a few seconds' worth, not a limit
+ * on the speed. A short line is one that can be paused.
+ */
+const QUEUE_AHEAD = 300
+/** Emails waiting for a later moment before nothing new is added: by then the trouble is not with single addresses. */
+const WAITING_AT_MOST = 2000
 
 /** From this many sent on, a broadcast is judged by what comes back. */
 const JUDGE_FROM = 100
@@ -121,18 +128,20 @@ async function pauseBlockedBroadcasts(db: DbClient): Promise<boolean> {
   return true
 }
 
-/** How many more campaign emails the queue takes. Those waiting for another try are counted apart, so that they do not hold up the rest. */
-async function roomInQueue(db: DbClient): Promise<number> {
-  const { rows } = await db<{ fresh: number; retrying: number }>`
-    select count(case when attempts = 0 then 1 end) as fresh, count(case when attempts > 0 then 1 end) as retrying
+/** How many more campaign emails the queue takes. Those waiting for another try, or for the quiet hours to end, are counted apart, so that they do not hold up the rest. */
+async function roomInQueue(db: DbClient, now: number): Promise<number> {
+  const due = new Date(Math.max(now, Date.now())).toISOString()
+  const { rows } = await db<{ fresh: number; later: number }>`
+    select count(case when attempts = 0 and next_attempt_at <= ${due} then 1 end) as fresh,
+           count(case when attempts > 0 or next_attempt_at > ${due} then 1 end) as later
       from mail_queue where source = ${CAMPAIGN_MAIL_SOURCE}
   `
-  return Math.min(QUEUE_AHEAD - Number(rows[0]?.fresh ?? 0), RETRYING_AT_MOST - Number(rows[0]?.retrying ?? 0))
+  return Math.min(QUEUE_AHEAD - Number(rows[0]?.fresh ?? 0), WAITING_AT_MOST - Number(rows[0]?.later ?? 0))
 }
 
 /** Hand one due delivery to the mail queue, or settle it when its member does not get it. */
-async function feedDelivery(db: DbClient, delivery: DeliveryRecord, readSource: ReadSource, defaults: MailDefaults, ready: boolean, now: number): Promise<void> {
-  const prepared = await prepareCampaignMail(db, delivery.id, defaults, readSource)
+async function feedDelivery(db: DbClient, delivery: DeliveryRecord, context: CampaignContext, defaults: MailDefaults, ready: boolean, now: number): Promise<void> {
+  const prepared = await prepareCampaignMail(db, delivery.id, defaults, context)
   if ('skip' in prepared) return settleDelivery(db, delivery.id, { status: 'skipped', reason: prepared.skip })
   if ('wait' in prepared) {
     if (prepared.why === null) return
@@ -141,7 +150,7 @@ async function feedDelivery(db: DbClient, delivery: DeliveryRecord, readSource: 
     return
   }
   const { kind, to, subject, text } = prepared.mail
-  const log = { kind, to, subject, source: CAMPAIGN_MAIL_SOURCE, sourceLabel: (await readSource(delivery))?.name }
+  const log = { kind, to, subject, source: CAMPAIGN_MAIL_SOURCE, sourceLabel: (await context.source(delivery))?.name }
   if (!ready) {
     // A development server without a connector: the email goes to the activity log, with its text, instead of out.
     if (!(await claimDelivery(db, delivery))) return
@@ -166,19 +175,37 @@ async function feedQueue(db: DbClient, now: number, waiting: { marketing: boolea
   const defaults = await getMailDefaults(db)
   const ready = readyToSend(defaults)
   if (!ready && !captureAllowed(env)) return
-  const room = await roomInQueue(db)
+  const room = await roomInQueue(db, now)
   if (room <= 0) return
-  const readSource = sourceReader(db)
-  for (const delivery of await listDueDeliveries(db, now, room, waiting)) {
+  const due = await listDueDeliveries(db, now, room, waiting)
+  if (due.length === 0) return
+  const context = campaignContext(db)
+  for (const delivery of due) {
+    if (stopping) break
     try {
-      await feedDelivery(db, delivery, readSource, defaults, ready, now)
+      await feedDelivery(db, delivery, context, defaults, ready, now)
     } catch (err) {
       // It keeps its place and is tried again; the ones after it go on.
       console.error(`[mail] campaign email ${delivery.id} could not be queued:`, getErrorMessage(err, 'unknown error'))
     }
     await letOthersRun()
   }
+  await pruneMailLog(db, CAMPAIGN_MAIL_SOURCE)
   if (ready) wakeMailQueue()
+}
+
+/** The queue is being filled at this moment. */
+let feeding: Promise<void> | null = null
+
+/** Fill the mail queue up with what is due. Asked while it is being filled, there is nothing to add. */
+function feedCampaigns(db: DbClient, now: number, settings: CampaignSettings, env: Record<string, string | undefined>): Promise<void> {
+  feeding ??= (async () => {
+    const waiting = { marketing: await pauseBlockedBroadcasts(db), quiet: isQuiet(now, quietHoursOf(settings)) }
+    await feedQueue(db, now, waiting, env)
+  })().finally(() => {
+    feeding = null
+  })
+  return feeding
 }
 
 /** Close the broadcasts that are done, and pause one that too many addresses refuse or report. */
@@ -187,10 +214,12 @@ async function closeBroadcasts(db: DbClient): Promise<void> {
     select id, resumed_at from mail_broadcasts where status = 'sending' and prepared_at is not null
   `
   for (const { id, resumed_at } of rows) {
-    if (!(await hasUnfinishedDeliveries(db, id))) {
+    const stats = await broadcastStats(db, id)
+    if (stats.waiting === 0 && !(await hasUnfinishedDeliveries(db, id))) {
       await db`update mail_broadcasts set status = 'sent', finished_at = ${nowIso()}, updated_at = ${nowIso()} where id = ${id} and status = 'sending'`
       continue
     }
+    if (stats.bounced + stats.complained === 0) continue
     const { sent, bounced, complained } = await countReturns(db, id, isoDate(resumed_at ?? new Date(0)))
     if (sent < JUDGE_FROM) continue
     if (bounced / sent > MAX_BOUNCED) {
@@ -220,11 +249,13 @@ export async function runCampaigns(db: DbClient, now: number = Date.now(), env: 
     }
   }
   await runAutomations(db, settings, planner, now)
-  await feedQueue(db, now, { marketing: await pauseBlockedBroadcasts(db), quiet: isQuiet(now, quietHoursOf(settings)) }, env)
+  await feedCampaigns(db, now, settings, env)
+  await applyHeldReports(db)
   await closeBroadcasts(db)
   if (now - prunedAt > DAY_MS) {
     prunedAt = now
     await pruneMemberActivity(db, now)
+    await pruneHeldReports(db, now)
   }
 }
 
@@ -242,9 +273,19 @@ function tick(): void {
     })
 }
 
+/** The mail queue has room again: hand it the next emails without waiting for the clock. */
+function refill(): void {
+  const db = boundDb
+  if (!db || feeding) return
+  void getCampaignSettings(db)
+    .then((settings) => feedCampaigns(db, Date.now(), settings, process.env))
+    .catch((err: unknown) => console.error('[mail] campaign email could not be queued:', getErrorMessage(err, 'unknown error')))
+}
+
 export function startCampaigns(db: DbClient): void {
   stopping = false
   boundDb = db
+  setCampaignRefill(refill)
   timer ??= setInterval(tick, TICK_INTERVAL_MS)
   tick()
 }
@@ -266,5 +307,7 @@ export async function stopCampaigns(): Promise<void> {
   wakeTimers.clear()
   boundDb = null
   stopping = true
+  setCampaignRefill(null)
   await running
+  await feeding
 }

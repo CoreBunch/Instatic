@@ -96,6 +96,24 @@ export function isPluginMailSource(source: string): boolean {
 /** The `kind` of a campaign's emails in the log. They have no template in the catalogue. */
 export const CAMPAIGN_MAIL_KINDS = { broadcast: 'campaign.broadcast', automation: 'campaign.automation' } as const
 
+/**
+ * Drop what is beyond the newest `RETENTION` emails of `source`. Called with
+ * every email but a campaign's, which are written many at a time and pruned
+ * once after them.
+ */
+export async function pruneMailLog(db: DbClient, source: string): Promise<void> {
+  const { rows } = await db<{ id: string; created_at: Date | string }>`
+    select id, created_at from mail_outbox where source = ${source} order by created_at desc, id desc limit 1 offset ${RETENTION - 1}
+  `
+  const oldest = rows[0]
+  if (!oldest) return
+  const at = isoDate(oldest.created_at)
+  await db`
+    delete from mail_outbox
+     where source = ${source} and status <> 'queued' and (created_at < ${at} or (created_at = ${at} and id < ${oldest.id}))
+  `
+}
+
 /** Write one row and return its id, so a queued email can be settled later. */
 export async function recordMail(db: DbClient, input: RecordMailInput): Promise<string> {
   const now = Date.now()
@@ -115,13 +133,7 @@ export async function recordMail(db: DbClient, input: RecordMailInput): Promise<
       ${source}, ${input.sourceLabel ?? null}, ${attempts}, ${input.status === 'queued' ? at : null}, ${at}
     )
   `
-  await db`
-    delete from mail_outbox
-     where source = ${source} and status <> 'queued'
-       and id not in (
-         select id from mail_outbox where source = ${source} order by created_at desc, id desc limit ${RETENTION}
-       )
-  `
+  if (source !== CAMPAIGN_MAIL_SOURCE) await pruneMailLog(db, source)
   return id
 }
 

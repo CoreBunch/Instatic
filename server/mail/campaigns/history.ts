@@ -3,15 +3,14 @@
  * what the charts above the lists of broadcasts and automations draw.
  *
  * Emails and clicks count the same emails, those sent in these days, so the
- * two can be divided. A click is on the day it was made.
+ * two can be divided. A click is on the day it was made. The emails were
+ * counted per hour as they left (`mail_delivery_hours`, kept by triggers).
  */
 import { CAMPAIGN_HISTORY_DAYS, type CampaignHistory, type CampaignHistoryDay } from '@core/mail'
 import type { DbClient } from '../../db/client'
 import { sqlParameters } from '../../members/sqlParameters'
 
 const DAY = 24 * 60 * 60 * 1000
-/** An email leaves later than planned when its broadcast was paused. This far back the planned time is searched, by index. */
-const LATE = 45 * DAY
 
 type Counts = Omit<CampaignHistoryDay, 'date'>
 const NONE: Counts = { subscribed: 0, broadcastsSent: 0, broadcastsClicked: 0, automationsSent: 0, automationsClicked: 0, automationsStarted: 0 }
@@ -35,18 +34,16 @@ export async function campaignHistory(db: DbClient, timeZone: string, now: numbe
   }
   const hourOf = (column: string) => (db.dialect === 'postgres' ? `to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24')` : `substr(${column}, 1, 13)`)
 
-  const emailParams = sqlParameters(db)
-  const { rows: emails } = await db.unsafe<{ broadcast: number; sent_hour: string; clicked_hour: string | null; count: number }>(
-    `select case when broadcast_id is null then 0 else 1 end as broadcast, ${hourOf('sent_at')} as sent_hour, ${hourOf('clicked_at')} as clicked_hour, count(*) as count
-       from mail_deliveries where status = 'sent' and send_at >= ${emailParams.add(new Date(sinceAt - LATE).toISOString())} and sent_at >= ${emailParams.add(since)}
-      group by 1, 2, 3`,
-    emailParams.values,
-  )
+  const { rows: emails } = await db<{ sent_hour: string; clicked_hour: string; broadcasts: number; automations: number }>`
+    select sent_hour, clicked_hour, broadcasts, automations from mail_delivery_hours where sent_hour >= ${since.slice(0, 13)}
+  `
   for (const row of emails) {
     if (dayOf(Date.parse(`${row.sent_hour}:00:00.000Z`)) < firstDay) continue
-    const broadcast = Number(row.broadcast) === 1
-    add(row.sent_hour, broadcast ? 'broadcastsSent' : 'automationsSent', Number(row.count))
-    if (row.clicked_hour) add(row.clicked_hour, broadcast ? 'broadcastsClicked' : 'automationsClicked', Number(row.count))
+    add(row.sent_hour, 'broadcastsSent', Number(row.broadcasts))
+    add(row.sent_hour, 'automationsSent', Number(row.automations))
+    if (row.clicked_hour === '') continue
+    add(row.clicked_hour, 'broadcastsClicked', Number(row.broadcasts))
+    add(row.clicked_hour, 'automationsClicked', Number(row.automations))
   }
 
   const answerParams = sqlParameters(db)

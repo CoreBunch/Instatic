@@ -30,7 +30,8 @@ import { handleCmsRequest } from '../../../server/handlers/cms'
 import { listMailActivity, recordMail } from '../../../server/mail/activity'
 import { createMailConnector } from '../../../server/mail/connectors'
 import { saveMailDefaults } from '../../../server/mail/defaults'
-import { __resetMailQueuePauseForTesting, drainMailQueue, queueTemplateMail } from '../../../server/mail/delivery'
+import { queueTemplateMail } from '../../../server/mail/accept'
+import { __resetMailQueuePauseForTesting, drainMailQueue } from '../../../server/mail/delivery'
 import { MAIL_BACKLOG_LIMIT, MAIL_EXTERNAL_HOURLY_LIMIT, MailLimitError } from '../../../server/mail/limits'
 import type { MailCarrier } from '../../../server/mail/send'
 import { listUnusableTemplateEdits } from '../../../server/mail/templates'
@@ -1280,7 +1281,8 @@ describe('email for plugins', () => {
       }
       const sent: string[] = []
       await drain(async (_c, _s, mail) => { sent.push(mail.subject); return null })
-      expect(sent).toEqual(subjects.map((subject) => `New ticket: ${subject}`))
+      // Several leave side by side, so not always in the order they were queued.
+      expect(sent.sort()).toEqual(subjects.map((subject) => `New ticket: ${subject}`).sort())
       // The site's own values are never touched.
       const rendered = renderMailTemplate(
         { key: `plugin.${PLUGIN_ID}~any`, subject: '{site.name}', body: '{site.name} at {site.url}' },

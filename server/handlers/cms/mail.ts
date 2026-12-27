@@ -5,6 +5,7 @@
  *   POST   /admin/api/cms/mail/connectors               — add a connector (step-up)
  *   DELETE /admin/api/cms/mail/connectors/:id           — remove a connector (step-up)
  *   PUT    /admin/api/cms/mail/connectors/:id/secret    — replace its secret (step-up)
+ *   PUT    /admin/api/cms/mail/connectors/:id/speed     — how many emails a second it is handed
  *   POST   /admin/api/cms/mail/connectors/:id/test      — send a test through it
  *   PUT    /admin/api/cms/mail/defaults                 — default connector and sender (step-up)
  *   GET    /admin/api/cms/mail/templates                — every template, with edits applied
@@ -28,10 +29,12 @@ import { createAuditEvent } from '../../repositories/audit'
 import {
   MailConnectorInputSchema,
   MailConnectorSecretInputSchema,
+  MailConnectorSpeedInputSchema,
   MailDefaultsSchema,
   MailTemplateInputSchema,
   MailTemplateSendingSchema,
   MailTestInputSchema,
+  MAIL_SPEED_LIMITS,
   TEST_MAIL_TEMPLATE_KEY,
   getMailTemplateDefinition,
   MailDesignError,
@@ -52,6 +55,7 @@ import {
   listMailConnectors,
   MailSecretUnreadableError,
   setMailConnectorSecret,
+  setMailConnectorSpeed,
 } from '../../mail/connectors'
 import { wakeMailQueue } from '../../mail/delivery'
 import { setMailTemplateSending } from '../../mail/discard'
@@ -186,6 +190,25 @@ async function handleSetSecret(req: Request, db: DbClient, params: RouteParams):
     targetType: 'mail_connector',
     targetId: params.id,
     metadata: { label: connector.label },
+    ...requestAuditContext(req),
+  })
+  return jsonResponse({ connector })
+}
+
+async function handleSetSpeed(req: Request, db: DbClient, params: RouteParams): Promise<Response> {
+  const user = await gate(req, db, false)
+  if (user instanceof Response) return user
+  const input = await readValidatedBody(req, MailConnectorSpeedInputSchema)
+  if (!input) return badRequest(`Choose between ${MAIL_SPEED_LIMITS.min} and ${MAIL_SPEED_LIMITS.max} emails a second`)
+  if (!(await setMailConnectorSpeed(db, params.id, input.emailsPerSecond))) return notFound('Connector')
+  const connector = await getMailConnector(db, params.id)
+  if (!connector) return notFound('Connector')
+  await createAuditEvent(db, {
+    actorUserId: user.id,
+    action: 'mail.connector.speed',
+    targetType: 'mail_connector',
+    targetId: params.id,
+    metadata: { label: connector.label, emailsPerSecond: input.emailsPerSecond },
     ...requestAuditContext(req),
   })
   return jsonResponse({ connector })
@@ -338,6 +361,7 @@ async function handleActivity(req: Request, db: DbClient): Promise<Response> {
 
 const CONNECTOR = new RegExp(`^${MAIL_PREFIX}/connectors/(?<id>[^/]+)$`)
 const CONNECTOR_SECRET = new RegExp(`^${MAIL_PREFIX}/connectors/(?<id>[^/]+)/secret$`)
+const CONNECTOR_SPEED = new RegExp(`^${MAIL_PREFIX}/connectors/(?<id>[^/]+)/speed$`)
 const CONNECTOR_TEST = new RegExp(`^${MAIL_PREFIX}/connectors/(?<id>[^/]+)/test$`)
 const TEMPLATE = new RegExp(`^${MAIL_PREFIX}/templates/(?<key>[^/]+)$`)
 const TEMPLATE_SENDING = new RegExp(`^${MAIL_PREFIX}/templates/(?<key>[^/]+)/sending$`)
@@ -348,6 +372,7 @@ export const MAIL_ROUTES: Route<[]>[] = [
   { method: 'POST', pattern: `${MAIL_PREFIX}/connectors`, handler: handleCreateConnector },
   { method: 'DELETE', pattern: CONNECTOR, handler: handleDeleteConnector },
   { method: 'PUT', pattern: CONNECTOR_SECRET, handler: handleSetSecret },
+  { method: 'PUT', pattern: CONNECTOR_SPEED, handler: handleSetSpeed },
   { method: 'POST', pattern: CONNECTOR_TEST, handler: handleTestConnector },
   { method: 'PUT', pattern: `${MAIL_PREFIX}/defaults`, handler: handleSaveDefaults },
   { method: 'GET', pattern: `${MAIL_PREFIX}/templates`, handler: handleListTemplates },

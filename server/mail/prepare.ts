@@ -5,7 +5,7 @@ import { getErrorMessage } from '@core/utils/errorMessage'
 import type { DbClient } from '../db/client'
 import { getInstalledPlugin } from '../repositories/plugins'
 import { CORE_MAIL_SOURCE } from './activity'
-import { campaignRetryAt, prepareCampaignMail } from './campaigns/compose'
+import { campaignRetryAt, prepareCampaignMail, type CampaignContext } from './campaigns/compose'
 import type { MailFailureReason } from './outcomes'
 import type { QueuedMail } from './queue'
 import {
@@ -103,8 +103,15 @@ export async function prepareTemplate(
 }
 
 /** Render a broadcast's or an automation's email for its member, who may have changed their mind since. */
-export async function prepareCampaign(db: DbClient, mail: QueuedMail, defaults: MailDefaults, now: number, lastChance: number): Promise<Prepared | Returned | Waiting> {
-  const prepared = mail.reference === null ? { skip: 'gone' } : await prepareCampaignMail(db, mail.reference, defaults)
+export async function prepareCampaign(
+  db: DbClient,
+  mail: QueuedMail,
+  defaults: MailDefaults,
+  context: CampaignContext,
+  now: number,
+  lastChance: number,
+): Promise<Prepared | Returned | Waiting> {
+  const prepared = mail.reference === null ? { skip: 'gone' } : await prepareCampaignMail(db, mail.reference, defaults, context)
   if ('wait' in prepared) return { returnTo: mail.reference! }
   if (!('skip' in prepared)) {
     const waitUntil = await campaignRetryAt(db, mail.reference!, now)

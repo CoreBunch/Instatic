@@ -25,7 +25,7 @@ import {
   sendSiteMail,
   type MailCarrier,
 } from '../../../server/mail/send'
-import { queueTemplateMail } from '../../../server/mail/delivery'
+import { queueTemplateMail } from '../../../server/mail/accept'
 import { signAwsRequest, sendViaSes } from '../../../server/mail/sesDriver'
 import { formatFromHeader, MailDeliveryError, resolveSmtpAddress } from '../../../server/mail/smtpDriver'
 
@@ -535,6 +535,13 @@ describe('site mail', () => {
 
       const audit = await readJson<{ events: Array<{ action: string }> }>(await h.cms('/admin/api/cms/audit', { cookie: owner }))
       expect(audit.events.some((event) => event.action === 'mail.connector.create')).toBe(true)
+
+      const setSpeed = (emailsPerSecond: unknown, id = connector.id) =>
+        h.cms(`/admin/api/cms/mail/connectors/${id}/speed`, { method: 'PUT', cookie: owner, json: { emailsPerSecond } })
+      expect(connector.emailsPerSecond).toBe(10)
+      expect((await readJson<{ connector: MailConnector }>(await setSpeed(25))).connector.emailsPerSecond).toBe(25)
+      for (const bad of [0, 101, 2.5, '5', null]) expect((await setSpeed(bad)).status).toBe(400)
+      expect((await setSpeed(5, 'gone')).status).toBe(404)
 
       const removed = await h.cms(`/admin/api/cms/mail/connectors/${connector.id}`, { method: 'DELETE', cookie: owner })
       const after = (await readJson<{ overview: MailOverview }>(removed)).overview
