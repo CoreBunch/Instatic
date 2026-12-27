@@ -71,7 +71,16 @@
 .issue {
   align-items: flex-start;
   height: auto;
+  padding-block: var(--space-s);
+  line-height: 1.4;
+  text-align: left;
   white-space: normal;
+}
+
+.issue svg {
+  flex: none;
+  /* As tall as a line, so that it sits beside the first one. */
+  height: 1.4em;
 }
 
 .body,

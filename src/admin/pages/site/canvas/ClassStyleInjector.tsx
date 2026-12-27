@@ -117,6 +117,9 @@ export function ClassStyleInjector({ targetDocument, viewport }: ClassStyleInjec
   const usedClassIdSignature = useEditorStore((s) =>
     s.site ? usedStyleRuleIdSignature(s.site, registry) : '',
   )
+  // A class hovered in the picker is on the element for as long as that lasts,
+  // so it needs its CSS even when nothing on the site uses it yet.
+  const hoveredClassId = useEditorStore((s) => s.previewClassAssignment?.classId ?? null)
   const breakpoints = useEditorStore((s) => s.site?.breakpoints ?? EMPTY_BREAKPOINTS)
   const conditions = useEditorStore((s) => s.site?.conditions ?? EMPTY_CONDITIONS)
   const frameworkColors = useEditorStore((s) => s.site?.settings.framework?.colors ?? null)
@@ -129,7 +132,7 @@ export function ClassStyleInjector({ targetDocument, viewport }: ClassStyleInjec
   const selectedNodeId = useEditorStore((s) => s.selectedNodeId)
   const canvasClasses = treeShakeStyleRulesBySignature(
     classes ?? EMPTY_STYLE_RULES,
-    usedClassIdSignature,
+    hoveredClassId === null ? usedClassIdSignature : `${usedClassIdSignature}\0${hoveredClassId}`,
   )
   const backgroundPaths = [
     ...collectSiteStyleBackgroundImagePaths({ styleRules: canvasClasses }),

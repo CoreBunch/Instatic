@@ -217,8 +217,6 @@ function SenderFields({ title, sender, inherited, onChange, children }: {
   children: ReactNode
 }) {
   const id = useId()
-  // Where another sender fills in, everything is, and the heading says so.
-  const optional = !inherited && <span>Optional</span>
   return (
     <div role="group" aria-labelledby={`${id}-title`} className={styles.formGroup}>
       <div className={styles.formHeading}>
@@ -226,7 +224,7 @@ function SenderFields({ title, sender, inherited, onChange, children }: {
         {children}
       </div>
       <div className={ws.providerSetupField}>
-        <label htmlFor={`${id}-name`}>Sender name{optional}</label>
+        <label htmlFor={`${id}-name`}>Sender name</label>
         <div><Input id={`${id}-name`} value={sender.fromName} maxLength={120} onChange={(event) => onChange({ fromName: event.currentTarget.value })} placeholder={inherited?.fromName || 'My Website'} /></div>
       </div>
       <div className={ws.providerSetupField}>
@@ -237,10 +235,9 @@ function SenderFields({ title, sender, inherited, onChange, children }: {
         </div>
       </div>
       <div className={ws.providerSetupField}>
-        <label htmlFor={`${id}-reply`}>Reply-to{optional}</label>
+        <label htmlFor={`${id}-reply`}>Reply-to</label>
         <div>
-          <Input id={`${id}-reply`} type="email" value={sender.replyTo} onChange={(event) => onChange({ replyTo: event.currentTarget.value })} placeholder={inherited?.replyTo || 'support@example.com'} autoComplete="off" />
-          {!inherited && <p>Where replies go, when that is not the sender address.</p>}
+          <Input id={`${id}-reply`} type="email" value={sender.replyTo} onChange={(event) => onChange({ replyTo: event.currentTarget.value })} placeholder={inherited?.replyTo || 'The sender address'} autoComplete="off" />
         </div>
       </div>
     </div>
