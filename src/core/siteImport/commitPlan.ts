@@ -9,14 +9,15 @@
  *
  * Atomicity:
  *   Asset uploads (Step A) are additive — if the process aborts mid-upload,
- *   the already-uploaded assets remain in the media library. They are harmless
- *   (unused orphans) and will be reaped by a future background sweep. Per-asset
+ *   the already-uploaded assets remain in the media library. Per-asset
  *   failures are recorded as warnings and the rest continue — one bad file
  *   never aborts the import. An upload that succeeded but could not be filed
  *   under its folder still counts as uploaded: its URL is rewritten and the
- *   adapter's non-fatal notes join the warnings. The store mutation (Step C)
- *   is a single `adapter.commit` call that the admin side executes as one
- *   history snapshot — Cmd+Z reverts the entire import in one step.
+ *   adapter's non-fatal notes join the warnings. If Step C fails, the thrown
+ *   `ImportCommitFailedError` carries the `sourcePath → media URL` map so a
+ *   retry can pass `reuseUploaded` and skip those files. The store mutation
+ *   (Step C) is a single `adapter.commit` call that the admin side executes as
+ *   one history snapshot — Cmd+Z reverts the entire import in one step.
  *
  * Cancellation:
  *   `options.signal` aborts the run at the next boundary — before each asset
@@ -30,6 +31,7 @@
 
 import { nanoid } from 'nanoid'
 import { isAbortError } from '@core/http'
+import { ImportCommitFailedError } from './errors'
 import type { FontEntry } from '@core/fonts'
 import { applyAssetRewrites } from './applyAssetRewrites'
 import { rewriteInternalLinks } from './linkRewrite'
@@ -58,6 +60,11 @@ export interface CommitImportPlanOptions {
    * stay in the media library — the caller reports them to the user.
    */
   signal?: AbortSignal
+  /**
+   * `sourcePath → media URL` from a previous run of this same plan. Those
+   * files are not uploaded again; their references rewrite to the stored URL.
+   */
+  reuseUploaded?: Readonly<Record<string, string>>
 }
 
 export async function commitImportPlan(
@@ -65,10 +72,15 @@ export async function commitImportPlan(
   adapter: SiteImportAdapter,
   options: CommitImportPlanOptions = {},
 ): Promise<ImportResult> {
-  const { signal } = options
+  const { signal, reuseUploaded } = options
 
   // ── Step A: upload all assets ─────────────────────────────────────────────
-  const { rewriteMap, warnings: uploadWarnings } = await uploadPlanAssets(plan, adapter, signal)
+  const { rewriteMap, warnings: uploadWarnings } = await uploadPlanAssets(
+    plan,
+    adapter,
+    signal,
+    reuseUploaded,
+  )
 
   // ── Step B: rewrite plan URLs + install Google fonts ──────────────────────
   const rewrittenPlan = applyAssetRewrites(plan, rewriteMap)
@@ -110,28 +122,36 @@ export async function commitImportPlan(
   // Cancellation gate: past this point the commit is atomic and runs to the end.
   signal?.throwIfAborted()
 
-  await adapter.commit((tx) => {
-    if (rewrittenPlan.llmsDocument !== undefined) {
-      const warning = tx.importLlmsDocument(rewrittenPlan.llmsDocument)
-      if (warning) commitWarnings.push(warning)
-    }
-    // Merge reusable conditions first so rule contextStyles keys resolve.
-    if ((rewrittenPlan.conditions ?? []).length > 0) {
-      tx.addConditions(rewrittenPlan.conditions)
-    }
-    // Colour tokens before style rules so any framework `--<slug>` they emit
-    // is available to everything that follows.
-    commitColorTokens(tx, rewrittenPlan, tokenConflictByKey, results)
-    commitFonts(tx, rewrittenPlan, installedGoogleFonts, results)
-    // Font tokens after fonts so tokens can bind to a matching imported
-    // family id when the source stack names one.
-    commitFontTokens(tx, rewrittenPlan, tokenConflictByKey, results)
-    // Style rules before pages so pages that auto-create class links can
-    // reference newly-imported rules.
-    commitStyleRules(tx, rewrittenPlan, ruleConflictsByName, results)
-    commitPages(tx, linkedPages, pageConflictsBySource, pageIdBySource, results)
-    commitPageScopedFiles(tx, withSourceHashes(rewrittenPlan, plan), pageIdBySource, results, commitWarnings)
-  })
+  try {
+    await adapter.commit((tx) => {
+      if (rewrittenPlan.llmsDocument !== undefined) {
+        const warning = tx.importLlmsDocument(rewrittenPlan.llmsDocument)
+        if (warning) commitWarnings.push(warning)
+      }
+      // Merge reusable conditions first so rule contextStyles keys resolve.
+      if ((rewrittenPlan.conditions ?? []).length > 0) {
+        tx.addConditions(rewrittenPlan.conditions)
+      }
+      // Colour tokens before style rules so any framework `--<slug>` they emit
+      // is available to everything that follows.
+      commitColorTokens(tx, rewrittenPlan, tokenConflictByKey, results)
+      commitFonts(tx, rewrittenPlan, installedGoogleFonts, results)
+      // Font tokens after fonts so tokens can bind to a matching imported
+      // family id when the source stack names one.
+      commitFontTokens(tx, rewrittenPlan, tokenConflictByKey, results)
+      // Style rules before pages so pages that auto-create class links can
+      // reference newly-imported rules.
+      commitStyleRules(tx, rewrittenPlan, ruleConflictsByName, results)
+      commitPages(tx, linkedPages, pageConflictsBySource, pageIdBySource, results)
+      commitPageScopedFiles(tx, withSourceHashes(rewrittenPlan, plan), pageIdBySource, results, commitWarnings)
+    })
+  } catch (err) {
+    // Cancellation is not a recoverable commit failure — the caller already
+    // reports the uploads that landed. Any other commit error keeps the
+    // source-path map so a retry can skip those uploads.
+    if (isAbortError(err)) throw err
+    throw new ImportCommitFailedError(err, rewriteMap)
+  }
 
   // Build asset result — only include the ones that actually uploaded.
   // The user-facing "K assets imported" count needs to match reality; if
@@ -176,6 +196,7 @@ async function uploadPlanAssets(
   plan: ImportPlan,
   adapter: SiteImportAdapter,
   signal?: AbortSignal,
+  reuseUploaded?: Readonly<Record<string, string>>,
 ): Promise<{ rewriteMap: Record<string, string>; warnings: ImportWarning[] }> {
   const rewriteMap: Record<string, string> = {}
   const warnings: ImportWarning[] = []
@@ -188,6 +209,7 @@ async function uploadPlanAssets(
   )
   for (const asset of plan.assets) {
     const reusedUrl = reusedUrlBySource.get(asset.sourcePath)
+      ?? reuseUploadedUrl(reuseUploaded, asset.sourcePath)
     if (reusedUrl !== undefined) {
       rewriteMap[asset.sourcePath] = reusedUrl
       continue
@@ -215,6 +237,17 @@ async function uploadPlanAssets(
     }
   }
   return { rewriteMap, warnings }
+}
+
+/** A previous run's URL for this source path, ignoring empty values. */
+function reuseUploadedUrl(
+  reuseUploaded: Readonly<Record<string, string>> | undefined,
+  sourcePath: string,
+): string | undefined {
+  if (!reuseUploaded) return undefined
+  const url = reuseUploaded[sourcePath]
+  if (typeof url !== 'string' || url.length === 0) return undefined
+  return url
 }
 
 async function installPlanGoogleFonts(

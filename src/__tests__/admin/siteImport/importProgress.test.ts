@@ -69,4 +69,13 @@ describe('makeStaticRunDoneProgress', () => {
   it('starts the upload phase from the same planned total', () => {
     expect(makeStaticRunProgress(planWithAssets(30)).categories.media).toEqual({ done: 0, total: 30 })
   })
+
+  it('counts files kept from a failed run as already uploaded', () => {
+    const plan = planWithAssets(3)
+    const progress = makeStaticRunProgress(plan, {
+      'images/0.png': '/uploads/0.png',
+      'images/1.png': '',
+    })
+    expect(progress.categories.media).toEqual({ done: 1, total: 3 })
+  })
 })

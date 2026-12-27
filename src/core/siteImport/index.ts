@@ -70,6 +70,7 @@ export type { SiteImportAdapter, SiteImportTransaction } from './adapter'
 
 export { buildImportPlan } from './buildPlan'
 export { commitImportPlan } from './commitPlan'
+export type { CommitImportPlanOptions } from './commitPlan'
 
 // ── Shared types ──────────────────────────────────────────────────────────────
 
@@ -115,6 +116,7 @@ export {
   ZipBombError,
   TooManyFilesError,
   PathTraversalError,
+  ImportCommitFailedError,
 } from './errors'
 
 export {

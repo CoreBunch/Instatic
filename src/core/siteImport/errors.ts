@@ -67,3 +67,18 @@ export class PathTraversalError extends Error {
     this.path = path
   }
 }
+
+/**
+ * Thrown when the store commit fails after some assets were already uploaded.
+ * `uploaded` is the `sourcePath → media URL` map from this run so a retry can
+ * reuse those files instead of uploading them again.
+ */
+export class ImportCommitFailedError extends Error {
+  readonly uploaded: Record<string, string>
+  constructor(cause: unknown, uploaded: Record<string, string>) {
+    const message = cause instanceof Error ? cause.message : 'Import commit failed'
+    super(message)
+    this.name = 'ImportCommitFailedError'
+    this.uploaded = uploaded
+  }
+}
