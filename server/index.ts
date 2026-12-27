@@ -1,3 +1,4 @@
+import { privateSiteRequest } from './privateSite'
 import { timingSafeEqual } from 'node:crypto'
 import { RequestBodyTooLargeError } from './http'
 import { settleUnreadUpload } from './unreadUpload'
@@ -160,14 +161,14 @@ function corsHeaders(origin: string | null): Record<string, string> {
 }
 
 /** Build the reply for one request; `undefined` hands it to the WebSocket handlers. */
-async function respond(req: Request, server: Bun.Server<unknown>): Promise<Response | undefined> {
+async function respond(req: Request, server: Bun.Server<unknown>, privateSite: boolean): Promise<Response | undefined> {
   const origin = req.headers.get('origin')
   const cors = corsHeaders(origin)
   const pathname = new URL(req.url).pathname
 
   // Only an explicitly trusted Unix proxy may supply a single client IP.
   // TCP attribution always starts with the actual peer.
-  if (config.socket) stampUnixSocketIp(req, config.trustUnixProxy)
+  if (config.socket) stampUnixSocketIp(req, !privateSite && config.trustUnixProxy)
   else stampSocketIp(req, server.requestIP(req)?.address ?? null)
 
   // Handle CORS preflight
@@ -183,7 +184,7 @@ async function respond(req: Request, server: Bun.Server<unknown>): Promise<Respo
   // through this token-gated endpoint instead. Only exists when the
   // supervisor set INSTATIC_SHUTDOWN_TOKEN at spawn; 404s otherwise so it
   // is invisible on normal deployments.
-  if (pathname === '/_instatic/shutdown' && req.method === 'POST') {
+  if (!privateSite && pathname === '/_instatic/shutdown' && req.method === 'POST') {
     const provided = req.headers.get('x-instatic-shutdown-token')
     if (config.shutdownToken && shutdownTokenMatches(provided, config.shutdownToken)) {
       setTimeout(() => void shutdown('shutdown endpoint'), 50)
@@ -216,7 +217,7 @@ async function respond(req: Request, server: Bun.Server<unknown>): Promise<Respo
       uploadsDir: config.uploadsDir,
       databaseUrl: config.databaseUrl,
       collabRelay,
-      manager: {
+      manager: privateSite ? undefined : {
         config: config.manager,
         knownMigrationIds: migrations.map((migration) => migration.id),
         // Deferred so the 202 response is flushed before the process exits.
@@ -252,30 +253,38 @@ async function respond(req: Request, server: Bun.Server<unknown>): Promise<Respo
   }
 }
 
-const server = Bun.serve({
-  // Long-running agent streams can pause for more than Bun's default ten
-  // seconds. Unix listeners support the timeout at the request level.
-  ...(config.socket ? { unix: config.socket } : { port: config.port, hostname: config.host, idleTimeout: 0 }),
-  // Site Import accepts archives up to 1 GiB. Bun's default 128 MiB limit
-  // otherwise rejects media-heavy bundles before the streaming importer runs.
-  maxRequestBodySize: 1024 * 1024 * 1024,
+function listen(socket: string | null, privateSite = false) {
+  return Bun.serve({
+    // Long-running agent streams can pause for more than Bun's default ten
+    // seconds. Unix listeners support the timeout at the request level.
+    ...(socket ? { unix: socket } : { port: config.port, hostname: config.host, idleTimeout: 0 }),
+    // Site Import accepts archives up to 1 GiB. Bun's default 128 MiB limit
+    // otherwise rejects media-heavy bundles before the streaming importer runs.
+    maxRequestBodySize: 1024 * 1024 * 1024,
 
-  async fetch(req: Request, server: Bun.Server<unknown>) {
-    if (config.socket) server.timeout(req, 0)
-    const res = await respond(req, server)
-    // A reply must not overtake an upload still on its way in: see
-    // `discardRequestBody`.
-    if (res) await settleUnreadUpload(req, db)
-    return res
-  },
+    async fetch(req: Request, server: Bun.Server<unknown>) {
+      if (config.socket) server.timeout(req, 0)
+      if (privateSite && !privateSiteRequest(req)) return new Response(null, { status: 404 })
+      const res = await respond(req, server, privateSite)
+      // A reply must not overtake an upload still on its way in: see
+      // `discardRequestBody`.
+      if (res) await settleUnreadUpload(req, db)
+      return res
+    },
 
-  websocket: collabSocket.handlers,
+    websocket: collabSocket.handlers,
 
-  error(err: Error) {
-    console.error('[server] Unhandled error:', err)
-    return new Response('Internal Server Error', { status: 500 })
-  },
-})
+    error(err: Error) {
+      console.error('[server] Unhandled error:', err)
+      return new Response('Internal Server Error', { status: 500 })
+    },
+  })
+}
+
+const server = listen(config.socket)
+const privateSite = config.socket && process.env.INSTATIC_SITE_TUNNEL === '1' && !config.publicOrigins.length
+  ? listen(config.socket + '.site', true)
+  : null
 
 // Graceful shutdown: the relay persists on an 800 ms debounce, so a redeploy
 // (SIGTERM) or Ctrl-C (SIGINT) mid-window would drop the un-persisted edits
@@ -295,6 +304,7 @@ async function shutdown(signal: string, exitCode = 0): Promise<void> {
   // the one being sent finishes. The rest waits in the queue.
   await flushBackgroundMail()
   await stopMailQueue()
+  privateSite?.stop()
   server.stop()
   process.exit(exitCode)
 }

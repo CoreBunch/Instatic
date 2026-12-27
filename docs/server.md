@@ -139,6 +139,12 @@ Several handlers own an entire prefix and 404 internally rather than falling thr
 
 This prevents an unknown path under a known namespace from accidentally matching a later handler.
 
+### Private site over SSH
+
+On native installations with `INSTATIC_SITE_TUNNEL=1`, a configured Unix socket and no public origin, the CMS listens on an additional `<socket>.site` Unix socket. Desktop reaches it through a paired device. The two listeners share the database, uploads and collaboration relay. Normal site actions have real effects, including external delivery. No new TCP port opens on the server.
+
+The private listener accepts a loopback Host with a port and checks any Origin against that exact address. It discards proxy IP headers and excludes Manager, shutdown and initial setup except the setup status read. Configuring a public origin and restarting the CMS removes this listener.
+
 ### Cross-cutting middleware
 
 `Bun.serve.fetch` in `server/index.ts` wraps every request with:
