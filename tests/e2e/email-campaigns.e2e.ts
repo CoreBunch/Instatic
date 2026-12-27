@@ -16,10 +16,11 @@ test('owner designs a broadcast and sets up an automation (ADMIN-019)', async ({
     json: {
       classes: [{
         id: 'brand', name: 'brand-title', kind: 'class', selector: '.brand-title', order: 0,
-        styles: { color: 'var(--brand)', fontSize: 'clamp(1rem, 5vw, 4rem)' }, contextStyles: { phone: { textAlign: 'center' } }, createdAt: 0, updatedAt: 0,
+        styles: { color: 'var(--brand)', fontSize: 'clamp(1rem, 5vw, 4rem)', background: 'none', borderWidth: '2px', fontStyle: 'inherit' },
+        contextStyles: { phone: { textAlign: 'center' }, wide: { paddingTop: '40px' } }, createdAt: 0, updatedAt: 0,
       }],
-      contexts: [{ id: 'phone', media: '(max-width: 480px)' }],
-      css: ':root{--brand:rgb(18 52 86)}.brand-title{color:var(--brand);font-size:clamp(1rem,5vw,4rem)}@media (max-width:480px){.brand-title{text-align:center}}',
+      contexts: [{ id: 'phone', media: '(max-width: 480px)' }, { id: 'wide', media: '(min-width: 600px)' }],
+      css: ':root{--brand:rgb(18 52 86)}.brand-title{color:var(--brand);font-size:clamp(1rem,5vw,4rem);background:none;border-width:2px;font-style:inherit}@media (max-width:480px){.brand-title{text-align:center}}@media (min-width:600px){.brand-title{padding-top:40px}}',
     },
   }))
   await page.goto('/admin/email')
@@ -39,12 +40,15 @@ test('owner designs a broadcast and sets up an automation (ADMIN-019)', async ({
   await builder.getByRole('textbox', { name: 'Text', exact: true }).fill('Changed on the canvas')
   await expect(canvas.getByRole('heading', { name: 'Changed on the canvas' })).toBeVisible()
   const heading = canvas.getByRole('heading', { name: 'Changed on the canvas' })
-  await builder.getByPlaceholder('Add or create selector...').fill('brand-title')
-  await page.getByRole('menuitem', { name: '.brand-title', exact: true }).click()
+  await builder.getByTestId('class-picker-input').fill('brand-title')
+  await builder.getByTestId('class-picker-submit').click()
   await expect(heading).toHaveCSS('color', 'rgb(18, 52, 86)')
   await expect(heading).toHaveCSS('font-size', '34px')
   const phone = page.locator('[data-testid="canvas-frame-mobile"] iframe').contentFrame()
   await expect(phone.getByRole('heading', { name: 'Changed on the canvas' })).toHaveCSS('text-align', 'center')
+  // What it does on a wide screen only, it does not do on a phone.
+  await expect(heading).toHaveCSS('padding-top', '40px')
+  await expect(phone.getByRole('heading', { name: 'Changed on the canvas' })).toHaveCSS('padding-top', '0px')
   await page.screenshot({ path: '.tmp/evidence/email-builder.png' })
   await builder.getByRole('button', { name: 'Done' }).click()
   await expect(builder).toBeHidden()
@@ -71,6 +75,13 @@ test('owner designs a broadcast and sets up an automation (ADMIN-019)', async ({
   // It was saved along the way.
   await page.getByRole('button', { name: 'Back to broadcasts' }).click()
   await expect(composer).toBeHidden()
+  const saved = await page.evaluate(async () => {
+    const { broadcasts } = await (await fetch('/admin/api/cms/mail/broadcasts')).json()
+    const { broadcast } = await (await fetch(`/admin/api/cms/mail/broadcasts/${broadcasts[0].id}`)).json()
+    return broadcast.content.design.styleRules['site:brand']
+  })
+  expect(saved.styles).toMatchObject({ color: '#123456', fontSize: '34px', backgroundColor: 'transparent', borderTopWidth: '2px' })
+  expect(saved.styles).not.toHaveProperty('fontStyle')
   await page.reload()
   await page.getByRole('button', { name: /E2E letter/ }).first().click()
   await expect(composer).toBeVisible()

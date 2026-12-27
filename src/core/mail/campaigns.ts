@@ -336,16 +336,16 @@ export type CampaignBlocker = Static<typeof CampaignBlockerSchema>
 export const CAMPAIGN_BLOCKER_SENTENCES: Record<CampaignBlocker, string> = {
   sender: 'Email is not set up. Add a connector and a sender address.',
   public_address: 'The site has no public address, so links in emails cannot be built. Set PUBLIC_ORIGIN on the server.',
-  postal_address: 'Your postal address is missing. Every broadcast must carry one.',
+  postal_address: 'Your postal address is missing. News and offers must carry one.',
   preferences_page: 'There is no published page for unsubscribing. Choose one under Members, Settings.',
 }
 
-/** An email that offers a way to unsubscribe needs the page it leads to, whatever it is for. */
-export function offersUnsubscribe(content: MailContent): boolean {
-  return /\{(unsubscribe|preferences)\.link/.test(JSON.stringify(content))
+/** Whether the email, in the form it is sent in, has a link to unsubscribe. */
+export function offersUnsubscribe({ subject, preheader, format, body, design }: MailContent): boolean {
+  return /\{(unsubscribe|preferences)\.link/.test(JSON.stringify([subject, preheader, format === 'text' ? body : design]))
 }
 
-/** The blockers that count for this email. One about the site or an account needs no postal address and no way out. */
+/** The blockers that count for this email. One about the site or an account needs no postal address, and the page to unsubscribe on only if it links there. */
 export function blockersFor(blockers: readonly CampaignBlocker[], purpose: CampaignPurpose, contents: readonly MailContent[]): CampaignBlocker[] {
   if (purpose === 'marketing') return [...blockers]
   const linked = contents.some(offersUnsubscribe)

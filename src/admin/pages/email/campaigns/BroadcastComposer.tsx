@@ -25,7 +25,7 @@ import { AudienceCountTile } from './AudienceCountTile'
 import { AudienceEditor, type AudienceOptions } from './AudienceEditor'
 import { Blockers, type SetupSection } from './Blockers'
 import { campaignMail } from './campaignMail'
-import { audienceSentence, broadcastEveryone, broadcastStatus, plural, timingSentence } from './labels'
+import { audienceSentence, broadcastEveryone, broadcastStatus, plural, purposeSentence, timingSentence } from './labels'
 import { StepTile, type RailStep } from './StepRail'
 import { smartSentence, timingProblem } from './timing'
 import { SubscribeMembersButton } from './SubscribeMembersButton'
@@ -279,7 +279,8 @@ function Review({ draft, blockers, count, audience, problems, countAgain, from, 
             <dt>Subject</dt>
             <dd>{draft.content.subject || '–'}<small>{draft.content.preheader || 'No preview text. Inboxes show the first words of the email instead.'}</small></dd>
           </div>
-          <div><dt>Goes to</dt><dd>{count ? `${members}. ${audience}.` : 'Counting…'}</dd></div>
+          <div><dt>For</dt><dd>{purposeSentence(draft.purpose)}</dd></div>
+          <div><dt>Who gets it</dt><dd>{count ? `${members}. ${audience}.` : 'Counting…'}</dd></div>
           <div>
             <dt>When</dt>
             <dd>

@@ -8,7 +8,7 @@ import type { CmsBroadcast } from '@core/persistence'
 
 const BROADCAST: CmsBroadcast = {
   id: 'b1', name: 'News', subject: '', format: 'text', status: 'draft', timing: { mode: 'now' }, sendAt: null, startedAt: null, finishedAt: null,
-  lastError: null, updatedAt: '2026-01-01T00:00:00.000Z', revision: 1, audience: { match: 'all', conditions: [] },
+  lastError: null, updatedAt: '2026-01-01T00:00:00.000Z', revision: 1, audience: { match: 'all', conditions: [] }, purpose: 'marketing',
   stats: { recipients: 0, waiting: 0, sent: 0, failed: 0, skipped: 0, clicked: 0, bounced: 0, complained: 0, unsubscribed: 0, problems: 0 },
   content: { format: 'text', subject: '', preheader: '', body: '', design: null },
 }

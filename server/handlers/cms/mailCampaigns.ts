@@ -6,7 +6,7 @@
  *   GET    campaigns/history               the last thirty days, day by day
  *   PUT    campaigns/settings              (step-up)
  *   POST   campaigns/audience              who an audience is, and who is left out and why
- *   POST   campaigns/subscribe             subscribe the members of an audience who were never asked
+ *   POST   campaigns/subscribe             subscribe the members of an audience who were never asked (step-up)
  *   POST   campaigns/test                  send one email with sample values (step-up, except to oneself)
  *   GET    broadcasts                      every broadcast with its totals
  *   POST   broadcasts                      a new draft
@@ -166,7 +166,7 @@ async function handleAudience(req: Request, db: DbClient): Promise<Response> {
 }
 
 async function handleSubscribe(req: Request, db: DbClient): Promise<Response> {
-  const user = await gate(req, db, false)
+  const user = await gate(req, db, true)
   if (user instanceof Response) return user
   if (!userHasCapability(user, 'members.manage')) return jsonResponse({ error: 'Only someone who can manage members can subscribe them.' }, { status: 403 })
   const input = await readValidatedBody(req, SubscribeAudienceSchema)

@@ -18,6 +18,7 @@ import page from '../EmailPage.module.css'
 import { reseedForm } from '../reseedForm'
 import { formatHour, plural } from './labels'
 import { SubscribeMembersButton } from './SubscribeMembersButton'
+import { unaskedIn, useAudienceCount } from './useAudienceCount'
 import styles from './Campaigns.module.css'
 
 const ADDRESS_RE = new RegExp(MAIL_ADDRESS_PATTERN)
@@ -39,6 +40,8 @@ export function CampaignSettingsForm({ overview, onSaved }: { overview: Campaign
     setForm(reseedForm(form, seededFrom, overview.settings))
   }
   const [saving, setSaving] = useState(false)
+  // Not everyone who was never asked could be written to: a suspended member could not.
+  const { count, refresh: recount } = useAudienceCount(EVERYONE, 'marketing')
   const saved = overview.settings
   const dirty = (Object.keys(saved) as Array<keyof CampaignSettings>).some((key) => form[key] !== saved[key])
   useLeaveGuard(dirty, (leave) => confirmAction({ title: 'Leave without saving?', description: 'Your changes to the email settings are lost.', confirmLabel: 'Leave', commit: leave }))
@@ -144,9 +147,9 @@ export function CampaignSettingsForm({ overview, onSaved }: { overview: Campaign
           <div>
             <Switch className={styles.switch} id={`${id}-unasked`} checked={form.includeUnasked} onCheckedChange={(on) => set('includeUnasked', on)} />
             <p>
-              {plural(overview.consent.unasked, 'member')} never said whether they want email from you. Switch this on to send news to them too, now and in the future. Only do so if they agreed in some other way.
+              These members never said whether they want email from you. Switch this on to send news to them too, now and in the future. Only do so if they agreed in some other way.
             </p>
-            {!saved.includeUnasked && <SubscribeMembersButton count={overview.consent.unasked} audience={EVERYONE} onDone={onSaved} />}
+            {!saved.includeUnasked && <SubscribeMembersButton count={count ? unaskedIn(count) : 0} audience={EVERYONE} onDone={() => { recount(); onSaved() }} />}
           </div>
         </div>
 

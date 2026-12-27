@@ -24,7 +24,7 @@ import { DetailHeader, Mark } from '../DetailHeader'
 import { broadcastMark } from '../marks'
 import { MailPreview } from '../editor/MailPreview'
 import { campaignMail } from './campaignMail'
-import { audienceSentence, broadcastEveryone, broadcastStatus, DELIVERY_STATUS, formatHour, formatWhen, plural, share, timingSentence, type AudienceNames, type Tone } from './labels'
+import { audienceSentence, broadcastEveryone, broadcastStatus, DELIVERY_STATUS, formatHour, formatWhen, plural, purposeSentence, share, timingSentence, type AudienceNames, type Tone } from './labels'
 import { Meter, StatTiles } from './StatTiles'
 import { useNow } from './useNow'
 import styles from './Campaigns.module.css'
@@ -93,7 +93,7 @@ export function BroadcastReportView({ broadcast, overview, names, onBack, onChan
     }
   }
 
-  const mail = campaignMail(overview, 'marketing')
+  const mail = campaignMail(overview, broadcast.purpose)
   const startsIn = status === 'scheduled' && broadcast.sendAt ? Date.parse(broadcast.sendAt) - now : null
   const undoing = startsIn !== null && startsIn < 11_000
   const note = undoing
@@ -109,7 +109,8 @@ export function BroadcastReportView({ broadcast, overview, names, onBack, onChan
   const facts = (
     <section className={styles.tile} aria-label="About this broadcast">
       <dl className={styles.reviewFacts}>
-        <div><dt>For</dt><dd>{audienceSentence(broadcast.audience, names, broadcastEveryone(broadcast.purpose))}{status === 'scheduled' && <small>Who that is gets worked out when it starts.</small>}</dd></div>
+        <div><dt>For</dt><dd>{purposeSentence(broadcast.purpose)}</dd></div>
+        <div><dt>Who gets it</dt><dd>{audienceSentence(broadcast.audience, names, broadcastEveryone(broadcast.purpose))}{status === 'scheduled' && <small>Who that is gets worked out when it starts.</small>}</dd></div>
         <div><dt>Timing</dt><dd>{timingSentence(broadcast.timing, broadcast.startedAt)}</dd></div>
       </dl>
     </section>

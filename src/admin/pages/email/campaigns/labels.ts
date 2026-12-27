@@ -122,6 +122,10 @@ function conditionPhrase(condition: AudienceCondition, names: AudienceNames): st
 export const broadcastEveryone = (purpose: CampaignPurpose) =>
   purpose === 'marketing' ? 'Everyone who agreed to receive email from you' : 'Every member with a confirmed address'
 
+/** Whom a broadcast may reach at all, before its conditions. */
+export const purposeSentence = (purpose: CampaignPurpose) =>
+  purpose === 'marketing' ? 'Subscribers' : 'All members, also those who unsubscribed or were never asked'
+
 export function audienceSentence(audience: Audience, names: AudienceNames, everyone = 'Everyone'): string {
   if (audience.conditions.length === 0) return everyone
   const phrases = audience.conditions.map((condition) => conditionPhrase(condition, names))

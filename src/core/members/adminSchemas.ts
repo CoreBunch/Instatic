@@ -239,7 +239,7 @@ export function memberDataFilename(memberId: string): string {
 
 export type MemberEmailPreference = Static<typeof MemberDetailSchema>['email']['preference']
 
-export const SUBSCRIBE_REFUSED = 'They unsubscribed themselves, so only they can subscribe again.'
+export const SUBSCRIBE_REFUSED = 'They are subscribed already, or unsubscribed themselves. Only they can take that back.'
 
 /** Whether an administrator may subscribe a member: they were never asked, or it was an administrator who unsubscribed them. */
 export function canSubscribeMember(preference: MemberEmailPreference): boolean {

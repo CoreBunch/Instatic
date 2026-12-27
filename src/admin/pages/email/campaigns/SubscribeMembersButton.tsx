@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { hasCapability } from '@admin/access'
 import { useCurrentAdminUser } from '@admin/sessionContext'
 import { useConfirmAction } from '@admin/shared/dialogs/ConfirmDeleteDialog'
+import { StepUpCancelledMessage, useStepUp } from '@admin/shared/StepUp'
 import type { Audience } from '@core/mail'
 import { subscribeCmsAudience } from '@core/persistence'
 import { getErrorMessage } from '@core/utils/errorMessage'
@@ -19,6 +20,7 @@ export function SubscribeMembersButton({ count, audience, onDone }: {
 }) {
   const confirmAction = useConfirmAction()
   const allowed = hasCapability(useCurrentAdminUser(), 'members.manage')
+  const { runStepUp } = useStepUp()
   const [busy, setBusy] = useState(false)
   if (count === 0) return null
   const members = plural(count, 'member')
@@ -26,10 +28,11 @@ export function SubscribeMembersButton({ count, audience, onDone }: {
   async function subscribe() {
     setBusy(true)
     try {
-      const subscribed = await subscribeCmsAudience(audience)
+      const subscribed = await runStepUp(() => subscribeCmsAudience(audience))
       pushToast({ kind: 'success', title: `${plural(subscribed, 'member')} subscribed` })
       onDone()
     } catch (err) {
+      if (err instanceof Error && err.message === StepUpCancelledMessage) return
       console.error('[SubscribeMembersButton] subscribe failed:', err)
       pushToast({ kind: 'error', title: 'The members were not subscribed', body: getErrorMessage(err, 'Unknown error') })
     } finally {
@@ -47,7 +50,7 @@ export function SubscribeMembersButton({ count, audience, onDone }: {
         busy={busy}
         onClick={() => confirmAction({
           title: `Subscribe ${members}?`,
-          description: 'Do this only if they agreed to receive news from you in some other way, such as at checkout or on your old site. Members who unsubscribed stay unsubscribed. Automations that start when a member agrees do not start for them.',
+          description: 'Do this only if they agreed to receive news from you in some other way, such as at checkout or on your old site. Members who unsubscribed stay unsubscribed. Running automations with news and offers can start for them too, except those that wait for a member to agree.',
           confirmLabel: 'They agreed, subscribe them',
           commit: () => void subscribe(),
         })}

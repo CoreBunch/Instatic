@@ -232,6 +232,9 @@ describe('broadcasts and automations', () => {
     expect([sent[0]!.stream, sent[0]!.headers?.['List-Unsubscribe'], sent[0]!.text!.includes('Unsubscribe')]).toEqual(['broadcast', undefined, false])
     const { broadcast: copy } = await api('POST', `broadcasts/${terms.id}/duplicate`, undefined, 201)
     expect(copy.purpose).toBe('service')
+    // What was written in the other form is not sent, so it asks for nothing.
+    const parked = await draft({ purpose: 'service', content: { ...TEXT, design: mailStarters('broadcast', '', () => crypto.randomUUID()).find((starter) => starter.id === 'newsletter')!.design } })
+    await api('POST', `broadcasts/${parked.id}/schedule`, { revision: 1 }, 200)
     // One that offers a way out needs the page it leads to.
     const linked = await draft({ purpose: 'service', content: { ...TEXT, body: 'Terms. [Unsubscribe]({unsubscribe.link})' } })
     expect((await api('POST', `broadcasts/${linked.id}/schedule`, { revision: 1 }, 422)).error).toContain('page')
@@ -248,19 +251,25 @@ describe('broadcasts and automations', () => {
     const vip = { match: 'all', conditions: [{ field: 'tag', op: 'has', tag: 'vip' }] }
 
     const editor = await h.createRoleUser({ name: 'Newsletter', slug: 'newsletter', capabilities: ['mail.manage'] })
-    expect((await h.cms('/admin/api/cms/mail/campaigns/subscribe', { method: 'POST', cookie: editor.cookie, json: { audience: vip } })).status).toBe(403)
+    expect((await h.cms('/admin/api/cms/mail/campaigns/subscribe', { method: 'POST', cookie: await h.stepUp(editor.cookie), json: { audience: vip } })).status).toBe(403)
     await api('POST', 'campaigns/subscribe', { audience: { match: 'all', conditions: [{ field: 'tag', op: 'has', tag: '' }] } }, 400)
 
     expect(await api('POST', 'campaigns/subscribe', { audience: vip }, 200)).toEqual({ subscribed: 1 })
     expect(await api('POST', 'campaigns/subscribe', { audience: vip }, 200)).toEqual({ subscribed: 0 })
     const { rows } = await h.db<{ member_id: string; status: string; source: string }>`select member_id, status, source from mail_preferences`
     expect(Object.fromEntries(rows.map((row) => [row.member_id, row.status]))).toEqual({ [ada]: 'subscribed', [cy]: 'unsubscribed' })
+    // Nor without confirming who is asking.
+    const manager = await h.createRoleUser({ name: 'Manager', slug: 'manager', capabilities: ['mail.manage', 'members.manage'] })
+    expect((await h.cms('/admin/api/cms/mail/campaigns/subscribe', { method: 'POST', cookie: manager.cookie, json: { audience: vip } })).status).toBe(401)
     // They did not just agree: nothing that welcomes a new subscriber starts.
     await turn()
     expect(sent).toEqual([])
     expect(await setMailPreference(h.db, { memberId: bob, status: 'subscribed', source: 'form' })).toBe(true)
     await turn()
     expect(sent.map((mail) => mail.to)).toEqual(['bob@example.com'])
+    // Agreeing themselves takes the place of what was said for them, wording included.
+    await setMailPreference(h.db, { memberId: ada, status: 'subscribed', source: 'signup', wording: 'Send me news' })
+    expect((await h.db`select source, wording from mail_preferences where member_id = ${ada}`).rows).toEqual([{ source: 'signup', wording: 'Send me news' }])
   })
 
   it('subscribes one member by hand, unless they unsubscribed themselves', async () => {
@@ -270,7 +279,9 @@ describe('broadcasts and automations', () => {
     expect(await eligible()).toBe(1)
     expect((await change(ada, 'stop-emails')).status).toBe(200)
     expect((await change(ada, 'start-emails')).status).toBe(200)
-    await setMailPreference(h.db, { memberId: ada, status: 'unsubscribed', source: 'one_click' })
+    // Unsubscribed by an administrator, and then by themselves: from here on it is their own answer.
+    expect((await change(ada, 'stop-emails')).status).toBe(200)
+    expect(await setMailPreference(h.db, { memberId: ada, status: 'unsubscribed', source: 'one_click' })).toBe(false)
     expect((await change(ada, 'start-emails')).status).toBe(409)
     expect(await eligible()).toBe(0)
   })

@@ -62,8 +62,9 @@ export function EmailBuilder({ design, name, purpose, variables, render, from, t
   // The canvas fills in `{site.name}` by itself, from the site it is given.
   const siteName = variables.find((variable) => variable.name === 'site.name')?.sample ?? ''
   const overlay = useRef<HTMLDivElement>(null)
+  useModalPage(overlay)
   const siteClasses = useSiteClasses()
-  const ready = useMailInEditor(design, siteName, purpose, siteClasses, onChange, overlay)
+  const ready = useMailInEditor(design, siteName, purpose, siteClasses, onChange)
   const phone = useMobileViewport()
   const narrow = useNarrowEditorChrome()
   const inspectorVisible = useEditorStore(selectPropertiesPanelVisible)
@@ -76,6 +77,7 @@ export function EmailBuilder({ design, name, purpose, variables, render, from, t
   return (
     <div ref={overlay} tabIndex={-1} className={styles.builder} role="dialog" aria-modal="true" aria-label={`Design ${name}`} data-testid="email-builder">
       <BuilderToolbar design={design} name={name} render={render} from={from} test={test} onClose={onClose} status={status} />
+      {!ready && <p className={styles.loading} role="status">Opening the email…</p>}
       {ready && (
         <EditorPermissionsProvider value={FULL_ACCESS}>
           <MailCanvasValuesContext value={ownWords}>
@@ -98,18 +100,34 @@ export function EmailBuilder({ design, name, purpose, variables, render, from, t
   )
 }
 
+/** The page underneath is still mounted: keep the keyboard and screen readers out of it while the builder is open. */
+function useModalPage(overlay: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const page = document.getElementById('root')
+    const opener = document.activeElement
+    page?.setAttribute('inert', '')
+    overlay.current?.focus({ preventScroll: true })
+    return () => {
+      page?.removeAttribute('inert')
+      // The starting point that opened it is gone once it was picked; the design's own button is there instead.
+      const back = opener instanceof HTMLElement && opener.isConnected && opener !== document.body
+        ? opener
+        : document.querySelector<HTMLElement>('[data-testid="open-email-builder"]')
+      back?.focus({ preventScroll: true })
+    }
+  }, [overlay])
+}
+
 /** Put the email in the editor store for as long as the builder is open. */
-function useMailInEditor(design: MailDesign, siteName: string, purpose: MailDesignPurpose, siteClasses: readonly StyleRule[] | null, onChange: (design: MailDesign) => void, overlay: RefObject<HTMLElement | null>): boolean {
+function useMailInEditor(design: MailDesign, siteName: string, purpose: MailDesignPurpose, siteClasses: readonly StyleRule[] | null, onChange: (design: MailDesign) => void): boolean {
   const ready = useEditorStore((s) => s.editorSurface === 'email' && s.site !== null)
   const opened = useRef(design)
   const report = useEffectEvent(onChange)
-  const siteOf = useEffectEvent(() => siteFromMailDesign(opened.current, siteName, purpose, siteClasses ?? []))
-
-  const loaded = siteClasses !== null
+  const siteOf = useEffectEvent((classes: readonly StyleRule[]) => siteFromMailDesign(opened.current, siteName, purpose, classes))
 
   useEffect(() => {
-    if (!loaded) return
-    const giveBack = borrowEditorWorkspace(isNarrowEditorChromeViewport, () => useEditorStore.getState().loadSite(siteOf(), 'email'))
+    if (siteClasses === null) return
+    const giveBack = borrowEditorWorkspace(isNarrowEditorChromeViewport, () => useEditorStore.getState().loadSite(siteOf(siteClasses), 'email'))
 
     const read = () => {
       const { site, editorSurface } = useEditorStore.getState()
@@ -126,22 +144,11 @@ function useMailInEditor(design: MailDesign, siteName: string, purpose: MailDesi
       report(opened.current)
     })
 
-    // The page underneath is still mounted: keep the keyboard and screen readers out of it.
-    const page = document.getElementById('root')
-    const opener = document.activeElement
-    page?.setAttribute('inert', '')
-    overlay.current?.focus({ preventScroll: true })
     return () => {
       stop()
-      page?.removeAttribute('inert')
-      // The starting point that opened it is gone once it was picked; the design's own button is there instead.
-      const back = opener instanceof HTMLElement && opener.isConnected && opener !== document.body
-        ? opener
-        : document.querySelector<HTMLElement>('[data-testid="open-email-builder"]')
-      back?.focus({ preventScroll: true })
       giveBack()
     }
-  }, [overlay, loaded])
+  }, [siteClasses])
 
   return ready
 }

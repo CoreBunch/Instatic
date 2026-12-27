@@ -72,12 +72,12 @@ Every broadcast and automation has a `purpose` (`CampaignPurposeSchema`), and `e
 
 A broadcast of either purpose goes to the provider's `broadcast` stream: Postmark asks for that for anything sent to a list.
 
-**An administrator can put members on the list.** Two routes, both behind `members.manage`, both recorded with source `admin` and audited:
+**An administrator can put members on the list.** Two routes, both behind `members.manage` (the bulk one also needs step-up), both recorded with source `admin` and audited:
 
 - `POST mail/campaigns/subscribe` takes an audience and subscribes those in it who were never asked (`subscribeUnasked`), exactly the ones the count calls `not_asked`. It is offered beside that count in the composer and in Email → Settings (`SubscribeMembersButton`).
 - `POST members/:id/start-emails` subscribes one member, on their panel under Users.
 
-Neither touches a member who unsubscribed themselves (`canSubscribeMember`). An automation with the trigger "agrees to receive email" never starts for a member an administrator subscribed, so putting a list on record welcomes nobody.
+Neither touches a member who unsubscribed themselves. A member's own answer replaces the same one given by an administrator (`setMailPreference`), so a "no" they add to an administrator's is theirs. An automation with the trigger "agrees to receive email" never starts for a member an administrator subscribed. Other marketing automations treat them like any subscriber: one that is running, and whose trigger they already met since it was switched on, starts for them.
 
 ---
 

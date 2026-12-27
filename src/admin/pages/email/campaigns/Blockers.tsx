@@ -18,7 +18,7 @@ export function Blockers({ blockers, onOpen }: { blockers: readonly CampaignBloc
   }
   return (
     <Alert tone="warning" role="status">
-      <strong>Before anything can be sent to members</strong>
+      <strong>{blockers.some((blocker) => blocker === 'sender' || blocker === 'public_address') ? 'Before anything can be sent to members' : 'Before news and offers can be sent'}</strong>
       <ul className={styles.blockers}>
         {blockers.map((blocker) => {
           const action = fix[blocker]
