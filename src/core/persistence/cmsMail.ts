@@ -61,6 +61,16 @@ export async function setCmsMailConnectorSecret(id: string, secret: string): Pro
   return body.connector
 }
 
+export async function setCmsMailConnectorSpeed(id: string, emailsPerSecond: number): Promise<MailConnector> {
+  const body = await apiRequest(`${MAIL_PATH}/connectors/${encodeURIComponent(id)}/speed`, {
+    method: 'PUT',
+    body: { emailsPerSecond },
+    schema: MailConnectorResponseSchema,
+    fallbackMessage: 'Could not save the sending speed',
+  })
+  return body.connector
+}
+
 export async function testCmsMailConnector(id: string, to: string): Promise<MailActivityStatus> {
   const body = await apiRequest(`${MAIL_PATH}/connectors/${encodeURIComponent(id)}/test`, {
     method: 'POST',

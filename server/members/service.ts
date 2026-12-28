@@ -22,8 +22,6 @@ import type { DbClient } from '../db/client'
 import {
   MEMBER_EMAIL_MAX_LENGTH,
   MEMBER_PASSWORD_MAX_LENGTH,
-  type CurrentMember,
-  type MemberErrorCode,
   type MemberPagePaths,
   type MemberProfile,
   type MemberProfileField,
@@ -34,9 +32,15 @@ import { MIN_PASSWORD_LENGTH } from '@core/utils/passwordPolicy'
 import { hashPassword, hashSessionToken, verifyPassword } from '../auth/tokens'
 import { revokeAllMemberAppGrants } from './apps/store'
 import { memberLimits } from './limits'
-import { discardQueuedMailForMember } from '../mail/delivery'
+import { normalizeMemberEmail } from './emailAddress'
+import { readEmailConsent } from './emailConsent'
+import { getMailPreference, isMailSuppressed, setMailPreference } from './mailPreferences'
+import { activityOfMembers } from './activityHours'
+import { listMemberDeliveries } from '../mail/campaigns/deliveries'
+import { discardQueuedMailForMember } from '../mail/discard'
 import { emitMemberHook } from './hooks'
 import { memberLinkPage, memberTokenLink, queueMemberMail } from './mail'
+import { fail, limited, type MemberActionContext, type MemberOutcome } from './outcome'
 import { getMemberPagePaths, resolveMemberPagePaths } from './pages'
 import {
   anonymizeMember,
@@ -48,13 +52,11 @@ import {
   listMemberEvents,
   markMemberLoggedIn,
   markMemberVerified,
-  normalizeMemberEmail,
   recordMemberEvent,
   setMemberEmail,
   setMemberPasswordHash,
   setMemberProfile,
   toCurrentMember,
-  type MemberEventContext,
   type MemberRecord,
 } from './repository'
 import {
@@ -66,58 +68,9 @@ import {
 } from './sessions'
 import { consumeMemberToken, issueMemberToken, withdrawMemberTokens } from './tokens'
 
-// ─── Shapes ────────────────────────────────────────────────────────────────
-
-export interface MemberActionContext extends MemberEventContext {
-  db: DbClient
-  /** Origin for links in emails, or null when none can be trusted. */
-  linkOrigin: string | null
-  /** Can an email with a link be delivered at all right now? */
-  mailAvailable: boolean
-}
-
-export type MemberSuccessCode =
-  | 'check_email'
-  | 'signed_in'
-  | 'signed_out'
-  | 'updated'
-  | 'deleted'
-  | 'app_approved'
-  | 'app_refused'
-
-export type MemberOutcome =
-  | {
-      ok: true
-      code: MemberSuccessCode
-      /** Start this session (set the cookie) or end the current one. */
-      session?: { token: string; expiresAt: string } | 'clear'
-      /** Remember the browser that signed up (see `signUp`). */
-      signupNonce?: string
-      member?: CurrentMember
-      /**
-       * Where a member who just signed in goes when neither the page they came
-       * from (`?next=`) nor the form says: the owner's "after signing in" page.
-       */
-      landing?: string
-      /**
-       * An app sign-in was answered: the app's own address to send the browser
-       * to, already checked against the addresses registered for that app.
-       */
-      appRedirect?: string
-    }
-  | { ok: false; code: MemberErrorCode; field?: string; retryAfterMs?: number }
-
 const ADDRESS_RE = new RegExp(MAIL_ADDRESS_PATTERN)
 /** A passwordless member re-authenticates by having signed in this recently. */
 const RECENT_SIGN_IN_MS = 15 * 60 * 1000
-
-function fail(code: MemberErrorCode, field?: string): MemberOutcome {
-  return field ? { ok: false, code, field } : { ok: false, code }
-}
-
-function limited(retryAfterMs: number): MemberOutcome {
-  return { ok: false, code: 'rate_limited', retryAfterMs }
-}
 
 /**
  * May another email of this kind go to this address? Two windows: one per
@@ -246,6 +199,8 @@ interface SignUpInput {
   password: string
   fields: Record<string, string>
   ip: string
+  /** What the consent field sent, if the form has one. */
+  emailConsent?: string
 }
 
 /**
@@ -309,6 +264,7 @@ export async function signUp(ctx: MemberActionContext, input: SignUpInput): Prom
     passwordHash,
     nonceHash: await hashSessionToken(nonce),
     profile: read.profile,
+    emailConsent: readEmailConsent(input.emailConsent),
   })
   sendLink(ctx, 'verify', member.email, token, pages)
   return outcome
@@ -334,6 +290,10 @@ export async function confirmEmail(
   if (consumed.payload.passwordHash && sameBrowser) {
     await setMemberPasswordHash(ctx.db, member.id, consumed.payload.passwordHash)
     if (consumed.payload.profile) await setMemberProfile(ctx.db, member.id, consumed.payload.profile)
+    // Agreeing to email is like the password: a stranger who typed this address cannot do it for its owner.
+    if (consumed.payload.emailConsent) {
+      await setMailPreference(ctx.db, { memberId: member.id, status: 'subscribed', source: 'signup', wording: consumed.payload.emailConsent.wording })
+    }
   }
   await markMemberVerified(ctx.db, member.id)
   await recordMemberEvent(ctx.db, member.id, 'verified', ctx)
@@ -614,6 +574,7 @@ export async function deleteAccount(
 
 /** Everything the site holds about a member, for their own download. */
 export async function exportMemberData(db: DbClient, member: MemberRecord): Promise<Record<string, unknown>> {
+  const hours = (await activityOfMembers(db, [member.id], Date.now())).get(member.id) ?? []
   return {
     exportedAt: new Date().toISOString(),
     account: {
@@ -625,6 +586,10 @@ export async function exportMemberData(db: DbClient, member: MemberRecord): Prom
       hasPassword: member.passwordHash !== null,
     },
     profile: member.profile,
+    emailPreference: await getMailPreference(db, member.id),
+    emailSuppressed: await isMailSuppressed(db, member.email),
+    emailsReceived: await listMemberDeliveries(db, member.id),
+    hoursOnSite: hours.map((hour) => new Date(hour.at).toISOString()).sort(),
     tags: await listActiveMemberTags(db, member.id),
     sessions: await listMemberSessions(db, member.id),
     connectedApps: (await listConnectedMemberApps(db, member.id)).map((app) => ({

@@ -47,6 +47,7 @@ import { handleUsersRoutes } from './users'
 import { handleRolesRoutes } from './roles'
 import { handleAuditRoutes } from './audit'
 import { handleMailRoutes } from './mail'
+import { handleMailCampaignRoutes } from './mailCampaigns'
 import { handleMembersRoutes } from './members'
 import { handleSiteRoutes } from './site'
 import { handleSiteDocumentRoutes } from './siteDocument'
@@ -123,6 +124,7 @@ async function dispatchCms(req: Request, db: DbClient, options: CmsHandlerOption
     ?? (await handleAuditRoutes(req, db))
     // Outgoing mail is installation-wide, not branched.
     ?? (await handleMailRoutes(req, db))
+    ?? (await handleMailCampaignRoutes(req, db))
     // Site members belong to the live site, not to a branch.
     ?? (await handleMembersRoutes(req, db))
   if (accountResponse) return accountResponse

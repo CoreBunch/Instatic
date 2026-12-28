@@ -38,6 +38,8 @@ const TokenPayloadSchema = Type.Object({
   passwordHash: Type.Optional(Type.String()),
   nonceHash: Type.Optional(Type.String()),
   profile: Type.Optional(MemberProfileSchema),
+  /** They ticked the box for receiving email, in these words when the form sent them. */
+  emailConsent: Type.Optional(Type.Object({ wording: Type.Union([Type.String(), Type.Null()]) })),
 })
 type TokenPayload = Static<typeof TokenPayloadSchema>
 

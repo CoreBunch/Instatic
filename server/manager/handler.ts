@@ -24,7 +24,7 @@ import { getMasterKeyFingerprint } from '../secrets/masterKey'
 import { INSTATIC_VERSION } from '@core/version'
 import { safeParseValue, type Static, type TSchema } from '@core/utils/typeboxHelpers'
 import { MANAGER_API_PREFIX, MANAGER_API_VERSION, MANAGER_NAMESPACE, managerLayoutProblem } from './config'
-import { inspectStagedDatabase, revokeStagedSessions, sqlitePathOf, vacuumInto } from './database'
+import { holdStagedCampaigns, inspectStagedDatabase, revokeStagedSessions, sqlitePathOf, vacuumInto } from './database'
 import { exportPostgresToSqlite, postgresDatabaseSize } from './postgresBridge'
 import {
   FileHashCache,
@@ -374,11 +374,16 @@ async function handleCreateSnapshot(ctx: Context): Promise<Response> {
       if (!(await hasSpaceFor(ctx.managerDir, await databaseSize(ctx)))) return noSpace()
       // A snapshot is a SQLite file on either engine: SQLite copies its own
       // file, Postgres writes its data out as one.
-      const writeCopy = dbPath
+      const copyDatabase = dbPath
         ? (dest: string) => vacuumInto(dbPath, dest)
         : async (dest: string) => {
             await exportPostgresToSqlite(ctx.databaseUrl, dest)
           }
+      // Held in the snapshot itself: one that is pulled is started elsewhere as it is.
+      const writeCopy = async (dest: string) => {
+        await copyDatabase(dest)
+        holdStagedCampaigns(dest)
+      }
       const snapshot = await createSnapshot(ctx.managerDir, writeCopy, hashes)
       await hashes.save(hashCachePath(ctx.managerDir))
       return jsonResponse(snapshot, { status: 201 })
@@ -633,6 +638,7 @@ async function handleCommit(ctx: Context, id: string): Promise<Response> {
           return managerError(409, 'not-empty', 'The destination changed during the first copy.')
       }
       if (revokeSessions || state.firstCopyOperation) revokeStagedSessions(staged)
+      holdStagedCampaigns(staged)
 
       // The uploaded files were just read in full to verify them. Remember
       // their hashes under the paths they are about to be moved to, so the

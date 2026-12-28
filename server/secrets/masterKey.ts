@@ -22,6 +22,7 @@
  * re-entry or re-enrollment.
  */
 
+import { createHmac } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
@@ -42,15 +43,18 @@ export class MasterKeyConfigurationError extends Error {
 export async function loadMasterKey(): Promise<CryptoKey> {
   if (cachedKey) return cachedKey
   const rawBytes = readMasterKeyBytes()
-  cachedKey = await crypto.subtle.importKey(
+  const key = await crypto.subtle.importKey(
     'raw',
     rawBytes as BufferSource,
     { name: 'AES-GCM' },
     false,
     ['encrypt', 'decrypt'],
   )
-  cachedFingerprint = await computeMasterKeyFingerprint(rawBytes)
-  return cachedKey
+  // Both at once: a caller that finds the key must find its fingerprint too.
+  const fingerprint = await computeMasterKeyFingerprint(rawBytes)
+  cachedKey = key
+  cachedFingerprint = fingerprint
+  return key
 }
 
 export async function getMasterKeyFingerprint(): Promise<string> {
@@ -63,9 +67,25 @@ export async function getMasterKeyFingerprint(): Promise<string> {
   return cachedFingerprint
 }
 
+const derivedKeys = new Map<string, Buffer>()
+
+/**
+ * A key of its own for one purpose, derived from the master key, for
+ * signing things that leave the server (a link in an email). Knowing one
+ * derived key says nothing about the master key or another purpose's.
+ */
+export function deriveSigningKey(purpose: string): Buffer {
+  const known = derivedKeys.get(purpose)
+  if (known) return known
+  const key = createHmac('sha256', readMasterKeyBytes()).update(`instatic:${purpose}`).digest()
+  derivedKeys.set(purpose, key)
+  return key
+}
+
 export function __resetMasterKeyCacheForTesting(): void {
   cachedKey = null
   cachedFingerprint = null
+  derivedKeys.clear()
 }
 
 function readMasterKeyBytes(): Uint8Array {

@@ -88,7 +88,10 @@ export {
   listCmsMembers,
   revokeCmsMemberTag,
   saveCmsMemberSettings,
+  allowCmsMemberEmails,
   signOutCmsMember,
+  startCmsMemberEmails,
+  stopCmsMemberEmails,
   suspendCmsMember,
   unsuspendCmsMember,
   type CmsMemberListQuery,
@@ -158,7 +161,9 @@ export {
   saveCmsMailTemplate,
   setCmsMailTemplateSending,
   setCmsMailConnectorSecret,
+  setCmsMailConnectorSpeed,
   testCmsMailConnector,
   testCmsMailTemplate,
   type CmsMailActivityQuery,
 } from './cmsMail'
+export * from './cmsMailCampaigns'

@@ -10,6 +10,7 @@ import { PLUGIN_ROUTES } from '../handlers/cms/plugins'
 import { DATA_ROW_ROUTES } from '../handlers/cms/data/rows'
 import { MEMBER_ROUTES } from '../handlers/cms/members'
 import { MAIL_ROUTES } from '../handlers/cms/mail'
+import { MAIL_CAMPAIGN_ROUTES } from '../handlers/cms/mailCampaigns'
 import { USERS_ROUTES } from '../handlers/cms/users'
 import { ROLES_ROUTES } from '../handlers/cms/roles'
 
@@ -27,7 +28,7 @@ test('the service catalog covers the operational route tables and contains uniqu
   expect(new Set(keys).size).toBe(keys.length)
   const tables = [
     ...FONTS_ROUTES, ...REGISTRY_ROUTES, ...MEDIA_ROUTES, ...MEDIA_FOLDER_ROUTES, ...LOOP_SOURCE_ROUTES,
-    ...PLUGIN_ROUTES, ...DATA_ROW_ROUTES, ...MEMBER_ROUTES, ...MAIL_ROUTES, ...USERS_ROUTES,
+    ...PLUGIN_ROUTES, ...DATA_ROW_ROUTES, ...MEMBER_ROUTES, ...MAIL_ROUTES, ...MAIL_CAMPAIGN_ROUTES, ...USERS_ROUTES,
     ...ROLES_ROUTES.filter(route => route.method === 'GET'), // mutations are installation-owner only
   ]
   for (const route of tables) {

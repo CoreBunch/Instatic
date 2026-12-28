@@ -77,6 +77,8 @@ Why the split:
 
 Use the in-house router for every internal admin navigation, including links rendered by the site editor. `react-router-dom` and raw `<a href="/admin...">` hard navigations are banned in admin UI by `admin-router-usage.test.ts`. `src/core/` and `src/modules/` stay router-free because they are shared engine / published-page code, not admin UI.
 
+**Unsaved work.** `useLeaveGuard(active, onLeave)` holds back an in-app navigation, the browser's Back and a reload while a screen has something to lose; code that switches views without changing the route asks with `askBeforeLeaving(leave)`. The Email workspace uses both.
+
 The route table (`src/admin/router.tsx`):
 
 | Path                                    | Component shorthand               |

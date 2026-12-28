@@ -65,6 +65,7 @@ export function auditTitle(
   const role = auditTargetRole(event, rolesById)
   const email = metadataString(event.metadata, 'email')
   const member = email ?? 'unknown'
+  const mailName = metadataString(event.metadata, 'name') ?? event.targetId ?? ''
   const pluginId = metadataString(event.metadata, 'pluginId') ?? event.targetId ?? 'Plugin'
   const dataTable = dataTableLabel(event)
   const dataRow = dataRowLabel(event)
@@ -164,12 +165,36 @@ export function auditTitle(
       return `Email connector ${metadataString(event.metadata, 'label') ?? ''} was removed`.replace('  ', ' ')
     case 'mail.connector.secret':
       return `The secret of email connector ${metadataString(event.metadata, 'label') ?? ''} was replaced`.replace('  ', ' ')
+    case 'mail.connector.speed':
+      return `The sending speed of email connector ${metadataString(event.metadata, 'label') ?? ''} was changed`.replace('  ', ' ')
     case 'mail.defaults.update':
       return 'Email defaults were updated'
     case 'mail.template.update':
       return `Email template ${event.targetId ?? ''} was edited`
     case 'mail.template.reset':
       return `Email template ${event.targetId ?? ''} was reset`
+    case 'mail.campaigns.settings':
+      return 'The settings of emails to members were updated'
+    case 'mail.campaigns.test':
+      return `A test email was sent to ${mailName}`
+    case 'mail.campaigns.subscribe':
+      return `${mailName} members were subscribed to email`
+    case 'mail.broadcast.schedule':
+      return `Broadcast ${mailName} was scheduled`
+    case 'mail.broadcast.pause':
+      return `Broadcast ${mailName} was paused`
+    case 'mail.broadcast.resume':
+      return `Broadcast ${mailName} was resumed`
+    case 'mail.broadcast.stop':
+      return `Broadcast ${mailName} was stopped`
+    case 'mail.broadcast.delete':
+      return `Broadcast ${mailName} was deleted`
+    case 'mail.automation.activate':
+      return `Automation ${mailName} was switched on`
+    case 'mail.automation.pause':
+      return `Automation ${mailName} was paused`
+    case 'mail.automation.delete':
+      return `Automation ${mailName} was deleted`
     case 'member.invite':
       return `Member ${member} was invited`
     case 'member.create':
@@ -180,6 +205,12 @@ export function auditTitle(
       return `Member ${member} was restored`
     case 'member.export':
       return `Member ${member}'s data was downloaded`
+    case 'member.email.start':
+      return `Member ${member} was subscribed to email`
+    case 'member.email.stop':
+      return `Member ${member} was unsubscribed from email`
+    case 'member.email.allow':
+      return `The email address of member ${member} was cleared for sending again`
     case 'member.signout':
       return `Member ${member} was signed out everywhere`
     case 'member.delete':

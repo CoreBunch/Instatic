@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createDbClient, type DbClient } from '../../../server/db'
 import { runMigrations } from '../../../server/db/runMigrations'
+import { vacuumInto } from '../../../server/manager/database'
 import { tryServeManager } from '../../../server/manager/handler'
 import { readManagerConfig } from '../../../server/manager/config'
 import { applyPendingRestore, hasPendingRestore, type ApplyOutcome } from '../../../server/manager/pending'
@@ -752,6 +753,49 @@ describe('Manager API — snapshot restore and credentials', () => {
     expect(res.status).toBe(202)
     await site.reboot()
     expect(await sessionCount(site)).toBe(1)
+  })
+})
+
+describe('Manager API: campaigns in a copy', () => {
+  async function startCampaigns(site: Instance): Promise<void> {
+    await site.db.unsafe(`
+      insert into mail_automations (id, name, status, trigger_json, audience_json, steps_json, created_at, updated_at)
+      values ('a', 'Welcome', 'active', '{}', '{}', '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`)
+    await site.db.unsafe(`
+      insert into mail_broadcasts (id, name, status, content_json, audience_json, timing_json, send_at, created_at, updated_at)
+      values ('b', 'News', 'scheduled', '{}', '{}', '{}', '2026-02-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`)
+  }
+  const states = async (db: DbClient) =>
+    (await db.unsafe<{ status: string }>('select status from mail_automations union all select status from mail_broadcasts')).rows.map((row) => row.status)
+
+  it('are held in a snapshot, which may be pulled and started elsewhere, and go on in the original', async () => {
+    const site = await instance()
+    await startCampaigns(site)
+    const snapshot = await (await site.call('POST', '/snapshots')).json()
+    const file = join(site.root, 'pulled.db')
+    const bytes = await (await site.call('GET', `/snapshots/${snapshot.id}`)).arrayBuffer()
+    expect(sha256(new Uint8Array(bytes))).toBe(snapshot.sha256)
+    await writeFile(file, new Uint8Array(bytes))
+    const { db } = createDbClient(`sqlite:${file}`)
+    expect(await states(db)).toEqual(['paused', 'draft'])
+    await db.close()
+    expect(await states(site.db)).toEqual(['active', 'scheduled'])
+  })
+
+  it('are held in a pushed database that another program copied, whatever happens to its sessions', async () => {
+    const source = await instance()
+    const target = await instance()
+    await startCampaigns(source)
+    const file = join(source.root, 'copied.db')
+    vacuumInto(source.dbFile, file)
+    const database = new Uint8Array(await readFile(file))
+    const { manifest } = await buildPush(source)
+    const body = JSON.stringify({ ...manifest, database: { sizeBytes: database.length, sha256: sha256(database) } })
+    const transfer = await (await target.call('POST', '/transfers', { body })).json()
+    await target.call('PUT', `/transfers/${transfer.id}/database?offset=0`, { body: database })
+    expect((await target.call('POST', `/transfers/${transfer.id}/commit`, { body: '{"revokeSessions":false}' })).status).toBe(202)
+    await target.reboot()
+    expect(await states(target.db)).toEqual(['paused', 'draft'])
   })
 })
 

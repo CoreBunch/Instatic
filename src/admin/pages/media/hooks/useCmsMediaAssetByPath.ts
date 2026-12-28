@@ -24,11 +24,15 @@ import { CanvasPreviewReadinessContext } from '@site/canvas/CanvasPreviewReadine
 // in this session is negligible memory.
 const cache = new Map<string, CmsMediaAsset>()
 let listPromise: Promise<CmsMediaAsset[]> | null = null
+/** The library was read: a path that is not in the cache is not in the library. */
+let listed = false
 const subscribers = new Set<() => void>()
 
 interface CachedAssetSnapshot {
   key: string
   assets: ReadonlyMap<string, CmsMediaAsset>
+  /** Every path was looked up, found or not. */
+  settled: boolean
 }
 
 const EMPTY_PATHS: string[] = []
@@ -57,6 +61,11 @@ function cachedAssetsForKey(key: string): ReadonlyMap<string, CmsMediaAsset> {
   return assets
 }
 
+function snapshotForKey(key: string): CachedAssetSnapshot {
+  const assets = cachedAssetsForKey(key)
+  return { key, assets, settled: listed || assets.size === pathsFromKey(key).length }
+}
+
 function cacheAssetList(assets: readonly CmsMediaAsset[]): void {
   for (const asset of assets) cache.set(asset.publicPath, asset)
   notifySubscribers()
@@ -66,6 +75,7 @@ function ensureList(): Promise<CmsMediaAsset[]> {
   if (listPromise) return listPromise
   listPromise = listCmsMediaAssets()
     .then((assets) => {
+      listed = true
       cacheAssetList(assets)
       return assets
     })
@@ -84,6 +94,7 @@ function ensureList(): Promise<CmsMediaAsset[]> {
  */
 export function refreshCmsMediaAssetCache(): void {
   cache.clear()
+  listed = false
   listPromise = null
   notifySubscribers()
 }
@@ -98,13 +109,15 @@ export function useCmsMediaAssetByPath(publicPath: string | null | undefined): C
 }
 
 export function useCmsMediaAssetsByPath(publicPaths: readonly string[]): ReadonlyMap<string, CmsMediaAsset> {
+  return useCmsMediaLookup(publicPaths).assets
+}
+
+/** The assets at these paths, and whether the ones that are not among them are known to be missing. */
+export function useCmsMediaLookup(publicPaths: readonly string[]): Pick<CachedAssetSnapshot, 'assets' | 'settled'> {
   const previewReadiness = use(CanvasPreviewReadinessContext)
   const key = publicPathsKey(publicPaths)
-  const [snapshot, setSnapshot] = useState<CachedAssetSnapshot>(() => ({
-    key,
-    assets: cachedAssetsForKey(key),
-  }))
-  const currentAssets = snapshot.key === key ? snapshot.assets : cachedAssetsForKey(key)
+  const [snapshot, setSnapshot] = useState<CachedAssetSnapshot>(() => snapshotForKey(key))
+  const current = snapshot.key === key ? snapshot : snapshotForKey(key)
 
   useEffect(() => {
     const paths = pathsFromKey(key)
@@ -113,7 +126,7 @@ export function useCmsMediaAssetsByPath(publicPaths: readonly string[]): Readonl
     let canceled = false
 
     const updateSnapshot = () => {
-      if (!canceled) setSnapshot({ key, assets: cachedAssetsForKey(key) })
+      if (!canceled) setSnapshot(snapshotForKey(key))
     }
 
     updateSnapshot()
@@ -133,5 +146,5 @@ export function useCmsMediaAssetsByPath(publicPaths: readonly string[]): Readonl
     }
   }, [key, previewReadiness])
 
-  return currentAssets
+  return current
 }

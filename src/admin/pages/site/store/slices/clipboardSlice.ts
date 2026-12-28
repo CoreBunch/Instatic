@@ -23,6 +23,8 @@
  * engine saved layouts use, so paste and layout insertion cannot drift.
  */
 
+import { isMailModuleId, siteClassCounterpart } from '@core/mail'
+import type { EditorSurface } from '@site/store/slices/site/types'
 import type { NodeTree, StyleRule, PageNode } from '@core/page-tree'
 import { getParent } from '@core/page-tree'
 import { firstOutletId, treeHasOutlet } from '@core/templates'
@@ -135,6 +137,21 @@ function topLevelOnly(tree: NodeTree<PageNode>, ids: string[]): string[] {
   return result
 }
 
+/** Something is copied, and it can go here: an email holds only what an inbox can show. */
+export function selectCanPaste(state: { clipboardEntry: ClipboardEntry | null; editorSurface: EditorSurface }): boolean {
+  if (state.clipboardEntry === null) return false
+  return state.editorSurface === 'site' || Object.values(state.clipboardEntry.nodes).every((node) => isMailModuleId(node.moduleId))
+}
+
+/**
+ * A class of the site has another id in an email, where it has plain values.
+ * What is pasted from one to the other takes the class that is there.
+ */
+function withClassesOf(nodes: Record<string, PageNode>, rules: Record<string, StyleRule>): Record<string, PageNode> {
+  const here = (id: string) => (!(id in rules) && siteClassCounterpart(id) in rules ? siteClassCounterpart(id) : id)
+  return Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, { ...node, classIds: node.classIds.map(here) }]))
+}
+
 // ---------------------------------------------------------------------------
 // Slice implementation
 // ---------------------------------------------------------------------------
@@ -239,7 +256,7 @@ export const createClipboardSlice: EditorStoreSliceCreator<ClipboardSlice> = (
     pasteNode: (targetNodeId) => {
       const state = get()
       const entry = state.clipboardEntry
-      if (!entry || entry.rootNodeIds.length === 0) return null
+      if (!entry || entry.rootNodeIds.length === 0 || !selectCanPaste(state)) return null
 
       const tree = getActiveTree(state)
       if (!tree) return null
@@ -278,7 +295,7 @@ export const createClipboardSlice: EditorStoreSliceCreator<ClipboardSlice> = (
         newRootIds.push(...insertSnapshotSubtrees(
           draftTree,
           site,
-          { rootNodeIds: entry.rootNodeIds, nodes: entry.nodes, classes: entry.classes },
+          { rootNodeIds: entry.rootNodeIds, nodes: withClassesOf(entry.nodes, site.styleRules), classes: entry.classes },
           location,
         ))
 

@@ -47,7 +47,7 @@ export function UsersPage() {
   if (canManageRoles) availableTabs.push('roles')
   if (canReadAudit) availableTabs.push('audit')
 
-  const [tab, setTab] = useState<UsersPageTab>('users')
+  const [tab, setTab] = useState<UsersPageTab>(() => (new URLSearchParams(window.location.search).has('member-settings') ? 'members' : 'users'))
   const location = useLocation()
   const navigate = useNavigate()
   const inviting = canManageUsers && new URLSearchParams(location.search).has('invite')

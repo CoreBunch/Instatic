@@ -8,7 +8,7 @@
  * decides who may call these, and audits the call.
  */
 import { DIRECTORY_PAGE_SIZE, directoryPageOffset } from '@core/users/directoryPagination'
-import { discardQueuedMailForMember } from '../mail/delivery'
+import { discardQueuedMailForMember } from '../mail/discard'
 import type { DbClient } from '../db/client'
 import type {
   MemberAdminStatus,
@@ -19,6 +19,7 @@ import type {
 } from '@core/members'
 import { listConnectedMemberApps } from '@core/loops'
 import { isoDate, nowIso } from '@core/utils/isoDate'
+import { getMailPreference, isMailSuppressed } from './mailPreferences'
 import { memberLinkPage, memberTokenLink, queueMemberMail } from './mail'
 import { getMemberPagePaths } from './pages'
 import {
@@ -35,6 +36,7 @@ import {
 } from './repository'
 import { revokeAllMemberAppGrants, revokeMemberAppGrant } from './apps/store'
 import { listMemberSessions, revokeAllMemberSessions } from './sessions'
+import { sqlParameters } from './sqlParameters'
 import { issueMemberToken, withdrawMemberTokens } from './tokens'
 
 /** The source recorded on a tag an administrator grants by hand. */
@@ -101,23 +103,11 @@ function toListItem(row: ListRow, tags: string[]): MemberListItem {
   }
 }
 
-/** Numbered (`$1`) or positional (`?`) placeholders, collected with their values. */
-function parameters(db: DbClient) {
-  const values: unknown[] = []
-  return {
-    values,
-    add(value: unknown): string {
-      values.push(value)
-      return db.dialect === 'postgres' ? `$${values.length}` : '?'
-    },
-  }
-}
-
 /** The tags each of these members holds right now, by member id. */
 async function activeTagsFor(db: DbClient, memberIds: readonly string[]): Promise<Map<string, string[]>> {
   const byMember = new Map<string, string[]>()
   if (memberIds.length === 0) return byMember
-  const params = parameters(db)
+  const params = sqlParameters(db)
   const now = params.add(nowIso())
   const ids = memberIds.map((id) => params.add(id)).join(', ')
   const { rows } = await db.unsafe<{ member_id: string; tag: string }>(
@@ -145,7 +135,7 @@ function likePattern(search: string): string {
 }
 
 export async function listMembersForAdmin(db: DbClient, filter: MemberListFilter = {}): Promise<MemberListResponse> {
-  const params = parameters(db)
+  const params = sqlParameters(db)
   const where = ['m.deleted_at is null']
   const search = filter.search?.trim() ?? ''
   if (search !== '') {
@@ -254,18 +244,21 @@ async function listTagGrants(db: DbClient, memberId: string): Promise<MemberTagG
 export async function getMemberForAdmin(db: DbClient, memberId: string): Promise<MemberDetail | null> {
   const member = await findMemberById(db, memberId)
   if (!member) return null
-  const [item, grants, sessions, connectedApps, events] = await Promise.all([
+  const [item, grants, sessions, connectedApps, events, preference, suppressed] = await Promise.all([
     listItemFor(db, member),
     listTagGrants(db, member.id),
     listMemberSessions(db, member.id),
     listConnectedMemberApps(db, member.id),
     listMemberEvents(db, member.id, 50),
+    getMailPreference(db, member.id),
+    isMailSuppressed(db, member.email),
   ])
   return {
     member: item,
     emailVerified: member.emailVerifiedAt !== null,
     profile: member.profile,
     grants,
+    email: { preference, suppressed },
     sessions,
     connectedApps: connectedApps.map((app) => ({
       id: app.id,

@@ -19,7 +19,7 @@
 import type { DbClient } from '../db/client'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { recordMail } from './activity'
-import { queueTemplateMail } from './delivery'
+import { queueTemplateMail } from './accept'
 
 interface BackgroundMailInput {
   key: string

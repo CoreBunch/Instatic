@@ -1,10 +1,17 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import type { MailTemplate } from '@core/mail'
 import { Button } from '@ui/components/Button'
 import { SearchBar } from '@ui/components/SearchBar'
 import { Select } from '@ui/components/Select'
 import { SettingsListSection } from '@admin/shared/SettingsWorkspace/SettingsListSection'
+import { templateMark } from '../marks'
 import styles from '../EmailPage.module.css'
+
+/** The colour and icon the header of an open template has, so the two belong together. */
+function GroupIcon({ group }: { group: string }) {
+  const { Icon, accent } = templateMark(group)
+  return <span className={styles.groupIcon} style={{ '--group-accent': accent } as CSSProperties} aria-hidden="true"><Icon size={13} /></span>
+}
 
 function templateStatus(template: MailTemplate): string {
   if (!template.sendingEnabled) return 'Sending off'
@@ -33,7 +40,7 @@ export function TemplateNavigation({ templates, selectedKey, onSelect }: {
       <aside className={styles.templateSidebar} aria-label="Available templates">
         <SearchBar value={search} onValueChange={setSearch} placeholder="Search templates" aria-label="Search templates" />
         {visibleGroups.map(({ label, items }) => (
-          <SettingsListSection key={label} label={label}>
+          <SettingsListSection key={label} label={label} icon={<GroupIcon group={label} />}>
             {items.map((template) => {
               const active = template.key === selectedKey
               const status = templateStatus(template)

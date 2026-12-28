@@ -7,9 +7,12 @@
  */
 import { nanoid } from 'nanoid'
 import type { DbClient } from '../db/client'
+import { readJsonColumn } from '../db/jsonColumn'
 import { emitMemberHook } from './hooks'
+import { normalizeMemberEmail } from './emailAddress'
+import { followMailAddress } from './mailPreferences'
 import { isoDate, isoDateOrNull, nowIso } from '@core/utils/isoDate'
-import { Type, safeParseValue, type Static, type TSchema } from '@core/utils/typeboxHelpers'
+import { Type } from '@core/utils/typeboxHelpers'
 import {
   DEFAULT_MEMBER_SETTINGS,
   isGrantableMemberTag,
@@ -51,12 +54,6 @@ interface MemberRow {
 const MEMBER_COLUMNS = `id, email, email_normalized, password_hash, status, email_verified_at,
   profile_json, last_login_at, created_at`
 
-/** Validate a `*_json` column (both adapters hand it back already parsed). */
-function readJsonColumn<T extends TSchema>(schema: T, value: unknown, fallback: Static<T>): Static<T> {
-  const parsed = safeParseValue(schema, value)
-  return parsed.ok ? parsed.value : fallback
-}
-
 function rowToMember(row: MemberRow): MemberRecord {
   return {
     id: row.id,
@@ -69,10 +66,6 @@ function rowToMember(row: MemberRow): MemberRecord {
     lastLoginAt: isoDateOrNull(row.last_login_at),
     createdAt: isoDate(row.created_at),
   }
-}
-
-export function normalizeMemberEmail(email: string): string {
-  return email.trim().toLowerCase()
 }
 
 // ─── Members ───────────────────────────────────────────────────────────────
@@ -127,6 +120,7 @@ export async function createMember(db: DbClient, input: CreateMemberInput): Prom
     if (await findMemberByEmail(db, email)) return null
     throw err
   }
+  await followMailAddress(db, id, email)
   emitMemberHook('member.created', { memberId: id, email })
   if (input.verified) emitMemberHook('member.verified', { memberId: id, email })
   return findMemberById(db, id)
@@ -161,7 +155,8 @@ export async function setMemberProfile(db: DbClient, memberId: string, profile: 
 
 /**
  * Move a member to a new, verified address. Returns false when another live
- * member took the address in the meantime.
+ * member took the address in the meantime. The date of the first confirmation
+ * stays: it is when they joined, and automations go by it.
  */
 export async function setMemberEmail(db: DbClient, memberId: string, email: string): Promise<boolean> {
   const now = nowIso()
@@ -169,9 +164,10 @@ export async function setMemberEmail(db: DbClient, memberId: string, email: stri
     await db`
       update members
          set email = ${email.trim()}, email_normalized = ${normalizeMemberEmail(email)},
-             email_verified_at = ${now}, updated_at = ${now}
+             email_verified_at = coalesce(email_verified_at, ${now}), updated_at = ${now}
        where id = ${memberId}
     `
+    await followMailAddress(db, memberId, email)
     return true
   } catch (err) {
     const holder = await findMemberByEmail(db, email)
@@ -204,6 +200,13 @@ export async function anonymizeMember(db: DbClient, memberId: string): Promise<v
     `
     await tx`delete from member_app_grants where member_id = ${memberId}`
     await tx`delete from member_tags where member_id = ${memberId}`
+    await tx`delete from member_activity_hours where member_id = ${memberId}`
+    await tx`delete from mail_preferences where member_id = ${memberId}`
+    await tx`update mail_suppressions set member_id = null where member_id = ${memberId}`
+    await tx`delete from mail_automation_runs where member_id = ${memberId}`
+    await tx`delete from mail_deliveries where member_id = ${memberId} and status = 'pending'`
+    // The counts of a broadcast stay right; whose address it was is gone.
+    await tx`update mail_deliveries set address_hash = null where member_id = ${memberId}`
     await tx`
       update member_events set ip_address = null, user_agent = null, metadata_json = '{}'
        where member_id = ${memberId}
@@ -339,6 +342,20 @@ export async function revokeMemberTag(
   `
 }
 
+/** Give a member a tag for good, unless they hold it from this source already or it is one nobody can be given. */
+export async function giveMemberTag(db: DbClient, memberId: string, tag: string, source: string): Promise<void> {
+  if (isGrantableMemberTag(tag)) await grantMemberTagIfAbsent(db, { memberId, tag, source })
+}
+
+/**
+ * Take a tag off a member. Only grants made on the site itself (by an
+ * administrator or an automation) are taken back: one a plugin gave, such as
+ * a paid plan, is that plugin's to end.
+ */
+export async function dropMemberTag(db: DbClient, memberId: string, tag: string): Promise<void> {
+  await db`delete from member_tags where member_id = ${memberId} and tag = ${tag} and source in ('admin', 'automation')`
+}
+
 export async function toCurrentMember(db: DbClient, member: MemberRecord): Promise<CurrentMember> {
   return {
     id: member.id,
@@ -369,6 +386,8 @@ export type MemberEventKind =
   | 'deleted'
   | 'app_connected'
   | 'app_disconnected'
+  | 'email_subscribed'
+  | 'email_unsubscribed'
   // Done by a plugin (`metadata.plugin` names it), not by the member.
   | 'created_by_plugin'
   // Done by an administrator, not by the member.

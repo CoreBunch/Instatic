@@ -84,6 +84,9 @@ function areCanvasTransformSnapshotsEqual(
  */
 const ANIMATED_TRANSFORM_MS = 220
 
+/** Room left on each side when all frames are fitted into view. */
+const FIT_MARGIN = 48
+
 /** Escape a value for safe interpolation into an attribute-equals selector. */
 function cssAttrEscape(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
@@ -93,6 +96,8 @@ export function useCanvas({ canvasRootRef, transformLayerRef, enabled }: UseCanv
   // Ref-based transform — not React state — avoids re-renders during interaction
   const transformRef = useRef<Transform>({ zoom: 1, panX: 0, panY: 0 })
   const fittedPhoneFrame = useRef(false)
+  /** Where `fitAllFrames` last put the canvas. */
+  const fitted = useRef<Transform | null>(null)
   const rafRef = useRef<number | null>(null)
   const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const animatingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -292,6 +297,33 @@ export function useCanvas({ canvasRootRef, transformLayerRef, enabled }: UseCanv
     },
     [canvasRootRef, transformLayerRef, applyTransformToDOM, setCanvasTransform],
   )
+
+  /**
+   * Show every frame side by side, as large as fits (never above 100%). For a
+   * document whose frames are few and narrow, where the point is to see them
+   * together. Returns `false` until the frames are laid out.
+   *
+   * Exception #1: referenced in CanvasRoot's initial-focus useEffect dep array.
+   */
+  const fitAllFrames = useCallback((): boolean => {
+    const root = canvasRootRef.current
+    const layer = transformLayerRef.current
+    if (!root || !layer || !root.clientWidth || !layer.querySelector('[data-testid^="canvas-frame-"]')) return false
+    const zoom = clampZoom(Math.min(1, (root.clientWidth - FIT_MARGIN * 2) / layer.offsetWidth))
+    const scaled = { ...transformRef.current, zoom }
+    applyTransformToDOM(scaled)
+    const target = panToCenterBreakpointFrame(root, layer, scaled)
+    if (!target) return false
+    const next = { zoom, panX: clampPan(target.panX), panY: clampPan(target.panY) }
+    transformRef.current = next
+    applyTransformToDOM(next)
+    setCanvasTransform(next.zoom, next.panX, next.panY)
+    fitted.current = next
+    return true
+  }, [canvasRootRef, transformLayerRef, applyTransformToDOM, setCanvasTransform])
+
+  /** Whether the canvas is still where `fitAllFrames` put it. Exception #1: used in a CanvasRoot effect. */
+  const atFit = useCallback((): boolean => transformRef.current === fitted.current, [])
 
   // ─── Spacebar tracking (for Space+drag pan) ───────────────────────────────
 
@@ -585,6 +617,8 @@ export function useCanvas({ canvasRootRef, transformLayerRef, enabled }: UseCanv
     handleKeyDown,
     panBy,
     centerOnBreakpointFrame,
+    fitAllFrames,
+    atFit,
     /** Whether a space-pan drag is in progress */
     isDragging: isDraggingRef,
   }

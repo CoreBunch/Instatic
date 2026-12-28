@@ -13,6 +13,7 @@ import { isoDate, nowIso } from '@core/utils/isoDate'
 import { createSessionToken, hashSessionToken } from '../auth/tokens'
 import { publicOriginIsHttps } from '../auth/security'
 import { instaticCookieName } from '../cookieNames'
+import { recordMemberActivity } from './activityHours'
 import { findMemberById, type MemberRecord, type MemberEventContext } from './repository'
 
 const ABSOLUTE_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000
@@ -175,6 +176,7 @@ export async function createMemberSession(
       ${createdAt}, ${createdAt}, ${expiresAt}
     )
   `
+  await recordMemberActivity(db, memberId, now)
   return { token, expiresAt }
 }
 
@@ -212,6 +214,7 @@ export async function findMemberSession(
   if (!row) return null
   if (now - new Date(isoDate(row.last_seen_at)).getTime() > TOUCH_INTERVAL_MS) {
     await db`update member_sessions set last_seen_at = ${current} where id_hash = ${idHash}`
+    await recordMemberActivity(db, row.member_id, now)
   }
   return {
     idHash: row.id_hash,

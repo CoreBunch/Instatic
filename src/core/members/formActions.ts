@@ -168,6 +168,28 @@ export const MEMBER_FORM_ACTIONS: readonly MemberFormAction[] = [
     successMessage: 'Your address is changed.',
   },
   {
+    action: 'email/unsubscribe',
+    label: 'Unsubscribe from email',
+    group: 'emailLink',
+    description: 'For the page an unsubscribe link opens: stops broadcasts to the member. Also works for a signed-in member.',
+    fields: [],
+    linkParam: 'token',
+    signedIn: false,
+    submitLabel: 'Unsubscribe',
+    successMessage: 'You are unsubscribed. You will still get email about your account.',
+  },
+  {
+    action: 'email/subscribe',
+    label: 'Subscribe to email',
+    group: 'account',
+    description: 'The member agrees to receive broadcasts. Works for a signed-in member, and on the page an unsubscribe link opens.',
+    fields: [],
+    linkParam: 'token',
+    signedIn: false,
+    submitLabel: 'Subscribe',
+    successMessage: 'You are subscribed.',
+  },
+  {
     action: 'profile',
     label: 'Update profile',
     group: 'account',
@@ -269,6 +291,7 @@ export const MEMBER_PAGE_FORM_ACTIONS = {
   emailChange: ['email/confirm'],
   appSignIn: ['apps/approve'],
   appPair: [PAIR_FORM_ACTION],
+  emailPreferences: ['email/unsubscribe'],
 } as const satisfies Record<string, readonly string[]>
 
 export const DEFAULT_MEMBER_FORM_ACTION = 'login'

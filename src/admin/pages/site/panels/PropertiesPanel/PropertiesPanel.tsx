@@ -75,6 +75,7 @@ export function PropertiesPanel({ variant = 'floating' }: PropertiesPanelProps) 
   // ─── Auto-open when a node is selected (Guideline #358 / Architect #504) ──
   usePropertiesPanelAutoOpen()
 
+  const isEmail = useEditorStore((s) => s.editorSurface === 'email')
   const data = usePropertiesPanelData()
   const phone = useMobileViewport()
   const closePanel = () => {
@@ -138,6 +139,7 @@ export function PropertiesPanel({ variant = 'floating' }: PropertiesPanelProps) 
   const moduleTabContent: React.ReactNode = renderModuleTabContent({
     selectedNode: data.selectedNode,
     selectedNodeId: data.selectedNodeId,
+    isEmail,
     definition: data.definition,
     resolvedPropsForBreakpoint: data.resolvedPropsForBreakpoint,
     overrideKeys: data.overrideKeys,

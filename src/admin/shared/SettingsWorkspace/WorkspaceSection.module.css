@@ -6,6 +6,12 @@
   flex-wrap: wrap;
   gap: var(--space-xl);
 }
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-l);
+  min-width: 0;
+}
 .sectionHeader h1 {
   margin: 0;
   color: var(--text-bright);

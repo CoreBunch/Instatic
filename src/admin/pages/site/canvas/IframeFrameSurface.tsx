@@ -205,6 +205,7 @@ export const IframeFrameSurface = forwardRef<IframeFrameSurfaceHandle, IframeFra
     ref,
     ) {
       const isLive = interaction === 'live'
+      const isEmail = useEditorStore((s) => s.editorSurface === 'email')
       const iframeRef = useRef<HTMLIFrameElement | null>(null)
       const [iframeDoc, setIframeDoc] = useState<Document | null>(null)
 
@@ -671,7 +672,7 @@ export const IframeFrameSurface = forwardRef<IframeFrameSurfaceHandle, IframeFra
                 <ClassStyleInjector targetDocument={iframeDoc} viewport={viewport} />
                 <UserStylesheetInjector targetDocument={iframeDoc} viewport={viewport} />
                 {/* Stylesheets plugins add to published pages (same layer; scripts never load here) */}
-                <PluginStylesheetInjector targetDocument={iframeDoc} viewport={viewport} />
+                {!isEmail && <PluginStylesheetInjector targetDocument={iframeDoc} viewport={viewport} />}
                 {children}
                 {/* Runtime scripts (opt-in) run against the node tree mounted
                     above. Empty list = no-op, so this is safe to always mount. */}

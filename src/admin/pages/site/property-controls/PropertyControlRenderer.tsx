@@ -36,6 +36,8 @@ import { UrlControl } from './UrlControl'
 import { SvgControl } from './SvgControl'
 import { DataTableControl } from './DataTableControl'
 import { DynamicBindingControl } from './DynamicBindingControl'
+import { InsertVariableButton } from './InsertVariableButton'
+import { useInsertableVariables } from './insertableVariables'
 import { getDynamicBindingMode } from '@admin/shared/DataBindingPicker/bindingCompatibility'
 import { cn } from '@ui/cn'
 import styles from './controls.module.css'
@@ -241,7 +243,18 @@ export function PropertyControlRenderer({
     return inner
   }
 
-  const inner = renderControl()
+  const variables = useInsertableVariables()
+  const takesVariables = control.type === 'text' || control.type === 'textarea' || control.type === 'url'
+  const inner = renderControl(
+    takesVariables && variables.length > 0 && !effectiveDisabled ? (
+      <InsertVariableButton
+        fieldId={`ctrl-${propKey}`}
+        variables={control.type === 'url' ? variables.filter((variable) => variable.isAddress) : variables}
+        value={String(value ?? '')}
+        onChange={(next) => onChange(propKey, next)}
+      />
+    ) : undefined,
+  )
   // Unknown or unimplemented control types (and richtext) render nothing.
   if (inner === null) return null
 

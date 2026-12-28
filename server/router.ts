@@ -10,6 +10,8 @@ import {
   tryServePublicRoute,
   trySetupRedirect,
 } from './publish/publicRoutes'
+import { handlePublicMailRequest } from './mail/campaigns/publicHandler'
+import { PUBLIC_MAIL_PREFIX } from './mail/campaigns/tokens'
 import type { DbClient } from './db/client'
 import type { RouteHandler, ServerRuntime } from './serverRuntime'
 import { readStaticAsset } from './publish/staticArtefact'
@@ -80,6 +82,8 @@ const routes: readonly RouteHandler[] = [
   tryServePublicForm,
   // Site members: sign-up, sign-in and account actions for published pages.
   tryServeMembers,
+  // The links in broadcasts: unsubscribe, counted clicks, provider reports.
+  tryServePublicMail,
   // Plugin routes for the published site: public endpoints and member-only ones.
   tryServePublicPluginRoute,
   tryServeRuntimeAsset,
@@ -246,6 +250,11 @@ function tryServeMembers(req: Request, runtime: ServerRuntime, url: URL, pathnam
   if (pathname === MEMBER_OAUTH_METADATA_PATH) return handleMemberOAuthRequest(req, runtime.db, url)
   if (!pathname.startsWith(MEMBERS_PATH_PREFIX)) return null
   return handleMemberRequest(req, runtime.db, url)
+}
+
+function tryServePublicMail(req: Request, runtime: ServerRuntime, url: URL, pathname: string): Promise<Response> | null {
+  if (!pathname.startsWith(PUBLIC_MAIL_PREFIX)) return null
+  return handlePublicMailRequest(req, runtime.db, url)
 }
 
 function tryServePublicPluginRoute(req: Request, runtime: ServerRuntime, url: URL, pathname: string): Promise<Response> | null {

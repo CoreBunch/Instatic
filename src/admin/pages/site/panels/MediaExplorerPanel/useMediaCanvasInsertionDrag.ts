@@ -23,6 +23,7 @@ const DRAG_THRESHOLD_PX = 6
 
 export function useMediaCanvasInsertionDrag() {
   const canvasPage = useEditorStore(selectActiveCanvasPage)
+  const surface = useEditorStore((s) => s.editorSurface)
   const setActiveBreakpoint = useEditorStore((s) => s.setActiveBreakpoint)
   const insertModule = useInsertModule()
   const suppressClickRef = useRef(false)
@@ -44,7 +45,7 @@ export function useMediaCanvasInsertionDrag() {
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
     if (event.button !== 0) return
-    const insertion = mediaCanvasInsertionForAsset(asset)
+    const insertion = mediaCanvasInsertionForAsset(asset, surface)
     if (!insertion) return
 
     const startX = event.clientX

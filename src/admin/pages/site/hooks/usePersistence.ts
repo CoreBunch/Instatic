@@ -118,7 +118,7 @@ export function usePersistence(
 
     async function load(): Promise<void> {
       // Read actions point-in-time — no React subscription needed.
-      const { site: loadedSite, loadSite, createSite, clearSite } = useEditorStore.getState()
+      const { site: loadedSite, editorSurface, loadSite, createSite, clearSite } = useEditorStore.getState()
 
       // Every doc id the editor mints from here on carries this branch.
       const activeBranchId = useBranchStore.getState().activeBranchId
@@ -127,8 +127,10 @@ export function usePersistence(
       // A different branch: the in-memory site (and the detached docs seeded
       // from it under the old branch's ids) must not stay on screen or accept
       // edits while the new branch loads. Clearing drops both at once.
-      if (branchChanged && loadedSite) clearSite()
-      const existingSite = branchChanged ? null : loadedSite
+      // An email left behind by the email builder is not a site at all.
+      const isEmail = editorSurface === 'email'
+      if ((branchChanged || isEmail) && loadedSite) clearSite()
+      const existingSite = branchChanged || isEmail ? null : loadedSite
 
       const pendingCmsSiteReload = hasPendingCmsSiteReload()
       const shouldReloadExistingSite = existingSite

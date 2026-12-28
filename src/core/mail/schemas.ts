@@ -7,6 +7,7 @@
  * `hasSecret` instead.
  */
 import { Type, type Static } from '@sinclair/typebox'
+import { MailDesignSchema } from './design/schema'
 
 /** Header-safe single line: no CR or LF, so a value can never add a header. */
 const SINGLE_LINE = '^[^\\r\\n]*$'
@@ -129,6 +130,24 @@ export const MailConnectorSecretInputSchema = Type.Object(
   { additionalProperties: false },
 )
 
+/** How many emails a second a connector may be asked to send. */
+export const MAIL_SPEED_LIMITS = { min: 1, max: 100 } as const
+
+/**
+ * The speed a connector starts with: a little under what a new account at
+ * that provider is allowed, or a careful ten where the provider names no number.
+ */
+export const DEFAULT_MAIL_SPEED: Readonly<Record<MailConnectorKind, number>> = {
+  smtp: 10, ses: 10, resend: 8, postmark: 10, mailgun: 10, brevo: 50,
+}
+
+const EmailsPerSecondSchema = Type.Integer({ minimum: MAIL_SPEED_LIMITS.min, maximum: MAIL_SPEED_LIMITS.max })
+
+export const MailConnectorSpeedInputSchema = Type.Object(
+  { emailsPerSecond: EmailsPerSecondSchema },
+  { additionalProperties: false },
+)
+
 const ConnectorCommon = {
   id: Type.String(),
   label: Type.String(),
@@ -140,6 +159,8 @@ const ConnectorCommon = {
   lastError: Type.Union([Type.String(), Type.Null()]),
   /** True while queued email is held because this connector refuses the account (see `lastError`). */
   deliveryPaused: Type.Boolean(),
+  /** The most emails a second this server hands to it. */
+  emailsPerSecond: EmailsPerSecondSchema,
   createdAt: Type.String(),
 }
 
@@ -153,15 +174,50 @@ export const MailConnectorSchema = Type.Union([
 ])
 export type MailConnector = Static<typeof MailConnectorSchema>
 
+// ─── Sender ────────────────────────────────────────────────────────────────
+
+/** Who an email is from. The site has one, broadcasts may have another, and so may a single email: what is left empty comes from the one before. */
+export interface MailSender {
+  fromAddress: string
+  fromName: string
+  replyTo: string
+}
+
+/** The sender after every step, the most general first. */
+export function resolveMailSender(...senders: readonly MailSender[]): MailSender {
+  const last = (key: keyof MailSender) => senders.map((sender) => sender[key].trim()).findLast((value) => value !== '') ?? ''
+  return { fromAddress: last('fromAddress'), fromName: last('fromName'), replyTo: last('replyTo') }
+}
+
+/** What is wrong with a sender's addresses, or null. */
+export function mailSenderProblem({ fromAddress, replyTo }: MailSender): string | null {
+  const valid = (address: string) => address.trim() === '' || (address.trim().length <= 320 && new RegExp(MAIL_ADDRESS_PATTERN).test(address.trim()))
+  if (!valid(fromAddress)) return 'The sender address is not a valid email address.'
+  if (!valid(replyTo)) return 'The reply-to address is not a valid email address.'
+  return null
+}
+
+/** The sender of one email, as it is being typed: `mailSenderProblem` says whether it can be used. */
+export const OwnSenderFields = {
+  fromAddress: Type.String({ maxLength: 320, pattern: SINGLE_LINE }),
+  fromName: Type.String({ maxLength: 120, pattern: SINGLE_LINE }),
+  replyTo: Type.String({ maxLength: 320, pattern: SINGLE_LINE }),
+}
+
 // ─── Defaults ──────────────────────────────────────────────────────────────
+
+const SenderFields = {
+  fromAddress: Type.Union([MailAddressSchema, Type.Literal('')]),
+  fromName: Type.String({ maxLength: 120, pattern: SINGLE_LINE }),
+  replyTo: Type.Union([MailAddressSchema, Type.Literal('')]),
+}
+export const MailSenderSchema = Type.Object(SenderFields, { additionalProperties: false })
 
 export const MailDefaultsSchema = Type.Object(
   {
     /** The connector every email goes through, or null when none is chosen. */
     defaultConnectorId: Type.Union([Type.String(), Type.Null()]),
-    fromAddress: Type.Union([MailAddressSchema, Type.Literal('')]),
-    fromName: Type.String({ maxLength: 120, pattern: SINGLE_LINE }),
-    replyTo: Type.Union([MailAddressSchema, Type.Literal('')]),
+    ...SenderFields,
   },
   { additionalProperties: false },
 )
@@ -200,12 +256,17 @@ export const MailConnectorResponseSchema = Type.Object({ connector: MailConnecto
 
 // ─── Templates ─────────────────────────────────────────────────────────────
 
+/** How an email is written: `text` (Markdown), or `design` (the canvas builder). */
+export const MailFormatSchema = Type.Union([Type.Literal('text'), Type.Literal('design')])
+
 export const MailTemplateVariableSchema = Type.Object({
   /** The token name, written `{name}` in a subject or body. */
   name: Type.String(),
   label: Type.String(),
   /** The value the preview shows: the site's real one for `site.*`, a realistic made-up one otherwise. */
   sample: Type.String(),
+  /** What is written instead when a member has no value: put into the text with the variable, to be changed there. */
+  fallback: Type.Optional(Type.String()),
   /**
    * What the value is. A `link` is an address: it is put into an email only
    * where it stands alone or is the whole address of a link. `text` (the
@@ -221,8 +282,14 @@ export const MailTemplateSchema = Type.Object({
   description: Type.String(),
   group: Type.String(),
   variables: Type.Array(MailTemplateVariableSchema),
+  format: MailFormatSchema,
   subject: Type.String(),
+  preheader: Type.String(),
   body: Type.String(),
+  /** The canvas version of the email, when one was made. */
+  design: Type.Union([MailDesignSchema, Type.Null()]),
+  /** Its own sender. Empty means the site's. */
+  ...OwnSenderFields,
   sendingEnabled: Type.Boolean(),
   /** False while the template still has its built-in wording. */
   customised: Type.Boolean(),
@@ -242,8 +309,12 @@ export const MailTemplateSendingSchema = Type.Object(
 
 export const MailTemplateInputSchema = Type.Object(
   {
+    format: MailFormatSchema,
     subject: Type.String({ minLength: 1, maxLength: 200, pattern: SINGLE_LINE }),
+    preheader: Type.String({ maxLength: 200, pattern: SINGLE_LINE }),
     body: Type.String({ minLength: 1, maxLength: 20000 }),
+    design: Type.Union([MailDesignSchema, Type.Null()]),
+    ...OwnSenderFields,
   },
   { additionalProperties: false },
 )

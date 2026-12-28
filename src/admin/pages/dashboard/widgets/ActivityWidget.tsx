@@ -91,6 +91,8 @@ function actionVerb(action: string): string {
       return 'removed an email connector'
     case 'mail.connector.secret':
       return 'replaced an email connector secret'
+    case 'mail.connector.speed':
+      return 'changed the speed of an email connector'
     case 'mail.defaults.update':
       return 'updated the email defaults'
     case 'mail.template.update':

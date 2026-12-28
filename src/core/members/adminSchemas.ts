@@ -81,6 +81,16 @@ export const MemberDetailSchema = Type.Object({
   emailVerified: Type.Boolean(),
   profile: MemberProfileSchema,
   grants: Type.Array(MemberTagGrantSchema),
+  /** Whether broadcasts may be sent to them. */
+  email: Type.Object({
+    /** Their answer, and when they gave it. Null when they were never asked. */
+    preference: Type.Union([
+      Type.Object({ status: Type.Union([Type.Literal('subscribed'), Type.Literal('unsubscribed')]), source: Type.String(), changedAt: Type.String() }),
+      Type.Null(),
+    ]),
+    /** The address bounced for good, or its owner reported spam. */
+    suppressed: Type.Boolean(),
+  }),
   /** Devices the member is signed in on. */
   sessions: Type.Array(
     Type.Object({

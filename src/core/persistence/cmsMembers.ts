@@ -97,6 +97,18 @@ export function unsuspendCmsMember(id: string): Promise<MemberDetail> {
   return changeMember(id, '/unsuspend', 'POST', undefined, 'The member could not be restored')
 }
 
+export function startCmsMemberEmails(id: string): Promise<MemberDetail> {
+  return changeMember(id, '/start-emails', 'POST', undefined, 'The member could not be subscribed')
+}
+
+export function stopCmsMemberEmails(id: string): Promise<MemberDetail> {
+  return changeMember(id, '/stop-emails', 'POST', undefined, 'The member could not be unsubscribed')
+}
+
+export function allowCmsMemberEmails(id: string): Promise<MemberDetail> {
+  return changeMember(id, '/allow-emails', 'POST', undefined, 'The address could not be cleared')
+}
+
 export function signOutCmsMember(id: string): Promise<MemberDetail> {
   return changeMember(id, '/sign-out', 'POST', undefined, 'The member could not be signed out')
 }

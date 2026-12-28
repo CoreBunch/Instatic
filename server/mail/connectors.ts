@@ -11,6 +11,7 @@
 import { nanoid } from 'nanoid'
 import type { DbClient } from '../db/client'
 import {
+  DEFAULT_MAIL_SPEED,
   MAIL_CONNECTOR_CONFIG_SCHEMAS,
   MAIL_CONNECTOR_KINDS,
   type KeyOnlyConnectorConfig,
@@ -37,11 +38,12 @@ interface ConnectorRow {
   last_used_at: Date | string | null
   last_error: string | null
   delivery_paused_at: Date | string | null
+  emails_per_second: number | null
   created_at: Date | string
 }
 
 const COLUMNS = `id, kind, label, config_json, secret_ciphertext, secret_iv, key_fingerprint,
-  last_used_at, last_error, delivery_paused_at, created_at`
+  last_used_at, last_error, delivery_paused_at, emails_per_second, created_at`
 
 /** A connector with its secret decrypted, for one send. */
 export type ResolvedConnector = TypedConfig & { id: string; label: string; secret: string }
@@ -85,6 +87,7 @@ async function toView(row: ConnectorRow, fingerprint: string): Promise<MailConne
     lastUsedAt: isoDateOrNull(row.last_used_at),
     lastError: row.last_error,
     deliveryPaused: row.delivery_paused_at !== null,
+    emailsPerSecond: Number(row.emails_per_second ?? DEFAULT_MAIL_SPEED[typed.kind]),
     createdAt: isoDate(row.created_at),
   }
 }
@@ -166,6 +169,13 @@ export async function setMailConnectorSecret(db: DbClient, id: string, secret: s
   return rows.length > 0
 }
 
+export async function setMailConnectorSpeed(db: DbClient, id: string, emailsPerSecond: number): Promise<boolean> {
+  const { rowCount } = await db`
+    update mail_connectors set emails_per_second = ${emailsPerSecond}, updated_at = ${nowIso()} where id = ${id}
+  `
+  return rowCount > 0
+}
+
 export async function deleteMailConnector(db: DbClient, id: string): Promise<boolean> {
   const { rows } = await db<{ id: string }>`delete from mail_connectors where id = ${id} returning id`
   return rows.length > 0
@@ -188,6 +198,9 @@ export async function resolveConnector(db: DbClient, id: string): Promise<Resolv
   return { ...typed, id: row.id, label: row.label, secret }
 }
 
+/** A use that worked is written down again only after this long, unless there is an error or a pause to clear. */
+const NOTE_USE_EVERY_MS = 10_000
+
 /**
  * Record how the last use of a connector went. A use that worked also lifts
  * a pause: the account is evidently accepted again.
@@ -199,6 +212,8 @@ export async function noteConnectorUse(db: DbClient, id: string, error: string |
       update mail_connectors
          set last_used_at = ${now}, last_error = null, delivery_paused_at = null, updated_at = ${now}
        where id = ${id}
+         and (last_error is not null or delivery_paused_at is not null or last_used_at is null
+              or last_used_at < ${new Date(Date.now() - NOTE_USE_EVERY_MS).toISOString()})
     `
     return
   }

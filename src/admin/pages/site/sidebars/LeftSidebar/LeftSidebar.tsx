@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, type CSSProperties, type ReactNode } from 'react'
 import { useEditorStore } from '@site/store/store'
-import type { LeftSidebarPanelId, PanelMode } from '@site/store/slices/uiSlice'
+import type { LeftSidebarPanelId } from '@site/store/slices/leftDock'
+import type { PanelMode } from '@site/store/slices/uiSlice'
 import { AgentStoreProvider } from '@admin/ai/AgentStoreContext'
 import { FrameworkPanel } from '@site/panels/FrameworkPanel'
 import { ExplorerPanel } from '@site/panels/ExplorerPanel'
@@ -31,7 +32,7 @@ const PANEL_LABELS: Record<LeftSidebarPanelId, string> = {
 }
 
 interface LeftSidebarProps {
-  workspace?: 'site' | 'content' | 'media'
+  workspace?: 'site' | 'content' | 'media' | 'email'
   railOnly?: boolean
   editable?: boolean
   canUseAiChat?: boolean
@@ -72,12 +73,13 @@ export function LeftSidebar({
 
   const effectiveActivePanel = activeDockedPanel === null
     ? null
-    : canShowBuiltInPanel(activeDockedPanel, editable, canUseAiChat)
+    : canShowBuiltInPanel(activeDockedPanel, editable, canUseAiChat, workspace)
       ? activeDockedPanel
       : editable
         ? null
         : 'explorer'
-  const dockedPluginPanelId = editable && pluginPanelMode === 'docked'
+  const isEmail = workspace === 'email'
+  const dockedPluginPanelId = editable && !isEmail && pluginPanelMode === 'docked'
     ? activePluginPanelId
     : null
   const panelExpanded = !railOnly
@@ -118,13 +120,13 @@ export function LeftSidebar({
             <BuiltInPanelHost panel="selectors" open={selectorsOpen} activeDockedPanel={effectiveActivePanel}>
               {(props) => <SelectorsPanel {...props} />}
             </BuiltInPanelHost>
-            <BuiltInPanelHost panel="framework" open={frameworkOpen} activeDockedPanel={effectiveActivePanel}>
+            {!isEmail && <BuiltInPanelHost panel="framework" open={frameworkOpen} activeDockedPanel={effectiveActivePanel}>
               {(props) => <FrameworkPanel {...props} />}
-            </BuiltInPanelHost>
-            <BuiltInPanelHost panel="dependencies" open={dependenciesOpen} activeDockedPanel={effectiveActivePanel}>
+            </BuiltInPanelHost>}
+            {!isEmail && <BuiltInPanelHost panel="dependencies" open={dependenciesOpen} activeDockedPanel={effectiveActivePanel}>
               {(props) => <DependenciesPanel {...props} />}
-            </BuiltInPanelHost>
-            {activePluginPanelId !== null && (
+            </BuiltInPanelHost>}
+            {activePluginPanelId !== null && !isEmail && (
               <FloatingPanelHost
                 panelId="plugin"
                 label="Plugin"
@@ -255,7 +257,9 @@ function canShowBuiltInPanel(
   panel: LeftSidebarPanelId,
   editable: boolean,
   canUseAiChat: boolean,
+  workspace: LeftSidebarProps['workspace'],
 ): boolean {
+  if (workspace === 'email') return panel === 'explorer' || panel === 'selectors'
   if (panel === 'agent') return canUseAiChat
   return editable || READ_ONLY_RAIL_IDS.has(panel)
 }

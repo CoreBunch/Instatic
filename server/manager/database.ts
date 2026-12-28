@@ -11,6 +11,7 @@ import { Database } from 'bun:sqlite'
 import { lstatSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isSqliteUrl, parseSqlitePath } from '../db'
+import { holdCampaigns } from '../mail/campaigns/copies'
 import { memberCredentialRevocations } from '../members/recovery'
 
 /** Absolute path of the live SQLite file, or null for a Postgres instance. */
@@ -75,6 +76,16 @@ export const sessionRevocations = {
  * configuration and travel with the rest of the data.
  */
 export function revokeStagedSessions(file: string): void {
+  runOnStaged(file, sessionRevocations)
+}
+
+/** Keep a copy from emailing the members the site it was made from still writes to. */
+export function holdStagedCampaigns(file: string): void {
+  runOnStaged(file, holdCampaigns)
+}
+
+/** Run each statement whose table the database has: it may come from an older release. */
+function runOnStaged(file: string, statements: Record<string, string>): void {
   const db = new Database(file, { readwrite: true, create: false })
   try {
     db.exec('pragma trusted_schema=off')
@@ -82,7 +93,7 @@ export function revokeStagedSessions(file: string): void {
       db.query<{ name: string }, []>("select name from sqlite_master where type = 'table'").all().map((row) => row.name),
     )
     db.transaction(() => {
-      for (const [table, statement] of Object.entries(sessionRevocations)) {
+      for (const [table, statement] of Object.entries(statements)) {
         if (tables.has(table)) db.exec(statement)
       }
     })()
@@ -101,6 +112,7 @@ export function prepareSqliteCopy(directory: string) {
     throw new Error('Expected an isolated SQLite copy')
   }
   revokeStagedSessions(file)
+  holdStagedCampaigns(file)
 }
 
 /**

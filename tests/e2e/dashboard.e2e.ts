@@ -224,7 +224,7 @@ test.describe('dashboard', () => {
       await expect(panel).toBeVisible({ timeout: 20_000 })
 
       await panel.getByRole('button', { name: 'Set up email' }).click()
-      await expect(page).toHaveURL(/\/admin\/email$/)
+      await expect(page).toHaveURL(/\/admin\/email\?section=connectors$/)
       await page.goto('/admin/dashboard')
       await expect(panel).toBeVisible({ timeout: 20_000 })
 

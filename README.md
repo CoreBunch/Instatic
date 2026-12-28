@@ -108,7 +108,7 @@ We built a site for Zesty, a fictional soda company, in Instatic 1.0. You’ll s
 | Building a site | [Design](#design) · [Build](#build) · [Imports and site transfers](#imports-and-site-transfers) |
 | Working together | [Working with agents via CLI](#working-with-agents) · [API connectors and MCP](#api-connectors-and-mcp) · [Collaboration and branches](#collaboration-and-branches) |
 | Running the site | [Manage](#manage) · [Forms](#forms-and-submissions) · [Publishing and history](#publishing-and-version-history) · [Analyze](#analyze) |
-| Serving your audience | [Members](#members) · [Transactional email](#transactional-email) · [OAuth for apps](#oauth-for-apps) |
+| Serving your audience | [Members](#members) · [Email](#email) · [OAuth for apps](#oauth-for-apps) |
 | Developing for Instatic | [Extend](#extend) · [Plugin SDK](#plugin-sdk) · [How publishing works](#fast-because-theres-almost-nothing-to-load) · [For developers](#for-developers) |
 
 ### Design
@@ -226,7 +226,17 @@ Registration starts closed. Invite people individually or open it to everyone. M
 
 You can restrict a page or table to signed-in members or require a particular tag. A school could keep its course catalog public and give each class access to its own lessons until the end of term. Set an expiry on the tag and the access ends with it. You can filter the member directory by status or tag, send invitations and suspend an account.
 
-### Transactional email
+### Email
+
+Zesty’s club voted for a new flavor. The announcement can be designed on the same canvas as the site and sent from the same place, with no separate newsletter service.
+
+Start from a ready-made layout, your own words or a design you saved. The [email builder](docs/features/email-campaigns.md#the-builder) shows desktop and phone side by side. It has the same modules and classes as your pages, so headings and buttons keep your brand. Instatic turns their variables and fluid sizes into plain values and writes the table-based HTML that mail apps understand.
+
+Send a [broadcast](docs/features/email-campaigns.md#broadcasts) to everyone who subscribed, or narrow it down by tag, profile, activity or what people did with an earlier email. When something concerns everyone, like a change to your terms, send it to all members. It can leave now, at a set time, or when each member usually visits. The report shows who got it and which links they followed.
+
+[Automations](docs/features/email-campaigns.md#automations) take care of the emails you would otherwise forget: a welcome series, a note when someone gets a tag, a nudge after a quiet month. Each is a list of emails, waits, checks and tags. Unsubscribe links, bounces and quiet hours are handled for you.
+
+#### Account emails
 
 Open **Email** and [connect a provider](docs/features/email.md#connectors). Choose from Amazon SES, Resend, Postmark, Mailgun, Brevo or SMTP. Set the default connector, sender name, address and reply-to for the site.
 

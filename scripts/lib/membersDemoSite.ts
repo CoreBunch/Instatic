@@ -262,6 +262,14 @@ export function buildMembersDemoPages(prefix = ''): Page[] {
     b.memberForm('email/confirm', 'confirm-new-email', { redirectUrl: '/account' }),
   ])
 
+  const emailPreferences = formPage('demo_email_preferences', 'Email preferences', 'email-preferences', (b) => [
+    b.text('Email preferences', 'h1'),
+    b.text('Stop our newsletter here. You will still get email about your account.', 'p'),
+    b.memberForm('email/unsubscribe', 'unsubscribe'),
+    b.text('Changed your mind?', 'p'),
+    b.memberForm('email/subscribe', 'subscribe'),
+  ])
+
   const invitation = formPage('demo_invitation', 'Accept your invitation', 'invitation', (b) => [
     b.text('You have been invited', 'h1'),
     b.text('Choose a password to create your account.', 'p'),
@@ -399,7 +407,7 @@ export function buildMembersDemoPages(prefix = ''): Page[] {
   }
 
   const pages = [
-    homePage, join, signIn, forgot, reset, welcome, signInLink, confirmEmail, invitation, accountPage, members, pro,
+    homePage, join, signIn, forgot, reset, welcome, signInLink, confirmEmail, emailPreferences, invitation, accountPage, members, pro,
     approveApp, pairPage,
   ]
   return prefix === '' ? pages : withPrefix(pages, prefix)
@@ -414,6 +422,7 @@ const MEMBER_PAGE_SLUGS = {
   magic: 'sign-in-link',
   invite: 'invitation',
   emailChange: 'confirm-email',
+  emailPreferences: 'email-preferences',
   appSignIn: 'approve-app',
   appPair: 'connect-app',
 } as const

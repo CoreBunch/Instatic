@@ -8,10 +8,12 @@ import type { ModuleInsertionContext } from './moduleInserterModel'
  * picker, notch favorites) applies identical hidden/disabled rules.
  */
 export function useModuleInsertionContext(): ModuleInsertionContext {
+  const surface = useEditorStore((s) => s.editorSurface)
   const activeDocument = useEditorStore((s) => s.activeDocument)
   const canvasPage = useEditorStore(selectActiveCanvasPage)
   const isVCMode = activeDocument?.kind === 'visualComponent'
   return {
+    surface,
     isVCMode,
     activeVcId: activeDocument?.kind === 'visualComponent' ? activeDocument.vcId : null,
     isTemplate: !isVCMode && canvasPage !== null && isTemplatePage(canvasPage),

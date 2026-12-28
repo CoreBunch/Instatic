@@ -29,13 +29,14 @@ import { useEditorStore, selectActiveCanvasPage } from '@site/store/store'
 import { resolveProps } from '@core/page-tree'
 import { registry } from '@core/module-engine'
 import type { NodeWrapperProps as NodeWrapperPropsType } from '@core/module-engine'
+import { showMailValues } from '@core/mail'
 import { resolveDynamicProps, effectiveNodeBindings, type TemplateRenderDataContext } from '@core/templates/dynamicBindings'
 import type { PageNode } from '@core/page-tree'
 import { WarningDiamondSolidIcon } from 'pixel-art-icons/icons/warning-diamond-solid'
 import { ErrorBoundary } from '@ui/components/ErrorBoundary'
 import { ModuleSandboxFrame } from './ModuleSandboxFrame'
 import { approvalGroup } from '@core/members'
-import { CanvasBreakpointContext, CanvasSelectionContext, CanvasTemplateContext } from './CanvasContexts'
+import { CanvasBreakpointContext, CanvasSelectionContext, CanvasTemplateContext, CanvasMailValuesContext } from './CanvasContexts'
 import {
   addEditorFormPreviewProps,
   resolveEditorFormPreviewState,
@@ -56,6 +57,11 @@ interface NodeRendererProps {
   nodeId: string
 }
 
+/** The settings of an element of an email, with its variables filled in. */
+function showMailProps(props: Record<string, unknown>, values: Readonly<Record<string, string>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(props).map(([key, value]) => [key, typeof value === 'string' ? showMailValues(value, values) : value]))
+}
+
 // React Compiler exception #2: memo() re-render bailout on a hot, recursive
 // per-node canvas renderer (O(N) critical path) — kept intentionally.
 export const NodeRenderer = memo(function NodeRenderer({ nodeId }: NodeRendererProps) {
@@ -64,6 +70,7 @@ export const NodeRenderer = memo(function NodeRenderer({ nodeId }: NodeRendererP
   const node = useEditorStore((s) => selectActiveCanvasPage(s)?.nodes[nodeId] ?? null)
   const breakpointId = use(CanvasBreakpointContext)
   const templateContext = use(CanvasTemplateContext)
+  const mailValues = use(CanvasMailValuesContext)
 
   // Per-node selection/hover subscriptions (Perf fix — Contribution #495).
   // Only the 2 nodes whose boolean flips will re-render on any selection/hover
@@ -261,11 +268,13 @@ export const NodeRenderer = memo(function NodeRenderer({ nodeId }: NodeRendererP
   // across every breakpoint frame, since published HTML is one document.
   const effectiveProps = addEditorFormPreviewProps(
     node.moduleId,
-    resolveDynamicProps(
-    resolveProps(node, breakpointId, definition.schema),
-    effectiveNodeBindings(node),
-    templateContext,
-    ),
+    mailValues
+      ? showMailProps(resolveProps(node, breakpointId, definition.schema), mailValues)
+      : resolveDynamicProps(
+          resolveProps(node, breakpointId, definition.schema),
+          effectiveNodeBindings(node),
+          templateContext,
+        ),
     editorFormPreviewState,
     editorFormPreviewSuccessMessage,
   )

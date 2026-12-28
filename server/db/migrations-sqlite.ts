@@ -2100,4 +2100,358 @@ export const sqliteMigrations: Migration[] = [
       );
     `,
   },
+  {
+    // Broadcasts and automations: email a site sends to its members.
+    //
+    // `mail_templates` gains the canvas design an owner may build instead of
+    // writing Markdown (`format` = 'text' | 'design'). `campaigns_json` holds
+    // what only this kind of email needs: the postal address, its own sender,
+    // quiet hours, the site's time zone.
+    //
+    // `mail_deliveries` is one row per member per email, and is what makes a
+    // send survive a restart without mailing anyone twice: the two partial
+    // unique indexes allow one row per member for a broadcast, and one for
+    // each email step of an automation. A row's `send_at` is the member's own
+    // time when the timing is smart.
+    //
+    // `mail_preferences` is a member's answer about receiving such email, with
+    // where and in what words they gave it. No row means they were never
+    // asked. `mail_suppressions` holds addresses that bounced for good or
+    // complained, as a hash, so it outlives the member. `member_activity_hours`
+    // is at most one row per member per clock hour and is pruned: it is what
+    // smart timing learns from.
+    id: '054_email_broadcasts',
+    sql: `
+      alter table mail_templates add column format text not null default 'text';
+      alter table mail_templates add column preheader text not null default '';
+      alter table mail_templates add column design_json text;
+
+      alter table mail_settings add column campaigns_json text;
+
+      create table if not exists mail_broadcasts (
+        id text primary key,
+        name text not null,
+        status text not null default 'draft',
+        content_json text not null,
+        audience_json text not null,
+        timing_json text not null,
+        revision integer not null default 1,
+        send_at text,
+        started_at text,
+        prepared_at text,
+        resumed_at text,
+        finished_at text,
+        last_error text,
+        created_by_user_id text references users(id) on delete set null,
+        created_at text not null,
+        updated_at text not null
+      );
+
+      create index if not exists mail_broadcasts_status_idx
+        on mail_broadcasts (status, send_at);
+
+      create table if not exists mail_automations (
+        id text primary key,
+        name text not null,
+        status text not null default 'draft',
+        trigger_json text not null,
+        audience_json text not null,
+        steps_json text not null,
+        exit_tag text,
+        purpose text not null default 'marketing',
+        include_existing integer not null default 0,
+        revision integer not null default 1,
+        activated_at text,
+        last_error text,
+        created_by_user_id text references users(id) on delete set null,
+        created_at text not null,
+        updated_at text not null
+      );
+
+      create table if not exists mail_automation_runs (
+        id text primary key,
+        automation_id text not null references mail_automations(id) on delete cascade,
+        member_id text not null references members(id) on delete cascade,
+        status text not null default 'active',
+        step_id text,
+        next_at text not null,
+        exit_reason text,
+        created_at text not null,
+        updated_at text not null
+      );
+
+      create unique index if not exists mail_automation_runs_member_idx
+        on mail_automation_runs (automation_id, member_id);
+      create index if not exists mail_automation_runs_due_idx
+        on mail_automation_runs (status, next_at);
+
+      create table if not exists mail_deliveries (
+        id text primary key,
+        broadcast_id text references mail_broadcasts(id) on delete cascade,
+        automation_id text references mail_automations(id) on delete cascade,
+        step_id text,
+        member_id text not null references members(id) on delete cascade,
+        status text not null default 'pending',
+        reason text,
+        tier text not null default 'fixed',
+        send_at text not null,
+        sent_at text,
+        clicked_at text,
+        bounced_at text,
+        complained_at text,
+        unsubscribed_at text,
+        returned_at text,
+        provider_message_id text,
+        address_hash text,
+        created_at text not null
+      );
+
+      create unique index if not exists mail_deliveries_broadcast_member_idx
+        on mail_deliveries (broadcast_id, member_id) where broadcast_id is not null;
+      create unique index if not exists mail_deliveries_step_member_idx
+        on mail_deliveries (automation_id, step_id, member_id) where automation_id is not null;
+      create index if not exists mail_deliveries_due_idx
+        on mail_deliveries (status, send_at);
+      create index if not exists mail_deliveries_member_idx
+        on mail_deliveries (member_id, sent_at);
+      create index if not exists mail_deliveries_provider_idx
+        on mail_deliveries (provider_message_id) where provider_message_id is not null;
+
+      create table if not exists mail_designs (
+        id text primary key,
+        name text not null,
+        purpose text not null,
+        design_json text not null,
+        created_by_user_id text references users(id) on delete set null,
+        created_at text not null
+      );
+
+      create table if not exists mail_links (
+        id text primary key,
+        owner_key text not null,
+        url text not null,
+        created_at text not null
+      );
+
+      create unique index if not exists mail_links_owner_url_idx
+        on mail_links (owner_key, url);
+
+      create table if not exists mail_link_clicks (
+        link_id text not null references mail_links(id) on delete cascade,
+        delivery_id text not null references mail_deliveries(id) on delete cascade,
+        clicked_at text not null,
+        primary key (link_id, delivery_id)
+      );
+
+      create index if not exists mail_link_clicks_delivery_idx
+        on mail_link_clicks (delivery_id);
+
+      create table if not exists mail_preferences (
+        member_id text primary key references members(id) on delete cascade,
+        status text not null,
+        source text not null,
+        wording text,
+        changed_at text not null
+      );
+
+      create table if not exists mail_suppressions (
+        address_hash text primary key,
+        member_id text references members(id) on delete set null,
+        reason text not null,
+        created_at text not null
+      );
+
+      create index if not exists mail_suppressions_member_idx
+        on mail_suppressions (member_id);
+
+      create table if not exists member_activity_hours (
+        member_id text not null references members(id) on delete cascade,
+        hour_at text not null,
+        weight real not null default 1,
+        primary key (member_id, hour_at)
+      );
+
+      create index if not exists member_activity_hours_at_idx
+        on member_activity_hours (hour_at);
+
+      -- Sign-ins already on record: smart timing knows something from the first day.
+      insert or ignore into member_activity_hours (member_id, hour_at, weight)
+      select distinct member_id, strftime('%Y-%m-%dT%H:00:00.000Z', created_at), 1
+        from member_events
+       where kind in ('login', 'verified') and member_id in (select id from members where deleted_at is null);
+    `,
+  },
+  {
+    // Totals per campaign and step, and emails per hour, kept by triggers so
+    // that no way of changing a delivery can leave them wrong. Also: how fast
+    // each connector may send, and provider reports that came before the
+    // email they are about was on record.
+    id: '055_email_sending_scale',
+    sql: `
+      alter table mail_connectors add column emails_per_second integer;
+
+      create index if not exists mail_outbox_source_idx
+        on mail_outbox (source, created_at, id);
+
+      create table if not exists mail_delivery_totals (
+        campaign_id text not null,
+        step_id text not null default '',
+        recipients integer not null default 0,
+        waiting integer not null default 0,
+        sent integer not null default 0,
+        failed integer not null default 0,
+        skipped integer not null default 0,
+        clicked integer not null default 0,
+        bounced integer not null default 0,
+        complained integer not null default 0,
+        unsubscribed integer not null default 0,
+        problems integer not null default 0,
+        primary key (campaign_id, step_id)
+      );
+
+      create table if not exists mail_delivery_hours (
+        sent_hour text not null,
+        clicked_hour text not null default '',
+        broadcasts integer not null default 0,
+        automations integer not null default 0,
+        primary key (sent_hour, clicked_hour)
+      );
+
+      create table if not exists mail_provider_reports (
+        connector_id text not null,
+        provider_message_id text not null,
+        what text not null,
+        received_at text not null,
+        primary key (connector_id, provider_message_id, what)
+      );
+
+      create index if not exists mail_provider_reports_message_idx
+        on mail_provider_reports (provider_message_id);
+      create index if not exists mail_provider_reports_received_idx
+        on mail_provider_reports (received_at);
+
+      insert into mail_delivery_totals (campaign_id, step_id, recipients, waiting, sent, failed, skipped, clicked, bounced, complained, unsubscribed, problems)
+      select coalesce(broadcast_id, automation_id), coalesce(step_id, ''),
+             count(*),
+             sum(case when status in ('pending', 'queued') then 1 else 0 end),
+             sum(case when status = 'sent' then 1 else 0 end),
+             sum(case when status = 'failed' then 1 else 0 end),
+             sum(case when status = 'skipped' then 1 else 0 end),
+             sum(case when clicked_at is not null then 1 else 0 end),
+             sum(case when bounced_at is not null then 1 else 0 end),
+             sum(case when complained_at is not null then 1 else 0 end),
+             sum(case when unsubscribed_at is not null then 1 else 0 end),
+             sum(case when (status in ('failed', 'skipped') or bounced_at is not null or complained_at is not null) then 1 else 0 end)
+        from mail_deliveries group by 1, 2;
+      insert into mail_delivery_hours (sent_hour, clicked_hour, broadcasts, automations)
+      select substr(sent_at, 1, 13), coalesce(substr(clicked_at, 1, 13), ''),
+             sum(case when broadcast_id is null then 0 else 1 end), sum(case when broadcast_id is null then 1 else 0 end)
+        from mail_deliveries where status = 'sent' and sent_at is not null group by 1, 2;
+
+      create trigger if not exists mail_deliveries_added after insert on mail_deliveries
+      begin
+        insert into mail_delivery_totals (campaign_id, step_id)
+        select coalesce(new.broadcast_id, new.automation_id), coalesce(new.step_id, '')
+         where not exists (select 1 from mail_delivery_totals where campaign_id = coalesce(new.broadcast_id, new.automation_id) and step_id = coalesce(new.step_id, ''));
+        insert into mail_delivery_hours (sent_hour, clicked_hour)
+        select substr(new.sent_at, 1, 13), coalesce(substr(new.clicked_at, 1, 13), '')
+         where new.status = 'sent' and new.sent_at is not null
+           and not exists (select 1 from mail_delivery_hours where sent_hour = substr(new.sent_at, 1, 13) and clicked_hour = coalesce(substr(new.clicked_at, 1, 13), ''));
+        update mail_delivery_totals
+           set recipients = recipients + 1,
+               waiting = waiting + (new.status in ('pending', 'queued')),
+               sent = sent + (new.status = 'sent'),
+               failed = failed + (new.status = 'failed'),
+               skipped = skipped + (new.status = 'skipped'),
+               clicked = clicked + (new.clicked_at is not null),
+               bounced = bounced + (new.bounced_at is not null),
+               complained = complained + (new.complained_at is not null),
+               unsubscribed = unsubscribed + (new.unsubscribed_at is not null),
+               problems = problems + ((new.status in ('failed', 'skipped') or new.bounced_at is not null or new.complained_at is not null))
+         where campaign_id = coalesce(new.broadcast_id, new.automation_id) and step_id = coalesce(new.step_id, '');
+        update mail_delivery_hours
+           set broadcasts = broadcasts + (new.broadcast_id is not null), automations = automations + (new.broadcast_id is null)
+         where new.status = 'sent' and sent_hour = substr(new.sent_at, 1, 13) and clicked_hour = coalesce(substr(new.clicked_at, 1, 13), '');
+      end;
+
+      create trigger if not exists mail_deliveries_removed after delete on mail_deliveries
+      begin
+        update mail_delivery_totals
+           set recipients = recipients - 1,
+               waiting = waiting - (old.status in ('pending', 'queued')),
+               sent = sent - (old.status = 'sent'),
+               failed = failed - (old.status = 'failed'),
+               skipped = skipped - (old.status = 'skipped'),
+               clicked = clicked - (old.clicked_at is not null),
+               bounced = bounced - (old.bounced_at is not null),
+               complained = complained - (old.complained_at is not null),
+               unsubscribed = unsubscribed - (old.unsubscribed_at is not null),
+               problems = problems - ((old.status in ('failed', 'skipped') or old.bounced_at is not null or old.complained_at is not null))
+         where campaign_id = coalesce(old.broadcast_id, old.automation_id) and step_id = coalesce(old.step_id, '');
+        update mail_delivery_hours
+           set broadcasts = broadcasts - (old.broadcast_id is not null), automations = automations - (old.broadcast_id is null)
+         where old.status = 'sent' and sent_hour = substr(old.sent_at, 1, 13) and clicked_hour = coalesce(substr(old.clicked_at, 1, 13), '');
+      end;
+
+      create trigger if not exists mail_deliveries_changed
+        after update of status, sent_at, clicked_at, bounced_at, complained_at, unsubscribed_at on mail_deliveries
+      begin
+        update mail_delivery_totals
+           set recipients = recipients - 1,
+               waiting = waiting - (old.status in ('pending', 'queued')),
+               sent = sent - (old.status = 'sent'),
+               failed = failed - (old.status = 'failed'),
+               skipped = skipped - (old.status = 'skipped'),
+               clicked = clicked - (old.clicked_at is not null),
+               bounced = bounced - (old.bounced_at is not null),
+               complained = complained - (old.complained_at is not null),
+               unsubscribed = unsubscribed - (old.unsubscribed_at is not null),
+               problems = problems - ((old.status in ('failed', 'skipped') or old.bounced_at is not null or old.complained_at is not null))
+         where campaign_id = coalesce(old.broadcast_id, old.automation_id) and step_id = coalesce(old.step_id, '');
+        update mail_delivery_hours
+           set broadcasts = broadcasts - (old.broadcast_id is not null), automations = automations - (old.broadcast_id is null)
+         where old.status = 'sent' and sent_hour = substr(old.sent_at, 1, 13) and clicked_hour = coalesce(substr(old.clicked_at, 1, 13), '');
+        insert into mail_delivery_totals (campaign_id, step_id)
+        select coalesce(new.broadcast_id, new.automation_id), coalesce(new.step_id, '')
+         where not exists (select 1 from mail_delivery_totals where campaign_id = coalesce(new.broadcast_id, new.automation_id) and step_id = coalesce(new.step_id, ''));
+        insert into mail_delivery_hours (sent_hour, clicked_hour)
+        select substr(new.sent_at, 1, 13), coalesce(substr(new.clicked_at, 1, 13), '')
+         where new.status = 'sent' and new.sent_at is not null
+           and not exists (select 1 from mail_delivery_hours where sent_hour = substr(new.sent_at, 1, 13) and clicked_hour = coalesce(substr(new.clicked_at, 1, 13), ''));
+        update mail_delivery_totals
+           set recipients = recipients + 1,
+               waiting = waiting + (new.status in ('pending', 'queued')),
+               sent = sent + (new.status = 'sent'),
+               failed = failed + (new.status = 'failed'),
+               skipped = skipped + (new.status = 'skipped'),
+               clicked = clicked + (new.clicked_at is not null),
+               bounced = bounced + (new.bounced_at is not null),
+               complained = complained + (new.complained_at is not null),
+               unsubscribed = unsubscribed + (new.unsubscribed_at is not null),
+               problems = problems + ((new.status in ('failed', 'skipped') or new.bounced_at is not null or new.complained_at is not null))
+         where campaign_id = coalesce(new.broadcast_id, new.automation_id) and step_id = coalesce(new.step_id, '');
+        update mail_delivery_hours
+           set broadcasts = broadcasts + (new.broadcast_id is not null), automations = automations + (new.broadcast_id is null)
+         where new.status = 'sent' and sent_hour = substr(new.sent_at, 1, 13) and clicked_hour = coalesce(substr(new.clicked_at, 1, 13), '');
+      end;
+    `,
+  },
+  {
+    // A broadcast can go to every member (`service`), not only to those who
+    // agreed to receive news.
+    id: '056_broadcast_purpose',
+    sql: `
+      alter table mail_broadcasts add column purpose text not null default 'marketing';
+    `,
+  },
+  {
+    // An email the site sends by itself can have a sender of its own. Empty
+    // means the site's. Broadcasts and automations keep theirs in their JSON.
+    id: '057_template_sender',
+    sql: `
+      alter table mail_templates add column from_address text not null default '';
+      alter table mail_templates add column from_name text not null default '';
+      alter table mail_templates add column reply_to text not null default '';
+    `,
+  },
 ]

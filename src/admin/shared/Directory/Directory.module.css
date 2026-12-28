@@ -63,7 +63,6 @@
 .table.table {
     table-layout: fixed;
     min-width: 0;
-    border-spacing: 0;
 }
 
 .table th, .table td {
@@ -80,24 +79,10 @@
 
 .table tbody td {
     padding: var(--space-m) var(--space-l);
-    border-radius: 0;
-    background: transparent;
 }
 
-.table tbody td:first-child {
-    border-radius: var(--panel-radius) 0 0 var(--panel-radius);
-}
-
-.table tbody td:last-child {
-    border-radius: 0 var(--panel-radius) var(--panel-radius) 0;
-}
-
-.directory .table tbody tr:hover td {
-    background: var(--overlay-5);
-}
-
-.directory .table tbody tr[aria-current="true"] td {
-    background: var(--bg-surface-2);
+.table.table tbody tr[aria-current="true"] td {
+    background: var(--bg-surface-4);
 }
 
 .table .select {
@@ -145,7 +130,7 @@
     font-size: var(--text-l);
 }
 
-.identityText small, .loginColumn {
+.identityText small, .table td.loginColumn {
     color: var(--text-muted);
     font-weight: 400;
     font-size: var(--text-s);
@@ -187,6 +172,7 @@
 
 .status[data-status="pending"]::before { background: var(--warning); }
 .status[data-tone="neutral"]::before { background: var(--text-subtle); }
+.status[data-tone="info"]::before { background: var(--info-text); }
 .status[data-tone="warning"]::before { background: var(--warning); }
 .status[data-tone="danger"]::before, .status[data-status="suspended"]::before { background: var(--danger); }
 

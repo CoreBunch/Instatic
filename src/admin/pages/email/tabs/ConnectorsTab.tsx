@@ -16,6 +16,7 @@ import { SendSolidIcon } from 'pixel-art-icons/icons/send-solid'
 import { TrashSolidIcon } from 'pixel-art-icons/icons/trash-solid'
 import {
   MAIL_ADDRESS_PATTERN,
+  MAIL_SPEED_LIMITS,
   type MailConnector,
   type MailConnectorKind,
   type MailOverview,
@@ -23,10 +24,12 @@ import {
 import {
   deleteCmsMailConnector,
   setCmsMailConnectorSecret,
+  setCmsMailConnectorSpeed,
   testCmsMailConnector,
 } from '@core/persistence'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { ConnectorMark } from '../ConnectorMark'
+import { DetailHeader } from '../DetailHeader'
 import { CONNECTOR_SPECS, connectorLogo, getConnectorSpec } from '../connectorCatalog'
 import { ConnectorSetupPanel } from './ConnectorSetup'
 import styles from '../EmailPage.module.css'
@@ -44,13 +47,13 @@ export function ConnectorsTab({
   loading,
   error,
   onChanged,
-  onNavigateToDefaults,
+  onNavigateToSettings,
 }: {
   overview: MailOverview | null
   loading: boolean
   error: string | null
   onChanged: () => void
-  onNavigateToDefaults: () => void
+  onNavigateToSettings: () => void
 }) {
   const { runStepUp } = useStepUp()
   const [selection, setSelection] = useState<Selection | null>(null)
@@ -137,7 +140,7 @@ export function ConnectorsTab({
             overview={overview}
             onChanged={onChanged}
             onRemove={() => setRemoveCandidate(selected)}
-            onNavigateToDefaults={onNavigateToDefaults}
+            onNavigateToSettings={onNavigateToSettings}
           />
         ) : addKind ? (
           <ConnectorSetupPanel
@@ -170,7 +173,7 @@ export function ConnectorsTab({
             </>
           )}
         >
-          <p className={ws.removeDialogCopy}>
+          <p>
             This permanently removes <strong>{removeCandidate.label}</strong> and its stored secret.
             {overview?.defaults.defaultConnectorId === removeCandidate.id
               && ' It is the connector the site sends through, so email stops going out until you choose another.'}
@@ -186,13 +189,13 @@ function ConnectorDetail({
   overview,
   onChanged,
   onRemove,
-  onNavigateToDefaults,
+  onNavigateToSettings,
 }: {
   connector: MailConnector
   overview: MailOverview
   onChanged: () => void
   onRemove: () => void
-  onNavigateToDefaults: () => void
+  onNavigateToSettings: () => void
 }) {
   const user = useCurrentAdminUser()
   const { runStepUp } = useStepUp()
@@ -200,12 +203,15 @@ function ConnectorDetail({
   const secretName = spec.secretName
   const testInputId = useId()
   const secretInputId = useId()
-  const [dialog, setDialog] = useState<'test' | 'secret' | null>(null)
+  const speedInputId = useId()
+  const [dialog, setDialog] = useState<'test' | 'secret' | 'speed' | null>(null)
   const [testTo, setTestTo] = useState(user?.email ?? '')
   const [testing, setTesting] = useState(false)
   const [testError, setTestError] = useState<string | null>(null)
   const [secret, setSecret] = useState('')
   const [savingSecret, setSavingSecret] = useState(false)
+  const [speed, setSpeed] = useState('')
+  const [savingSpeed, setSavingSpeed] = useState(false)
 
   const isDefault = overview.defaults.defaultConnectorId === connector.id
   const hasSender = overview.defaults.fromAddress !== ''
@@ -217,6 +223,8 @@ function ConnectorDetail({
         ? 'Last send failed'
       : isDefault ? 'Sending through this' : 'Connected'
   const healthy = !connector.secretNeedsReentry && connector.lastError === null
+  const wantedSpeed = Number(speed)
+  const speedValid = /^\d+$/.test(speed.trim()) && wantedSpeed >= MAIL_SPEED_LIMITS.min && wantedSpeed <= MAIL_SPEED_LIMITS.max
 
   async function handleTest() {
     setTesting(true)
@@ -250,41 +258,46 @@ function ConnectorDetail({
     }
   }
 
+  async function handleSaveSpeed() {
+    setSavingSpeed(true)
+    try {
+      await setCmsMailConnectorSpeed(connector.id, wantedSpeed)
+      setDialog(null)
+      onChanged()
+      pushToast({ kind: 'success', title: 'Sending speed saved' })
+    } catch (err) {
+      console.error('[ConnectorsTab] speed save failed:', err)
+      pushToast({ kind: 'error', title: 'Could not save the sending speed', body: getErrorMessage(err, 'Unknown error') })
+    } finally {
+      setSavingSpeed(false)
+    }
+  }
+
   return (
-    <article className={ws.section} aria-labelledby="connector-detail-title">
-      <header className={ws.credentialDetailHeader}>
-        <div className={ws.credentialDetailIdentity}>
-          <ConnectorMark logo={connectorLogo(connector)} size="lg" />
-          <div>
-            <div className={ws.credentialTitleRow}>
-              <h2 id="connector-detail-title">{connector.label}</h2>
-              <span className={healthy ? ws.connectionStatus : ws.connectionStatusWarning}>
-                <span className={healthy ? ws.healthDot : ws.warningDot} />
-                {status}
-              </span>
-            </div>
-            <p>{spec.label}</p>
-          </div>
-        </div>
-        <div className={styles.headerActions}>
-          {!isDefault && (
-            <Button type="button" variant="ghost" size="md" onClick={onNavigateToDefaults}>
-              Use for sending
-            </Button>
-          )}
-          {hasSender ? (
-            <Button type="button" variant="secondary" size="md" onClick={() => { setTestError(null); setDialog('test') }}>
-              <SendSolidIcon size={14} aria-hidden="true" />
-              <span>Send test</span>
-            </Button>
-          ) : (
-            <Button type="button" variant="secondary" size="md" onClick={onNavigateToDefaults} tooltip="A test needs a sender address">
-              <span>Set a sender address</span>
-              <ArrowRightIcon size={13} aria-hidden="true" />
-            </Button>
-          )}
-        </div>
-      </header>
+    <article className={ws.section} aria-label={connector.label}>
+      <DetailHeader
+        mark={<ConnectorMark logo={connectorLogo(connector)} size="lg" />}
+        name={connector.label}
+        description={spec.label}
+        status={{ label: status, tone: healthy ? 'success' : 'warning' }}
+      >
+        {!isDefault && (
+          <Button type="button" variant="ghost" size="md" onClick={onNavigateToSettings}>
+            Use for sending
+          </Button>
+        )}
+        {hasSender ? (
+          <Button type="button" variant="secondary" size="md" onClick={() => { setTestError(null); setDialog('test') }}>
+            <SendSolidIcon size={14} aria-hidden="true" />
+            <span>Send test</span>
+          </Button>
+        ) : (
+          <Button type="button" variant="secondary" size="md" onClick={onNavigateToSettings} tooltip="A test needs a sender address">
+            <span>Set a sender address</span>
+            <ArrowRightIcon size={13} aria-hidden="true" />
+          </Button>
+        )}
+      </DetailHeader>
 
       {connector.secretNeedsReentry && (
         <Alert tone="danger" role="status">
@@ -336,6 +349,23 @@ function ConnectorDetail({
         </dl>
       </section>
 
+      <section className={ws.detailSection}>
+        <div className={ws.detailSectionHeader}>
+          <div><h3>Sending speed</h3></div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => { setSpeed(String(connector.emailsPerSecond)); setDialog('speed') }}
+          >
+            Change speed
+          </Button>
+        </div>
+        <dl className={ws.connectionDetails}>
+          <DetailRow label="At most" value={`${connector.emailsPerSecond} ${connector.emailsPerSecond === 1 ? 'email' : 'emails'} a second`} />
+        </dl>
+      </section>
+
       <div className={ws.credentialDangerZone}>
         <Button type="button" variant="ghost" tone="danger" size="sm" onClick={onRemove}>
           <TrashSolidIcon size={14} aria-hidden="true" />
@@ -366,6 +396,39 @@ function ConnectorDetail({
               <p className={styles.hint}>Goes through {connector.label}, whether or not it is the connector the site sends through.</p>
             </div>
             {testError && <Alert tone="danger">{testError}</Alert>}
+          </div>
+        </Dialog>
+      )}
+
+      {dialog === 'speed' && (
+        <Dialog
+          open
+          onClose={() => setDialog(null)}
+          title="Change the sending speed"
+          size="sm"
+          footer={(
+            <>
+              <Button type="button" variant="secondary" size="sm" onClick={() => setDialog(null)} disabled={savingSpeed}>Cancel</Button>
+              <Button type="button" variant="primary" size="sm" onClick={() => void handleSaveSpeed()} disabled={!speedValid} busy={savingSpeed}>
+                Save speed
+              </Button>
+            </>
+          )}
+        >
+          <div className={styles.field}>
+            <label htmlFor={speedInputId}>Emails a second, at most</label>
+            <Input
+              id={speedInputId}
+              type="number"
+              min={MAIL_SPEED_LIMITS.min}
+              max={MAIL_SPEED_LIMITS.max}
+              value={speed}
+              onChange={(event) => setSpeed(event.currentTarget.value)}
+            />
+            <p className={styles.hint}>
+              From {MAIL_SPEED_LIMITS.min} to {MAIL_SPEED_LIMITS.max}. Keep it under your provider’s limit. When the provider asks
+              for less, the site slows down by itself.{connector.kind === 'smtp' && ' SMTP uses at most five connections, so a slow server may not reach this speed.'}
+            </p>
           </div>
         </Dialog>
       )}

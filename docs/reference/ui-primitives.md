@@ -77,7 +77,7 @@ A page-level empty state (a workspace list, table or canvas with nothing in it) 
 | Primitive                  | When to use                                                  | Key props                                                |
 |----------------------------|--------------------------------------------------------------|----------------------------------------------------------|
 | `DataTable`                | Token-backed table shell; caller owns rows, sorting, and selection | `density`, `wrapperClassName`; compose `DataTableHead`, `DataTableBody`, `DataTableRow`, `DataTableHeader`, `DataTableCell` |
-| `TagInput`                 | A short list of text tags: removable pills plus one field. Enter or comma adds, Backspace on an empty field removes the last | `value`, `onChange`, `ariaLabel`, `placeholder`, `disabled`, `normalize`, `validate` (returns why a tag is refused), `maxTags` |
+| `TagInput`                 | A short list of text tags: removable pills plus one field. Enter or comma adds, Backspace on an empty field removes the last | `value`, `onChange`, `ariaLabel`, `placeholder`, `disabled`, `normalize`, `validate` (returns why a tag is refused), `maxTags`, `suggestions` (tags in use, offered in a list with an optional `note`) |
 | `TagPill`                  | Compact tinted labels, selector chips, removable tag pills   | `label`, `active`, `muted`, `size: 'xs' \| 'sm'`, `monospace`, `leading` (ReactNode prefix slot), `colorKey`, `tone: 'success' \| 'warning' \| 'danger'` (a semantic state instead of the label's accent), `onClick`, `onRemove`, `onContextMenu`, `mainAriaLabel`, `removeAriaLabel`, `removeTooltip` |
 | `Heading`                  | Semantic h1-h6 using editor typography tokens                | `level`, `children`                                      |
 | `Text`                     | Body, muted, strong, or monospace text in host/plugin UI     | `variant`, `size`, `children`                            |
@@ -332,6 +332,8 @@ import { Dialog } from '@ui/components/Dialog'
 ```
 
 Action buttons go in the `footer` prop — there is no compound `Dialog.Actions` component. When `footer` is omitted, the footer row and its border are not rendered. `size` picks the width variant (`sm` 360px → `2xl` 820px, default `md`), and `tone="danger"` colours the eyebrow/header and swaps the role to `alertdialog`.
+
+Text in the body is styled by the dialog itself (size, colour, line height, spacing between paragraphs, brighter `<strong>`). Write a plain `<p>`; add a class only for text with another role, such as an error or a field's hint.
 
 `Dialog` traps focus, restores it on close, escape-closes, click-outside-closes (configurable). Modal by default. Replaces native `alert()` / `confirm()` (which are banned by `no-native-browser-dialogs.test.ts`).
 

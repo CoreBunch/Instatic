@@ -46,6 +46,7 @@ const FILE_INPUT_HIDDEN_KEYS = new Set(['fieldId', 'value', 'pattern', 'min', 'm
 interface ModuleTabContentArgs {
   selectedNode: PageNode | null
   selectedNodeId: string | null
+  isEmail: boolean
   definition: AnyModuleDefinition | null | undefined
   resolvedPropsForBreakpoint: Record<string, unknown> | null
   overrideKeys: Set<string>
@@ -60,10 +61,14 @@ interface ModuleTabContentArgs {
   onClearDynamicBinding: (propKey: string) => void
 }
 
+/** Settings of a page's browser: how a link opens, when a picture loads. */
+const WITHOUT_EFFECT_IN_EMAIL = new Set(['target', 'disabled', 'buttonType', 'loading', 'fetchPriority', 'decoding'])
+
 export function renderModuleTabContent(args: ModuleTabContentArgs): React.ReactNode {
   const {
     selectedNode,
     selectedNodeId,
+    isEmail,
     definition,
     resolvedPropsForBreakpoint,
     overrideKeys,
@@ -145,7 +150,7 @@ export function renderModuleTabContent(args: ModuleTabContentArgs): React.ReactN
   const dialogControls: Record<string, React.ReactNode> = {}
   const sidebarControls: React.ReactNode[] = []
   for (const [key, control] of Object.entries(definition.schema)) {
-    if (control.hidden || (formSelected && FORM_SETUP_KEYS.has(key)) || (fileInputSelected && FILE_INPUT_HIDDEN_KEYS.has(key))) continue
+    if (control.hidden || (formSelected && FORM_SETUP_KEYS.has(key)) || (fileInputSelected && FILE_INPUT_HIDDEN_KEYS.has(key)) || (isEmail && WITHOUT_EFFECT_IN_EMAIL.has(key))) continue
     if (formSelected && FORM_DIALOG_KEYS.has(key)) {
       dialogControls[key] = renderControl(key, { ...control, layout: 'stacked' })
     } else {

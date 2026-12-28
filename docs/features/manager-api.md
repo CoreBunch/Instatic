@@ -128,6 +128,10 @@ Live data is not touched. `404 no-pending-restore` when nothing is staged.
 since it was taken, so restoring it unchanged would make those credentials
 valid again; with the default, everyone signs in again after a restore.
 
+Automations and unfinished broadcasts are held in the snapshot itself, so a
+site started from it, here or elsewhere, emails nobody until its owner
+resumes them (see [email-campaigns.md](email-campaigns.md), "A copy of a site").
+
 `restart: false` stages the restore and leaves it for the next boot. That is
 the downgrade path: stage the old snapshot, then let the host redeploy the
 older image; the older server applies it on boot.
@@ -246,8 +250,9 @@ Body `{ "restart"?: boolean, "revokeSessions"?: boolean }`, both default
    ids (`409 schema-newer`);
 3. with `revokeSessions`, deletes the credentials this server issued from the
    staged database, including browser sessions, MCP OAuth codes and tokens, and CLI credentials and approvals;
-4. writes the pending-restore marker (see Apply);
-5. responds `202 { "staged": true, "restarting": true }` and exits.
+4. holds the automations and unfinished broadcasts in it, always;
+5. writes the pending-restore marker (see Apply);
+6. responds `202 { "staged": true, "restarting": true }` and exits.
 
 `revokeSessions` exists so logins from the source machine do not become valid
 on the public host. Connector tokens an operator created on purpose are site
