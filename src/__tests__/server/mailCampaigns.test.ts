@@ -9,6 +9,7 @@ import { createMailConnector } from '../../../server/mail/connectors'
 import { saveMailDefaults } from '../../../server/mail/defaults'
 import { __resetMailQueuePauseForTesting, drainMailQueue, setCampaignRefill } from '../../../server/mail/delivery'
 import { getAutomation, saveAutomation } from '../../../server/mail/campaigns/automations'
+import { holdCampaigns } from '../../../server/mail/campaigns/copies'
 import { campaignHistory } from '../../../server/mail/campaigns/history'
 import { campaignContext, campaignRetryAt, prepareCampaignMail, renderForMember } from '../../../server/mail/campaigns/compose'
 import { readProviderEvents } from '../../../server/mail/campaigns/providerEvents'
@@ -294,6 +295,33 @@ describe('broadcasts and automations', () => {
     await api('POST', `broadcasts/${broadcast.id}/resume`, undefined, 200)
     await turn()
     expect(sent.map((mail) => mail.to).sort()).toEqual(['ada@example.com', 'bob@example.com', 'cy@example.com'])
+  })
+
+  it('sends nothing from a copy of the site until its owner says so there', async () => {
+    await member('Ada')
+    const [sending, scheduled, unsent] = [await draft(), await draft(), await draft()]
+    await api('POST', `broadcasts/${sending.id}/schedule`, { revision: 1 }, 200)
+    await runCampaigns(h.db, now)
+    await api('POST', `broadcasts/${scheduled.id}/schedule`, { revision: 1 }, 200)
+    const { automation: welcome } = await api('POST', 'automations', { ...automation(), includeExisting: true }, 201)
+    await api('POST', `automations/${welcome.id}/activate`, { revision: welcome.revision }, 200)
+    expect((await h.db`select id from mail_queue`).rows).toHaveLength(1)
+
+    // Twice: a snapshot is held when it is taken, and again when it is pushed.
+    for (const statement of [...Object.values(holdCampaigns), ...Object.values(holdCampaigns)]) await h.db.unsafe(statement)
+    await turn(now + DAY)
+    expect(sent).toHaveLength(0)
+    const broadcast = async (id: string) => (await api('GET', `broadcasts/${id}`)).broadcast
+    expect([(await broadcast(sending.id)).status, (await broadcast(scheduled.id)).status]).toEqual(['paused', 'draft'])
+    expect((await broadcast(sending.id)).lastError).toContain('twice')
+    expect((await broadcast(scheduled.id)).lastError).toContain('schedule this again')
+    expect((await broadcast(unsent.id)).lastError).toBeNull()
+    const held = await getAutomation(h.db, welcome.id)
+    expect([held?.status, held?.lastError]).toEqual(['paused', expect.stringContaining('twice')])
+
+    await api('POST', `broadcasts/${sending.id}/resume`, undefined, 200)
+    await turn(now + DAY)
+    expect(sent.map((mail) => mail.to)).toEqual(['ada@example.com'])
   })
 
   it('targets tags, profile fields and what members did with an earlier broadcast', async () => {

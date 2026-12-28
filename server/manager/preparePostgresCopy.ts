@@ -4,6 +4,7 @@ import { INSTATIC_VERSION } from '@core/version'
 import { createDbClient, type DbClient } from '../db'
 import { runMigrations } from '../db/runMigrations'
 import { syncSystemRoles } from '../repositories/roles'
+import { holdCampaigns } from '../mail/campaigns/copies'
 import { countActiveOwners } from '../repositories/users'
 import { sessionRevocations } from './database'
 
@@ -39,6 +40,7 @@ export async function preparePostgresCopy(raw: string): Promise<void> {
       if (revokeSessions) {
         for (const statement of Object.values(sessionRevocations)) await tx.unsafe(statement)
       }
+      for (const statement of Object.values(holdCampaigns)) await tx.unsafe(statement)
       const result = await tx`update public.instatic_server_site set initialized = true
         where site_id = ${site} and installation = ${reservation} and initialized = false`
       if (result.rowCount !== 1) throw new Error('Lost reservation')

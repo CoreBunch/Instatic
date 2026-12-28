@@ -116,6 +116,12 @@ draft → scheduled → sending → sent
 - "Duplicate" makes a draft of any broadcast, for the same purpose. "Write to those who did not click" on a report makes one whose audience is those members.
 - A broadcast that another audience refers to cannot be deleted (`broadcastUsedBy`).
 
+## A copy of a site
+
+A copy has the same members, connector and campaigns as its original, so both would write to everyone. `holdCampaigns` (`server/mail/campaigns/copies.ts`) keeps the copy quiet: automations and unfinished broadcasts are paused, a scheduled broadcast is a draft again, and `last_error` says why. The owner switches on there what the original no longer sends. It runs in every snapshot the Manager API takes, in every database pushed to it, and in the offline copies Instatic Server prepares. The original is not touched. A database file copied by hand is not held.
+
+---
+
 ## Automations
 
 A trigger, an optional audience, and a straight list of steps: email, wait, tag, check. A member goes through once (unique run per automation and member). An exit tag takes them out, also from an email that has not left yet.

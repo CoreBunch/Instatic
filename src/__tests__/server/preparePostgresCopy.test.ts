@@ -42,7 +42,10 @@ test.skipIf(!url)('only a reserved PostgreSQL copy with an owner can become read
     await db`insert into member_sessions (id_hash,member_id,expires_at) values ('ms','m',current_timestamp)`
     await db`insert into member_tokens (id_hash,member_id,kind,expires_at) values ('mt','m','magic',current_timestamp)`
     await db`insert into user_password_resets (id_hash,user_id,expires_at) values ('r','u',current_timestamp)`
+    await db`insert into mail_automations (id,name,status,trigger_json,audience_json,steps_json,created_at,updated_at)
+      values ('a','Welcome','active','{}','{}','[]',current_timestamp,current_timestamp)`
     await preparePostgresCopy(raw)
+    expect((await db`select status from mail_automations`).rows).toEqual([{ status: 'paused' }])
     expect((await db`select * from sessions`).rows).toHaveLength(0)
     expect((await db`select * from member_sessions`).rows).toHaveLength(0)
     expect((await db`select * from member_tokens`).rows).toHaveLength(0)
