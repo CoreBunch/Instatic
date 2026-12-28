@@ -4,12 +4,6 @@ All notable changes to Instatic will be documented here.
 
 From 1.0.0 on, Instatic follows semantic versioning: an upgrade within a major version keeps your content and settings, and plugins built on the stable SDK, working. Releases before 1.0.0 could include breaking changes in any version.
 
-## 1.1.0 - 2026-12-23
-
-- Added native Linux server packages for x64 and ARM64, private setup through a local socket and deployment from Instatic Desktop.
-- Added private first-copy and reviewed content transfer workflows. Restored SQLite copies clear sign-in sessions before starting.
-- Native release downloads require signed checksums and a successful smoke test on both Linux architectures.
-
 ## 1.0.0 - 2026-12-18
 
 Instatic 1.0 is the first stable release. From here on, an upgrade within a major version keeps your content and settings, and plugins built on the stable SDK, working. This release also makes the plugin SDK an installable package, adds password reset and invitations for admin users, and stores form uploads privately. It also fixes seven security advisories; if you give custom roles to people you do not fully trust, upgrade and read the Security section below.
