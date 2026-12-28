@@ -6,6 +6,7 @@ import { SegmentedControl } from '@ui/components/SegmentedControl'
 import { MonitorSolidIcon } from 'pixel-art-icons/icons/monitor-solid'
 import { SmartphoneSolidIcon } from 'pixel-art-icons/icons/smartphone-solid'
 import { TextStartTIcon } from 'pixel-art-icons/icons/text-start-t'
+import { MailFrame } from './MailFrame'
 import styles from './MailPreview.module.css'
 
 type View = 'desktop' | 'phone' | 'text'
@@ -55,7 +56,7 @@ export function MailPreview({ rendered, from }: { rendered: RenderedMail; from: 
         </header>
         {view === 'text'
           ? <pre className={styles.text}>{rendered.text}</pre>
-          : <iframe className={styles.frame} title="Email preview" sandbox="" srcDoc={previewHtml(rendered.html, dark, images)} />}
+          : <MailFrame className={styles.frame} title="Email preview" html={previewHtml(rendered.html, dark, images)} />}
       </div>
     </div>
   )

@@ -10,6 +10,7 @@ import { Alert } from '@ui/components/Alert'
 import { Button } from '@ui/components/Button'
 import { pushToast } from '@ui/components/Toast'
 import { TrashSolidIcon } from 'pixel-art-icons/icons/trash-solid'
+import { MailFrame } from './MailFrame'
 import styles from './MailContentEditor.module.css'
 
 interface StarterPickerProps {
@@ -85,7 +86,7 @@ function Starter({ name, description, html, onPick }: { name: string; descriptio
   return (
     <Button type="button" variant="ghost" className={styles.starter} onClick={onPick}>
       <span className={styles.starterSheet} aria-hidden="true">
-        <iframe title={name} sandbox="" tabIndex={-1} srcDoc={html} />
+        <MailFrame title={name} html={html} decorative />
       </span>
       <span className={styles.starterText}>
         <strong>{name}</strong>

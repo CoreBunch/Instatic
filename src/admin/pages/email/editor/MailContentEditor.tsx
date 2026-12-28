@@ -38,6 +38,7 @@ import { SaveDesignDialog } from './SaveDesignDialog'
 import { SenderEditor } from './SenderEditor'
 import { senderLine } from './senderLine'
 import { StarterPicker } from './StarterPicker'
+import { MailFrame } from './MailFrame'
 import styles from './MailContentEditor.module.css'
 
 export interface MailTest {
@@ -248,7 +249,7 @@ function DesignTile({ html, design, purpose, name, onOpen, onReset }: {
   const [saving, setSaving] = useState(false)
   return (
     <div className={styles.designTile}>
-      <iframe className={styles.designFrame} title="The email as designed" sandbox="" srcDoc={html} tabIndex={-1} />
+      <MailFrame className={styles.designFrame} title="The email as designed" html={html} decorative />
       <div className={styles.designActions}>
         <Button type="button" variant="ghost" size="sm" onClick={onReset}>
           Start again
