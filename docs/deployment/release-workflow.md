@@ -130,9 +130,13 @@ installs releases should treat a release as artifact-enabled only when these
 assets are present, and verify the sha256 checksums file after download.
 
 Both Linux smoke jobs and signing must succeed before publishing images or
-the GitHub release. The signing job requires the protected
-`SERVER_RELEASE_ED25519_PEM` secret. It reconstructs the full list from the
-staged archives and signs only an exact match. The release includes the detached
+the GitHub release. Before tagging, create the `native-release` GitHub
+environment, allow only release tags matching `v*.*.*`, and require a release
+reviewer. Store `SERVER_RELEASE_ED25519_PEM` as an environment secret only.
+Verify that the tag points at the reviewed release commit and inspect any
+changes to the workflow and signer before approving the signing job.
+The job reconstructs the full list from the staged archives and signs only
+an exact match. The release includes the detached
 signature `instatic-server-<version>-checksums.txt.sig`. Distribute the verification key independently through a trusted
 installer or administrator-managed configuration. Never trust a key supplied
 by the archive being verified. Provision the next trusted key before rotating

@@ -279,6 +279,7 @@ jobs:
 
   sign-server-artifacts:
     name: Verify and sign complete native release
+    environment: native-release
     needs: smoke-server-artifacts
     runs-on: ubuntu-latest
     permissions:

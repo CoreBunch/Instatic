@@ -31,6 +31,8 @@ test('release waits for both packaged Linux binaries to pass on their native run
       },
       'sign-server-artifacts': {
         needs: 'smoke-server-artifacts',
+        environment: 'native-release',
+        permissions: { contents: 'read' },
         steps: expect.arrayContaining([expect.objectContaining({ run: expect.stringContaining('scripts/sign-server-artifacts.ts') })]),
       },
       'image-build': { needs: 'sign-server-artifacts' },
