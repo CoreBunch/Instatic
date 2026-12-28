@@ -15,7 +15,9 @@
  *     / `configureTrustedProxyCidrs` exist solely to attribute the real client
  *     IP for audit logs and rate-limit keys. `clientIp` walks `X-Forwarded-For`
  *     right-to-left and returns the nearest untrusted hop only when the socket
- *     peer is a configured trusted proxy. This has no bearing on CSRF.
+ *     peer is a configured trusted proxy. A private Unix socket has no IP peer.
+ *     Only an explicit `INSTATIC_TRUST_UNIX_PROXY` enables single-hop attribution
+ *     on that listener. Neither mode affects CSRF.
  *
  * Helper roster:
  *   - `isStateChangingMethod`  — POST/PUT/PATCH/DELETE
@@ -390,6 +392,17 @@ function isTrustedProxyPeer(rawIp: string): boolean {
 export function stampSocketIp(req: Request, address: string | null): void {
   req.headers.delete(BUN_SOCKET_IP_HEADER)
   if (address) req.headers.set(BUN_SOCKET_IP_HEADER, address)
+}
+
+/**
+ * The proxy must replace X-Forwarded-For with its immediate client's IP.
+ * Consume it here so TCP proxy chain rules can never run on a Unix request.
+ */
+export function stampUnixSocketIp(req: Request, trustProxy: boolean): void {
+  const raw = trustProxy ? req.headers.get('x-forwarded-for') : null
+  req.headers.delete('x-forwarded-for')
+  // Reject ports, scope IDs, bracketed addresses and lists before normalizing.
+  stampSocketIp(req, raw && !raw.includes('%') && isIP(raw) ? canonicalIp(raw) : null)
 }
 
 /**

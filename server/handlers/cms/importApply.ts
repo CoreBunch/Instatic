@@ -8,6 +8,8 @@ import { normalizeRouteBase } from '@core/templates'
 import { listPublishedPageAccess } from '../../repositories/publish'
 import { MAIN_BRANCH_ID } from '@core/branches'
 import { isMainScope, type BranchScope } from '../../branches/scope'
+import { assertReviewedBranch, type ReviewedBranch } from '../../branches/review'
+import { runPublishFlush } from '../../publish/publishFlush'
 import { restoreBundlePublication, validateBundlePublication, BundlePublicationError } from '../../repositories/bundlePublication'
 import { withPublishLock, bumpPublishVersion } from '../../publish/publishState'
 import { prepareInactiveSlot, swapSlot } from '../../publish/staticArtefact'
@@ -55,6 +57,7 @@ function orderFoldersParentFirst<T extends { id: string; parentId: string | null
 }
 
 export interface ApplySiteBundleInput {
+  review?: ReviewedBranch
   /** The bundle's data. Media bytes, when present, are not read here. */
   bundle: SiteBundle
   runtimeFiles?: ReadonlyMap<string, Uint8Array>
@@ -207,6 +210,7 @@ export async function removeDeletedMediaFiles(deleted: readonly DeletedMediaAsse
  * media rows are written by the caller afterwards.
  */
 export async function applySiteBundle(db: DbClient, scope: BranchScope, input: ApplySiteBundleInput): Promise<AppliedSiteBundle> {
+  if (input.review) await runPublishFlush()
   const publication = input.bundle.publication
   if (publication) validateBundlePublication(publication, input.bundle.rows)
   for (const file of publication?.files ?? []) {
@@ -270,6 +274,7 @@ async function applySiteBundleLocked(
   })
 
   await serializeCollabAwareWrite(async () => {
+    if (input.review) await assertReviewedBranch(db, scope.branchId, input.review)
     const affectedCollabRows = new Map(
       ['pages', 'components', 'layouts'].map((tableId) => [tableId, new Set<string>()]),
     )

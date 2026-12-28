@@ -8,6 +8,8 @@ main with a three-way review. Publishing only ever happens on main.
 
 ## TL;DR
 
+For a transfer from another installation, first check that `GET /admin/api/cms/branches` advertises `reviewedWrites`. On a fresh receiving fork, read the review state and record `{ branchId, createdAt, contentHash }` from the branch ID, branch creation time and review hash. Submit `{ review, bundle }` to `POST /admin/api/cms/import/reviewed` with the branch header. It always uses merge-overwrite on the receiving draft. After inspecting the result, send the new review triple directly to `POST /admin/api/cms/branches/:id/merge/reviewed`. The usual capability and step-up checks apply. The server verifies the reviewed branch inside each serialized write. A changed fork or previous merge, update or undo returns HTTP 409 with `branch_changed`. Reopen the review. The reviewed merge accepts no conflict overrides or deletion instructions.
+
 - A **branch** is a full copy of the site's content under a branch id. `main` is the live site and always exists.
 - Every content row keeps its **logical id** on every branch. The physical primary key is `physicalId(branchId, logicalId)` — the logical id itself on main, `<branch>:<logical>` elsewhere (`src/core/branches/ids.ts`). Nothing in stored JSON changes shape between branches.
 - The **request scope** decides which branch a CMS request reads and writes: the `X-Instatic-Branch` header, resolved once in `server/handlers/cms/index.ts` into a `BranchScope` (`server/branches/scope.ts`) and threaded into every repository call. Publishing, scheduling, public routes, forms, plugins, the dashboard, and headless MCP reads pin `MAIN_SCOPE`.

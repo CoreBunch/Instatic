@@ -45,6 +45,8 @@ import {
 } from '@core/branches'
 import {
   MergeRequestAlreadyOpenError,
+  ChangedBranchError,
+  ReviewedBranchSchema,
   NoOpenMergeRequestError,
   addReviewComment,
   closeMergeRequest,
@@ -137,6 +139,10 @@ export async function handleBranchesRoutes(
       if (req.method === 'POST') return handleMergeApply(req, db, branchId, direction, options)
       return methodNotAllowed()
     }
+    if (direction === 'merge' && segments.length === 3 && segments[2] === 'reviewed') {
+      if (req.method === 'POST') return handleMergeApply(req, db, branchId, direction, options, true)
+      return methodNotAllowed()
+    }
     if (segments.length === 3 && segments[2] === 'undo') {
       if (req.method === 'POST') return handleMergeUndo(req, db, branchId, direction, options)
       return methodNotAllowed()
@@ -210,6 +216,7 @@ async function handleMergeApply(
   branchId: string,
   direction: MergeDirection,
   options: CmsHandlerOptions,
+  reviewed = false,
 ): Promise<Response> {
   const user = await requireAuthenticatedUser(req, db)
   if (user instanceof Response) return user
@@ -223,12 +230,15 @@ async function handleMergeApply(
   // Both are re-verified like publishing is.
   const stepUp = await requireStepUp(req, db, user)
   if (stepUp) return stepUp
-  const body = await readValidatedBody(req, ApplyMergeBodySchema)
+  const review = reviewed ? await readValidatedBody(req, ReviewedBranchSchema) : null
+  if (reviewed && !review) return badRequest('Invalid branch review')
+  const body = review ? { resolutions: {}, deleteBranch: false } : await readValidatedBody(req, ApplyMergeBodySchema)
   if (!body) return badRequest('Invalid merge payload')
 
   let applied
   try {
     applied = await applyBranchMerge(db, {
+      review: review ?? undefined,
       branchId,
       direction,
       resolutions: body.resolutions ?? {},
@@ -236,6 +246,7 @@ async function handleMergeApply(
       ...(options.uploadsDir ? { uploadsDir: options.uploadsDir } : {}),
     })
   } catch (err) {
+    if (err instanceof ChangedBranchError) return jsonResponse({ error: err.message, code: 'branch_changed' }, { status: 409 })
     if (err instanceof MergeConflictsUnresolvedError) {
       return jsonResponse({ error: err.message, code: 'merge_conflicts', keys: err.keys }, { status: 409 })
     }
@@ -480,7 +491,7 @@ function branchNotFound(branchId: string): Response {
 async function handleList(req: Request, db: DbClient): Promise<Response> {
   const user = await requireCapability(req, db, 'site.read')
   if (user instanceof Response) return user
-  return jsonResponse({ branches: await listBranches(db) })
+  return jsonResponse({ branches: await listBranches(db), reviewedWrites: true })
 }
 
 async function handleCreate(req: Request, db: DbClient, options: CmsHandlerOptions): Promise<Response> {

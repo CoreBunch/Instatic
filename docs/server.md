@@ -20,6 +20,7 @@ The server is a single `Bun.serve` process that boots the DB, runs migrations, a
 - **Members** (`server/members/`) is everything about people who sign in on the published site: accounts, sessions, emailed links and the `/_instatic/members/*` endpoints. It shares no code with admin auth beyond hashing, origin checks and the rate limiter. See [`features/members.md`](features/members.md).
 - **Registry** (`server/registry/`) is the only code that talks to the npm registry, npm's downloads API and OSV: a TTL-cached client behind `handlers/cms/registry.ts` (browse) and `publish/runtime/dependencyResolver.ts` (install). `NPM_REGISTRY_URL` selects the registry for both. See [`features/dependencies.md`](features/dependencies.md).
 - **Write policy** (`server/writePolicy/`) — pure per-capability diff validators (`validateSiteWriteDiff`, `validatePageWriteDiff`) shared by BOTH write transports: the HTTP save handler (`server/handlers/cms/siteDocument.ts`) and the collab relay's CRDT update guard (`server/collab/updateGuard.ts`). No DB, no HTTP — plain data in, verdict out.
+- **Private PostgreSQL recovery:** The compiled executable's `--prepare-postgres-copy` command consumes a bounded JSON request on stdin. The native installer supplies the isolated destination URL, site ID, fresh reservation, exact version and session revocation intent. `server/manager/preparePostgresCopy.ts` checks the uninitialized copy before migration and confirms an active owner before marking it ready. The command exits before HTTP, plugins or background delivery start. Normal boot never takes this path.
 - **Plugins:** `server/plugins/runtime.ts` activates installed plugins at boot. Server entrypoints run in per-plugin Bun workers that host QuickJS-WASM (`server/plugins/pluginWorker.ts`, `server/plugins/host/workerPool.ts`, `server/plugins/quickjs/vm.ts`); module packs use `server/plugins/modulePackVm.ts` for server-side evaluation.
 - **Published pages and content rows** are served by `tryServePublicRoute`, which delegates resolution + render to `server/publish/publicRouter.ts`. A warm Layer B cache entry is served before any DB work; on a miss the live render reads the published `SiteDocument` from `site_snapshots` (stored once per publish, referenced by `data_row_versions.site_snapshot_id`, memoised per publish version). Uploads + admin SPA assets are served from disk by `tryServeUpload` and `tryServeStaticAsset`.
 
@@ -138,12 +139,18 @@ Several handlers own an entire prefix and 404 internally rather than falling thr
 
 This prevents an unknown path under a known namespace from accidentally matching a later handler.
 
+### Private site over SSH
+
+On native installations with `INSTATIC_SITE_TUNNEL=1`, a configured Unix socket and no public origin, the CMS listens on an additional `<socket>.site` Unix socket. Desktop reaches it through a paired device. The two listeners share the database, uploads and collaboration relay. Normal site actions have real effects, including external delivery. No new TCP port opens on the server.
+
+The private listener accepts a loopback Host with a port and checks any Origin against that exact address. It discards proxy IP headers and excludes Manager, shutdown and initial setup except the setup status read. Configuring a public origin and restarting the CMS removes this listener.
+
 ### Cross-cutting middleware
 
 `Bun.serve.fetch` in `server/index.ts` wraps every request with:
 
 1. **CORS preflight** — `OPTIONS` returns 204 immediately with `corsHeaders(origin)`. ACAO is only set when the request's `Origin` is in `DEV_ORIGIN_ALLOWLIST` (production is same-origin behind Caddy, so no ACAO is needed).
-2. **Socket IP stamping** — `stampSocketIp(req, ...)` writes the actual socket peer address onto the request so downstream `clientIp(req)` can ignore spoofed forwarding headers on direct requests. `X-Forwarded-For` is used only when the socket peer matches `TRUSTED_PROXY_CIDRS`; the chain is walked from right to left and the nearest untrusted IP becomes the client IP.
+2. **Socket IP stamping** — On TCP, `stampSocketIp(req, ...)` writes the actual peer address onto the request. When that peer matches `TRUSTED_PROXY_CIDRS`, `clientIp(req)` walks `X-Forwarded-For` from right to left to find the nearest untrusted IP. On a Unix listener, `stampUnixSocketIp` discards forwarding chains and only accepts a single address when [Unix proxy trust](deployment/README.md#runtime-contract) is explicitly enabled.
 3. **Top-level error catch** — any error that escapes `handleServerRequest` is logged with `console.error('[server] Unhandled request error:', err)` and responded to with a generic `500 Internal server error`. The raw error message is **never** echoed to the client (it can leak SQL fragments, absolute paths, etc.).
 
 `idleTimeout: 0` is set explicitly: the agent endpoint streams NDJSON over Claude's thinking gaps, which can easily exceed Bun's 10s default.

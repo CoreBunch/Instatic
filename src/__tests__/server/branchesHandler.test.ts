@@ -3,7 +3,7 @@
  * the header-scoped fallback once a branch is gone.
  */
 import { afterEach, describe, expect, it } from 'bun:test'
-import { upsertDataRowDraft } from '../../../server/repositories/data'
+import { getDataRow, upsertDataRowDraft } from '../../../server/repositories/data'
 import {
   createCapabilityTestHarness,
   expectForbidden,
@@ -27,6 +27,52 @@ describe('branches endpoints', () => {
   afterEach(async () => {
     await harness?.cleanup()
     harness = null
+  })
+
+  it('refuses stale deployment imports and merges, including a replaced branch or replay', async () => {
+    const h = await createCapabilityTestHarness()
+    harness = h
+    const cookie = await h.setupOwner()
+    const branchId = 'receiving'
+    const scope = { branchId }
+    const main = { branchId: 'main' }
+    const headers = { [BRANCH_HEADER]: branchId }
+    const url = `${BRANCHES}/${branchId}`
+    const post = (path: string, json: unknown) => h.cms(path, { method: 'POST', cookie, headers, json })
+    const read = async () => {
+      const state = await readJson<{ branch: { createdAt: string }, contentHash: string }>(
+        await h.cms(url + '/review', { cookie }),
+      )
+      return { branchId, createdAt: state.branch.createdAt, contentHash: state.contentHash }
+    }
+    const bundle = { schemaVersion: 1, exportedAt: new Date().toISOString(), tables: [], rows: [] }
+    const stage = (review: unknown) => post('/admin/api/cms/import/reviewed', { review, bundle })
+    const merge = (review: unknown) => post(url + '/merge/reviewed', review)
+    expect((await h.cms(BRANCHES, { method: 'POST', cookie, json: { name: 'Receiving' } })).status).toBe(201)
+    const initial = await read()
+    for (const extra of [{ media: [] }, { attachments: [] }, { tableAccess: {} }, { publication: {} }]) {
+      expect((await post('/admin/api/cms/import/reviewed', { review: initial, bundle: { ...bundle, ...extra } })).status).toBe(400)
+    }
+    expect((await stage({ ...initial, contentHash: 'invalid' })).status).toBe(400)
+    expect((await stage({ ...initial, branchId: 'other' })).status).toBe(409)
+    expect((await stage(initial)).status).toBe(200)
+    await upsertDataRowDraft(h.db, scope, {
+      id: 'late', tableId: 'posts', cells: { title: 'After review', slug: 'late' }, slug: 'late',
+    })
+    const fresh = await read()
+    expect(fresh.contentHash).not.toBe(initial.contentHash)
+    for (const stale of [initial, { ...fresh, createdAt: '2000-01-01T00:00:00.000Z' }]) {
+      expect((await stage(stale)).status).toBe(409)
+      expect((await merge(stale)).status).toBe(409)
+    }
+    expect(await getDataRow(h.db, main, 'late')).toBeNull()
+    expect((await getDataRow(h.db, scope, 'late'))?.cells.title).toBe('After review')
+    expect((await merge(fresh)).status).toBe(200)
+    expect((await getDataRow(h.db, main, 'late'))?.cells.title).toBe('After review')
+    expect((await merge(fresh)).status).toBe(409)
+    expect((await post(url + '/merge/undo', {})).status).toBe(200)
+    expect((await merge(await read())).status).toBe(409)
+    expect(await getDataRow(h.db, main, 'late')).toBeNull()
   })
 
   it('lists main, forks a branch, renames it, and scopes content requests by header', async () => {

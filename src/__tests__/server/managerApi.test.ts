@@ -268,6 +268,75 @@ describe('Manager API — files', () => {
 })
 
 describe('Manager API — transfers', () => {
+  const firstCopyOperation = 'ab'.repeat(16)
+
+  it('distinguishes a fresh target from a site without an owner and orphaned uploads', async () => {
+    const target = await instance()
+    const info = async () => (await target.call('GET', '/info')).json()
+    expect(await info()).toMatchObject({ needsSetup: true, empty: true, firstCopy: null })
+    await target.db`insert into site (name) values (${'Unclaimed'})`
+    expect(await info()).toMatchObject({ needsSetup: true, empty: false })
+    const push = await buildPush(await instance())
+    const body = JSON.stringify({ ...push.manifest, firstCopyOperation })
+    expect((await target.call('POST', '/transfers', { body })).status).toBe(409)
+    const orphan = await instance()
+    await writeUpload(orphan, 'orphan', '')
+    expect((await orphan.call('POST', '/transfers', { body })).status).toBe(409)
+    const changed = await instance()
+    await changed.db`update site_branches set name = 'Edited' where id = 'main'`
+    expect((await changed.call('POST', '/transfers', { body })).status).toBe(409)
+  })
+
+  it('refuses a first copy with an owner but only a draft branch', async () => {
+    const source = await instance()
+    await source.db`insert into site (id, name, branch_id) values ('draft:default', 'Draft', 'draft')`
+    await createUser(source.db, {
+      email: 'owner@example.test', displayName: 'Owner', passwordHash: await hashPassword('fixture-only-password'),
+      roleId: 'owner', allowOwnerRole: true,
+    })
+    const push = await buildPush(source)
+    const target = await instance()
+    const body = JSON.stringify({ ...push.manifest, firstCopyOperation })
+    const opened = await target.call('POST', '/transfers', { body })
+    expect(opened.status).toBe(201)
+    const path = '/transfers/' + (await opened.json()).id
+    expect((await target.call('PUT', path + '/database?offset=0', { body: push.database })).status).toBe(200)
+    expect((await target.call('POST', path + '/commit')).status).toBe(422)
+    expect((await (await target.call('GET', '/info')).json()).pendingRestore).toBe(false)
+  })
+
+  it('stops a first copy if the target changes before commit or before restart', async () => {
+    const source = await instance()
+    await source.db`insert into site (name) values (${'Source'})`
+    await createUser(source.db, {
+      email: 'owner@example.test', displayName: 'Owner', passwordHash: await hashPassword('fixture-only-password'),
+      roleId: 'owner', allowOwnerRole: true,
+    })
+    const push = await buildPush(source)
+    const target = await instance()
+    const body = JSON.stringify({ ...push.manifest, firstCopyOperation })
+    const opened = await target.call('POST', '/transfers', { body })
+    expect(opened.status).toBe(201)
+    const transfer = await opened.json()
+    expect(transfer.firstCopyOperation).toBe(firstCopyOperation)
+    const other = JSON.stringify({ ...push.manifest, firstCopyOperation: 'cd'.repeat(16) })
+    expect((await target.call('POST', '/transfers', { body: other })).status).toBe(409)
+    const path = '/transfers/' + transfer.id
+    expect((await target.call('PUT', path + '/database?offset=0', { body: push.database })).status).toBe(200)
+    await writeUpload(target, 'changed', 'keep')
+    expect((await target.call('POST', path + '/commit')).status).toBe(409)
+    await rm(join(target.uploadsDir, 'changed'))
+    expect((await target.call('POST', path + '/commit')).status).toBe(202)
+    await writeUpload(target, 'late', 'keep')
+    expect((await target.reboot()).status).toBe('failed')
+    expect(await readFile(join(target.uploadsDir, 'late'), 'utf8')).toBe('keep')
+    expect((await (await target.call('GET', '/info')).json()).firstCopy).toBeNull()
+    await rm(join(target.uploadsDir, 'late'))
+    expect((await target.reboot()).status).toBe('applied')
+    expect((await (await target.call('GET', '/info')).json()).firstCopy).toEqual({ operation: firstCopyOperation, id: transfer.id })
+    expect((await target.call('POST', '/transfers', { body })).status).toBe(409)
+  })
+
   it('pushes a full instance: only missing files upload, the swap happens on restart', async () => {
     const source = await instance()
     const target = await instance()

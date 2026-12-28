@@ -51,7 +51,10 @@ describe('self-host docker config', () => {
     const metaTags = (job: string) =>
       workflow.jobs[job].steps.find((step) => step.id === 'meta')?.with?.tags ?? ''
 
-    expect(workflow.jobs['image-build'].needs).toBe('verify')
+    expect(workflow.jobs['build-server-artifacts'].needs).toBe('verify')
+    expect(workflow.jobs['smoke-server-artifacts'].needs).toBe('build-server-artifacts')
+    expect(workflow.jobs['sign-server-artifacts'].needs).toBe('smoke-server-artifacts')
+    expect(workflow.jobs['image-build'].needs).toBe('sign-server-artifacts')
     expect(workflow.jobs.image.needs).toBe('image-build')
     expect(workflow.jobs.release.needs).toBe('image')
 
