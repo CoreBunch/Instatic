@@ -337,6 +337,11 @@ A Postgres server converts on its own side (`server/manager/postgresBridge.ts`):
   foreign keys checked once at the end, and the next boot runs any newer
   migrations as usual. A failure leaves the database exactly as it was.
 
+A transfer preserves stored totals as well as the rows they count. During
+the copy, the newly built target skips application triggers that would count
+the same rows again. The bridge restores the triggers before committing and
+still checks foreign keys. A failed transfer leaves the prior database intact.
+
 This rests on both engines running the same migrations under the same ids
 and ending up with the same tables and stored columns. Only column types
 differ, so every value crosses as text and is cast in SQL. So a local SQLite
