@@ -72,6 +72,12 @@ export async function getBranchMerge(db: DbClient, id: string): Promise<BranchMe
   return row ? toRecord(row) : null
 }
 
+/** A reviewed transfer cannot reuse a fork after a merge, update or undo. */
+export async function hasBranchMergeHistory(db: DbClient, branchId: string): Promise<boolean> {
+  const { rows } = await db`select id from site_branch_merges where branch_id = ${branchId} limit 1`
+  return rows.length !== 0
+}
+
 /** The newest apply in the given direction that has not been undone. */
 export async function getLatestBranchMerge(
   db: DbClient,

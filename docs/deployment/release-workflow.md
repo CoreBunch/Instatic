@@ -75,6 +75,7 @@ It also uploads:
 instatic-0.0.1-release-bundle.tar.gz
 instatic-server-0.0.1-darwin-arm64.tar.gz
 instatic-server-0.0.1-darwin-x64.tar.gz
+instatic-server-0.0.1-linux-arm64.tar.gz
 instatic-server-0.0.1-linux-x64.tar.gz
 instatic-server-0.0.1-windows-x64.tar.gz
 instatic-server-0.0.1-checksums.txt
@@ -126,7 +127,23 @@ and the QuickJS plugin-sandbox WASM all embedded) plus the built admin `dist/`.
 They are built by `bun run release:server-artifacts` (`scripts/build-server-artifact.ts`)
 on a macOS arm64 runner, which cross-compiles every target. Tooling that
 installs releases should treat a release as artifact-enabled only when these
-assets are present, and verify the sha256 checksums file after download. The Windows artifact
+assets are present, and verify the sha256 checksums file after download.
+
+Both Linux smoke jobs and signing must succeed before publishing images or
+the GitHub release. Before tagging, create the `native-release` GitHub
+environment, allow only release tags matching `v*.*.*`, and require a release
+reviewer. Store `SERVER_RELEASE_ED25519_PEM` as an environment secret only.
+Verify that the tag points at the reviewed release commit and inspect any
+changes to the workflow and signer before approving the signing job.
+The job reconstructs the full list from the staged archives and signs only
+an exact match. The release includes the detached
+signature `instatic-server-<version>-checksums.txt.sig`. Distribute the verification key independently through a trusted
+installer or administrator-managed configuration. Never trust a key supplied
+by the archive being verified. Provision the next trusted key before rotating
+the signer. If the key is compromised, remove trust, pause installs, investigate
+affected releases and distribute a replacement via a separate trusted channel.
+
+The Windows artifact
 self-extracts its libvips DLLs on boot into a per-version temp directory
 (Bun embeds files under hashed names, which breaks by-name DLL resolution)
 and preloads them bottom-up — `libvips-42.dll`, then `libvips-cpp-*.dll`,
@@ -152,6 +169,25 @@ binary, extracts it at boot to a per-version temp directory
 (`scripts/lib/serverArtifactRuntime.ts`), and points `ESBUILD_BINARY_PATH` at
 it. The compile itself fails if the finished binary still contains the build
 machine's `node_modules` path.
+
+The build embeds both the plugin worker and the image variant worker. The
+release workflow stages the downloads, then boots the Linux x64 and ARM64
+archives on separate native Ubuntu 24.04 runners before uploading the server
+downloads to the release. Each smoke test uses fresh temporary storage. On
+Linux, HTTP requests go through the CMS Unix socket and a loopback bridge
+forwards WebSocket connections to that socket. The test verifies the manifest
+and running version, creates an owner, checks WebP generation and a plugin
+route, publishes pages and opens the admin app. It submits a published form
+and reads the stored row, verifies a member through locally captured email,
+checks restricted page access before and after logout, and confirms that a
+page edit reaches a second editor over WebSockets.
+
+To repeat the smoke test locally on a supported host after building the admin:
+
+```sh
+bun run release:server-artifacts
+bun scripts/smoke-server-artifact.ts "$(bun -p 'require("./package.json").version')"
+```
 
 Release notes should link to:
 
@@ -208,7 +244,7 @@ The release workflow should:
 - tag `latest` for tagged releases
 - create a release bundle with the Compose files and deployment docs
 - include the Render Blueprint templates in the release bundle
-- build and upload the per-platform runnable server artifacts + checksums (macOS arm64 runner, cross-compiled)
+- cross-compile the runnable server artifacts on macOS ARM64, verify both Linux archives natively, then upload the artifacts and checksums
 
 The `image-build` job runs once per architecture on a native GitHub-hosted runner (`ubuntu-latest` and `ubuntu-24.04-arm`) and pushes its image by digest. The `image` job then merges the digests into the published manifest with `docker buildx imagetools create`. Nothing is built under QEMU, which made the original arm64 release gate too slow.
 

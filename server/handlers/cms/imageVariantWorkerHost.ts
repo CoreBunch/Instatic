@@ -55,6 +55,12 @@ interface QueuedJob {
 
 const DEFAULT_POOL_SIZE = 2
 
+// The standalone server bundles this worker alongside the plugin worker.
+declare const INSTATIC_COMPILED_IMAGE_WORKER: string
+const workerPath = typeof INSTATIC_COMPILED_IMAGE_WORKER === 'undefined'
+  ? './imageVariantWorker.ts'
+  : INSTATIC_COMPILED_IMAGE_WORKER
+
 function readPoolSize(): number {
   const raw = process.env.IMAGE_VARIANT_WORKER_POOL_SIZE
   if (!raw) return DEFAULT_POOL_SIZE
@@ -78,7 +84,7 @@ function nextCorrelationId(): string {
 }
 
 function spawnSlot(): WorkerSlot {
-  const worker = new Worker(new URL('./imageVariantWorker.ts', import.meta.url).href)
+  const worker = new Worker(new URL(workerPath, import.meta.url).href)
   const slot: WorkerSlot = { worker, currentCorrelationId: null }
   worker.addEventListener('message', (event: MessageEvent) => {
     handleWorkerMessage(slot, event.data)

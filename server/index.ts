@@ -1,3 +1,4 @@
+import { privateSiteRequest } from './privateSite'
 import { timingSafeEqual } from 'node:crypto'
 import { RequestBodyTooLargeError } from './http'
 import { settleUnreadUpload } from './unreadUpload'
@@ -6,7 +7,7 @@ import { runMigrations } from './db/runMigrations'
 import { syncSystemRoles } from './repositories/roles'
 import { readServerConfig } from './config'
 import { configureNpmRegistryUrl } from './registry/config'
-import { DEV_ORIGIN_ALLOWLIST, configurePublicOrigins, configureTrustedProxyCidrs, stampSocketIp } from './auth/security'
+import { DEV_ORIGIN_ALLOWLIST, configurePublicOrigins, configureTrustedProxyCidrs, stampSocketIp, stampUnixSocketIp } from './auth/security'
 import { applySecurityHeaders } from './securityHeaders'
 import { startConversationPurgeTick } from './ai/boot'
 import { unsupportedBunWarning } from './bunVersion'
@@ -18,6 +19,45 @@ import { isSameOrInside } from './manager/fsUtil'
 // Bun this is when it is not one a release was tested on. Boot continues.
 const bunWarning = unsupportedBunWarning(Bun.version)
 if (bunWarning) console.warn(bunWarning)
+
+// Only Server's disposable root can supply this layout. A release that
+// predates this command receives an unwritable decoy database and socket.
+if (Bun.argv[2] === '--prepare-sqlite-copy') {
+  try {
+    if (Bun.argv.length !== 3 || process.cwd() !== '/site' ||
+        process.env.DATABASE_URL !== 'sqlite:/offline-only.db' ||
+        process.env.INSTATIC_SOCKET !== '/offline-only.sock') throw new Error('Expected isolated copy')
+    const { prepareSqliteCopy } = await import('./manager/database')
+    prepareSqliteCopy(process.cwd())
+    process.stdout.write('instatic-sqlite-ready-v1\n')
+    process.exit(0)
+  } catch {
+    console.error('[server] SQLite copy preparation failed')
+    process.exit(1)
+  }
+}
+
+// A private, one-shot migration has no listener, plugin runtime or delivery workers.
+if (Bun.argv[2] === '--prepare-postgres-copy') {
+  try {
+    if (Bun.argv.length !== 3 || process.stdin.isTTY) throw new Error('Expected private input')
+    const { preparePostgresCopy } = await import('./manager/preparePostgresCopy')
+    const chunks: Buffer[] = []
+    let size = 0
+    for await (const chunk of process.stdin) {
+      size += chunk.length
+      if (size > 16384) throw new Error('Invalid recovery input')
+      chunks.push(chunk)
+    }
+    await preparePostgresCopy(Buffer.concat(chunks).toString('utf8'))
+    process.stdout.write('instatic-postgres-ready-v1\n')
+    process.exit(0)
+  } catch {
+    // Driver errors may include the private connection string.
+    console.error('[server] PostgreSQL copy preparation failed')
+    process.exit(1)
+  }
+}
 
 await import('./richtextSanitizer')
 const { handleServerRequest } = await import('./router')
@@ -123,15 +163,15 @@ function corsHeaders(origin: string | null): Record<string, string> {
 }
 
 /** Build the reply for one request; `undefined` hands it to the WebSocket handlers. */
-async function respond(req: Request, server: Bun.Server<unknown>): Promise<Response | undefined> {
+async function respond(req: Request, server: Bun.Server<unknown>, privateSite: boolean): Promise<Response | undefined> {
   const origin = req.headers.get('origin')
   const cors = corsHeaders(origin)
   const pathname = new URL(req.url).pathname
 
-  // Stamp the socket peer address onto the request so downstream
-  // `clientIp(req)` returns a real value when no `X-Forwarded-For` is
-  // present (dev, self-hosted without a proxy). Strips any inbound spoof.
-  stampSocketIp(req, server.requestIP(req)?.address ?? null)
+  // Only an explicitly trusted Unix proxy may supply a single client IP.
+  // TCP attribution always starts with the actual peer.
+  if (config.socket) stampUnixSocketIp(req, !privateSite && config.trustUnixProxy)
+  else stampSocketIp(req, server.requestIP(req)?.address ?? null)
 
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
@@ -146,7 +186,7 @@ async function respond(req: Request, server: Bun.Server<unknown>): Promise<Respo
   // through this token-gated endpoint instead. Only exists when the
   // supervisor set INSTATIC_SHUTDOWN_TOKEN at spawn; 404s otherwise so it
   // is invisible on normal deployments.
-  if (pathname === '/_instatic/shutdown' && req.method === 'POST') {
+  if (!privateSite && pathname === '/_instatic/shutdown' && req.method === 'POST') {
     const provided = req.headers.get('x-instatic-shutdown-token')
     if (config.shutdownToken && shutdownTokenMatches(provided, config.shutdownToken)) {
       setTimeout(() => void shutdown('shutdown endpoint'), 50)
@@ -179,7 +219,7 @@ async function respond(req: Request, server: Bun.Server<unknown>): Promise<Respo
       uploadsDir: config.uploadsDir,
       databaseUrl: config.databaseUrl,
       collabRelay,
-      manager: {
+      manager: privateSite ? undefined : {
         config: config.manager,
         knownMigrationIds: migrations.map((migration) => migration.id),
         // Deferred so the 202 response is flushed before the process exits.
@@ -215,37 +255,38 @@ async function respond(req: Request, server: Bun.Server<unknown>): Promise<Respo
   }
 }
 
-const server = Bun.serve({
-  port: config.port,
-  hostname: config.host,
-  // Site Import accepts archives up to 1 GiB. Bun's default 128 MiB limit
-  // otherwise rejects media-heavy bundles before the streaming importer runs.
-  maxRequestBodySize: 1024 * 1024 * 1024,
+function listen(socket: string | null, privateSite = false) {
+  return Bun.serve({
+    // Long-running agent streams can pause for more than Bun's default ten
+    // seconds. Unix listeners support the timeout at the request level.
+    ...(socket ? { unix: socket } : { port: config.port, hostname: config.host, idleTimeout: 0 }),
+    // Site Import accepts archives up to 1 GiB. Bun's default 128 MiB limit
+    // otherwise rejects media-heavy bundles before the streaming importer runs.
+    maxRequestBodySize: 1024 * 1024 * 1024,
 
-  // Disable Bun's default 10-second idle timeout. The agent endpoint streams
-  // NDJSON for as long as Claude's loop is running — Claude's "thinking"
-  // gaps between tool calls regularly exceed 10s on multi-step builds, and
-  // hitting the default would kill the streaming response mid-flight, leave
-  // the bridge resolver hanging server-side, and stall the agent. Other
-  // routes finish as normal HTTP request/response cycles, so removing the
-  // idle timeout has no downside for them.
-  idleTimeout: 0,
+    async fetch(req: Request, server: Bun.Server<unknown>) {
+      if (config.socket) server.timeout(req, 0)
+      if (privateSite && !privateSiteRequest(req)) return new Response(null, { status: 404 })
+      const res = await respond(req, server, privateSite)
+      // A reply must not overtake an upload still on its way in: see
+      // `discardRequestBody`.
+      if (res) await settleUnreadUpload(req, db)
+      return res
+    },
 
-  async fetch(req: Request, server: Bun.Server<unknown>) {
-    const res = await respond(req, server)
-    // A reply must not overtake an upload still on its way in: see
-    // `discardRequestBody`.
-    if (res) await settleUnreadUpload(req, db)
-    return res
-  },
+    websocket: collabSocket.handlers,
 
-  websocket: collabSocket.handlers,
+    error(err: Error) {
+      console.error('[server] Unhandled error:', err)
+      return new Response('Internal Server Error', { status: 500 })
+    },
+  })
+}
 
-  error(err: Error) {
-    console.error('[server] Unhandled error:', err)
-    return new Response('Internal Server Error', { status: 500 })
-  },
-})
+const server = listen(config.socket)
+const privateSite = config.socket && process.env.INSTATIC_SITE_TUNNEL === '1' && !config.publicOrigins.length
+  ? listen(config.socket + '.site', true)
+  : null
 
 // Graceful shutdown: the relay persists on an 800 ms debounce, so a redeploy
 // (SIGTERM) or Ctrl-C (SIGINT) mid-window would drop the un-persisted edits
@@ -266,6 +307,7 @@ async function shutdown(signal: string, exitCode = 0): Promise<void> {
   await flushBackgroundMail()
   await stopCampaigns()
   await stopMailQueue()
+  privateSite?.stop()
   server.stop()
   process.exit(exitCode)
 }
@@ -279,4 +321,4 @@ function shutdownTokenMatches(provided: string | null, expected: string): boolea
   return providedBytes.length === expectedBytes.length && timingSafeEqual(providedBytes, expectedBytes)
 }
 
-console.log(`[server] Listening on http://localhost:${config.port}`)
+console.log(`[server] Listening on ${config.socket ?? `http://${config.host}:${config.port}`}`)

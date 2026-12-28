@@ -11,7 +11,7 @@ import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:f
 import { dirname } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { Type, safeParseValue, type Static } from '@core/utils/typeboxHelpers'
-import { TransferFileSchema, type OpenTransferBody } from './schema'
+import { FirstCopyOperation, TransferFileSchema, type OpenTransferBody } from './schema'
 import { resolveRelative, sha256File, walkFiles, type FileHashCache } from './fsUtil'
 import { stagedDatabasePath, stagedFilesDir, transferDir, transferStatePath } from './paths'
 
@@ -23,6 +23,7 @@ const TransferStateSchema = Type.Object({
   createdAt: Type.String(),
   lastActivityAt: Type.String(),
   committed: Type.Boolean(),
+  firstCopyOperation: Type.Optional(FirstCopyOperation),
   database: Type.Object({ sizeBytes: Type.Integer(), sha256: Type.String() }),
   files: Type.Array(TransferFileSchema),
   missing: Type.Array(Type.String()),
@@ -131,6 +132,7 @@ export async function openTransfer(
     createdAt: now,
     lastActivityAt: now,
     committed: false,
+    firstCopyOperation: body.firstCopyOperation,
     database: body.database,
     files: body.files,
     missing,

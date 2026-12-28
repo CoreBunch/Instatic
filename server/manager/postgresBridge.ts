@@ -148,7 +148,7 @@ function sqliteColumns(db: Database, table: string): string[] {
  * throwaway in-memory SQLite database with all migrations applied, so it
  * needs no hand-kept list.
  */
-async function ownedTables(): Promise<string[]> {
+export async function ownedTables(): Promise<string[]> {
   const client = createSqliteClient(':memory:')
   try {
     await runMigrations(client, sqliteMigrations)
@@ -238,6 +238,23 @@ export async function importSqliteIntoPostgres(databaseUrl: string, sqliteFile: 
         await tx.unsafe(`alter table ${quoteIdent(key.table)} alter constraint ${quoteIdent(key.name)} deferrable initially deferred`)
       }
 
+      // A snapshot already contains the effects of earlier inserts, including
+      // aggregate rows. Pause only application INSERT triggers in our freshly
+      // rebuilt tables. PostgreSQL implements constraints with separate triggers.
+      const insertTriggers = (
+        await tx.unsafe<{ table: string; name: string; always: boolean }[]>(`
+          select c.relname as "table", t.tgname as name, t.tgenabled = 'A' as always
+          from pg_trigger t
+          join pg_class c on c.oid = t.tgrelid
+          join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname = current_schema() and not t.tgisinternal and t.tgconstraint = 0
+            and (t.tgtype & 4) <> 0 and t.tgenabled in ('O', 'A')
+        `)
+      ).filter((trigger) => targets.has(trigger.table))
+      for (const trigger of insertTriggers) {
+        await tx.unsafe(`alter table ${quoteIdent(trigger.table)} disable trigger ${quoteIdent(trigger.name)}`)
+      }
+
       // Migrations seed rows (roles, system tables); the source has its own.
       await tx.unsafe(`truncate table ${[...targets.keys()].map(quoteIdent).join(', ')}`)
 
@@ -282,6 +299,10 @@ export async function importSqliteIntoPostgres(databaseUrl: string, sqliteFile: 
       }
 
       await tx.unsafe('set constraints all immediate')
+      for (const trigger of insertTriggers) {
+        const mode = trigger.always ? 'enable always' : 'enable'
+        await tx.unsafe(`alter table ${quoteIdent(trigger.table)} ${mode} trigger ${quoteIdent(trigger.name)}`)
+      }
       // Put every constraint back exactly as its migration declared it.
       for (const key of foreignKeys) {
         const mode = !key.deferrable ? 'not deferrable' : key.deferred ? 'deferrable initially deferred' : 'deferrable initially immediate'
@@ -329,6 +350,12 @@ export async function exportPostgresToSqlite(databaseUrl: string, dest: string):
       try {
         target.exec('PRAGMA foreign_keys = OFF')
         target.exec('begin')
+        // Save definitions from our fresh migrations only, never the incoming
+        // database. Populate the scratch file without replaying trigger effects.
+        const triggers = target.query<{ name: string; sql: string }, []>(
+          "select name, sql from sqlite_master where type = 'trigger' order by rowid",
+        ).all()
+        for (const trigger of triggers) target.exec(`drop trigger ${quoteIdent(trigger.name)}`)
         const targetTables = sqliteTables(target)
         const missing = [...sources.keys()].filter((table) => targetTables.includes(table) === false)
         // A table of another application sharing the database is not ours to copy.
@@ -360,6 +387,7 @@ export async function exportPostgresToSqlite(databaseUrl: string, dest: string):
           }
           await tx.unsafe(`close ${cursor}`)
         }
+        for (const trigger of triggers) target.exec(trigger.sql)
         target.exec('commit')
 
         const violations = target.query('pragma foreign_key_check').all()

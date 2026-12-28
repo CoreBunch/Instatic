@@ -28,7 +28,8 @@
  * Usage:
  *   bun scripts/build-server-artifact.ts [targets...] [--all] [--version <v>]
  *
- * Targets: darwin-arm64 | darwin-x64 | linux-x64 (default: host platform).
+ * Targets: darwin-arm64 | darwin-x64 | linux-arm64 | linux-x64 | windows-x64
+ * (default: host platform).
  * Cross-target builds need `bun install --os='*' --cpu='*'` first.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
@@ -36,48 +37,11 @@ import { spawnSync } from 'node:child_process'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
 import { serverArtifactPlugins } from './lib/serverArtifactPlugins'
+import { npmPlatform, parseArtifactArgs, type ArtifactTarget } from './lib/serverArtifactTargets'
 
 const ROOT = resolve(import.meta.dir, '..')
 const OUT_DIR = join(ROOT, '.tmp', 'server-artifacts')
 const ENTRY_DIR = join(ROOT, '.tmp')
-
-const SUPPORTED_TARGETS = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'windows-x64'] as const
-type ArtifactTarget = (typeof SUPPORTED_TARGETS)[number]
-
-/** npm platform suffix for `@img/sharp-*` and `@esbuild/*` packages (windows is `win32` there). */
-function npmPlatform(target: ArtifactTarget): string {
-  return target === 'windows-x64' ? 'win32-x64' : target
-}
-
-function isSupportedTarget(value: string): value is ArtifactTarget {
-  return (SUPPORTED_TARGETS as readonly string[]).includes(value)
-}
-
-function hostTarget(): ArtifactTarget {
-  const host = `${process.platform}-${process.arch}`
-  if (!isSupportedTarget(host)) {
-    throw new Error(`Host platform ${host} is not a supported artifact target (${SUPPORTED_TARGETS.join(', ')})`)
-  }
-  return host
-}
-
-function parseArgs(): { targets: ArtifactTarget[]; version: string | null } {
-  const args = Bun.argv.slice(2)
-  const targets: ArtifactTarget[] = []
-  let version: string | null = null
-  let all = false
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    if (arg === '--all') all = true
-    else if (arg === '--version') {
-      version = args[++i] ?? null
-      if (!version) throw new Error('--version requires a value')
-    } else if (isSupportedTarget(arg)) targets.push(arg)
-    else throw new Error(`Unknown argument: ${arg}. Targets: ${SUPPORTED_TARGETS.join(', ')}`)
-  }
-  if (all) return { targets: [...SUPPORTED_TARGETS], version }
-  return { targets: targets.length > 0 ? targets : [hostTarget()], version }
-}
 
 async function resolveVersion(explicit: string | null): Promise<string> {
   if (explicit) return explicit.replace(/^v/, '')
@@ -210,8 +174,15 @@ async function compileBinary(target: ArtifactTarget, outfile: string): Promise<v
   ]
 
   const result = await Bun.build({
-    entrypoints: [entryPath, join(ROOT, 'server/plugins/pluginWorker.ts')],
-    define: { INSTATIC_COMPILED_PLUGIN_WORKER: JSON.stringify('./server/plugins/pluginWorker.js') },
+    entrypoints: [
+      entryPath,
+      join(ROOT, 'server/plugins/pluginWorker.ts'),
+      join(ROOT, 'server/handlers/cms/imageVariantWorker.ts'),
+    ],
+    define: {
+      INSTATIC_COMPILED_PLUGIN_WORKER: JSON.stringify('./server/plugins/pluginWorker.js'),
+      INSTATIC_COMPILED_IMAGE_WORKER: JSON.stringify('./server/handlers/cms/imageVariantWorker.js'),
+    },
     external,
     compile: { outfile, target: `bun-${target}` },
     plugins: serverArtifactPlugins(ROOT),
@@ -239,7 +210,7 @@ async function sha256(path: string): Promise<string> {
   return hasher.digest('hex')
 }
 
-const { targets, version } = parseArgs()
+const { targets, version } = parseArtifactArgs(Bun.argv.slice(2))
 const resolvedVersion = await resolveVersion(version)
 
 if (!existsSync(join(ROOT, 'dist', 'index.html'))) {
@@ -263,12 +234,14 @@ for (const target of targets) {
   await cp(join(ROOT, 'LICENSE'), join(stageDir, 'LICENSE'))
   await writeFile(
     join(stageDir, 'manifest.json'),
-    `${JSON.stringify({ name: 'instatic-server', version: resolvedVersion, platform: target }, null, 2)}\n`,
+    `${JSON.stringify({ name: 'instatic-server', version: resolvedVersion, platform: target, unixSocket: target.startsWith('linux-') }, null, 2)}\n`,
     'utf-8',
   )
 
   const tarballName = `${artifactName}.tar.gz`
-  const tar = spawnSync('tar', ['-czf', join(OUT_DIR, tarballName), '-C', OUT_DIR, artifactName], {
+  // Keep the macOS builder's metadata and AppleDouble files out of Linux releases.
+  const flags = process.platform === 'darwin' ? ['--no-xattrs', '--no-mac-metadata'] : []
+  const tar = spawnSync('tar', [...flags, '-czf', join(OUT_DIR, tarballName), '-C', OUT_DIR, artifactName], {
     stdio: 'inherit',
   })
   if (tar.status !== 0) throw new Error(`tar failed for ${target} (exit ${tar.status})`)

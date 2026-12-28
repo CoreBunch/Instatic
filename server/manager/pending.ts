@@ -34,6 +34,8 @@ import { Type, safeParseValue, type Static } from '@core/utils/typeboxHelpers'
 import { checkpointDatabase, sqlitePathOf } from './database'
 import { exportPostgresToSqlite, importSqliteIntoPostgres } from './postgresBridge'
 import { managerLayoutProblem } from './config'
+import { createDbClient } from '../db'
+import { CopyReceipt, emptyTarget, recordCopy } from './firstCopy'
 import { isSafeRelativePath, moveFile, passesThroughSymlink, pruneEmptyDirs, resolveRelative, walkFiles } from './fsUtil'
 import {
   pendingMarkerPath,
@@ -63,6 +65,7 @@ const PendingRestoreSchema = Type.Object({
   undoCopyTaken: Type.Optional(Type.Boolean()),
   /** Set once the staged database has become the live one. */
   databaseApplied: Type.Boolean(),
+  firstCopy: Type.Optional(CopyReceipt),
   /**
    * Transfers only: every relative upload path that must exist afterwards.
    * Anything else under the uploads root is removed.
@@ -154,6 +157,17 @@ async function apply(options: ApplyPendingOptions): Promise<ApplyOutcome> {
   if (layoutProblem) {
     await discardPendingRestore(managerDir)
     return { status: 'discarded', reason: layoutProblem }
+  }
+
+  // The host can restart long after staging. Recheck before beginning the
+  // swap, never against a database we already moved into place ourselves.
+  if (pending.firstCopy && !pending.databaseApplied && !pending.databaseSwapStarted && !pending.undoCopyTaken) {
+    const { db } = createDbClient(options.databaseUrl)
+    try {
+      if (!(await emptyTarget(db, uploadsDir))) throw new Error('First-copy destination is no longer empty.')
+    } finally {
+      await db.close()
+    }
   }
 
   // 1. Database.
@@ -259,6 +273,7 @@ async function apply(options: ApplyPendingOptions): Promise<ApplyOutcome> {
   }
 
   // 3. Done: drop the marker last.
+  if (pending.firstCopy) await recordCopy(managerDir, pending.firstCopy)
   await rm(transferDir(managerDir), { recursive: true, force: true })
   await rm(restoreStagingPath(managerDir), { force: true })
   await rm(pendingMarkerPath(managerDir), { force: true })

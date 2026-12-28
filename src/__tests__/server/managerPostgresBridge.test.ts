@@ -17,6 +17,7 @@ import { createDbClient } from '../../../server/db'
 import { pgMigrations } from '../../../server/db/migrations-pg'
 import { sqliteMigrations } from '../../../server/db/migrations-sqlite'
 import { runMigrations } from '../../../server/db/runMigrations'
+import { emptyTarget } from '../../../server/manager/firstCopy'
 import { exportPostgresToSqlite, importSqliteIntoPostgres } from '../../../server/manager/postgresBridge'
 import { applyPendingRestore, writePendingRestore } from '../../../server/manager/pending'
 import { postgresPreRestorePath, restoreStagingPath } from '../../../server/manager/paths'
@@ -111,6 +112,9 @@ describe.skipIf(!POSTGRES_URL)('Manager API: SQLite and Postgres', () => {
     await wipePostgres(url)
     const { db } = createDbClient(url)
     await runMigrations(db, pgMigrations)
+    expect(await emptyTarget(db, join(root, 'absent-uploads'))).toBe(true)
+    await db`insert into site (id, name) values (${'default'}, ${'Orphan'})`
+    expect(await emptyTarget(db, join(root, 'absent-uploads'))).toBe(false)
     const pg = await db.unsafe<{ table_name: string; column_name: string }>(
       "select table_name, column_name from information_schema.columns where table_schema = current_schema() and is_generated = 'NEVER'",
     )
@@ -159,6 +163,53 @@ describe.skipIf(!POSTGRES_URL)('Manager API: SQLite and Postgres', () => {
     a.close()
     b.close()
   })
+
+  it('copies stored totals exactly once and keeps their triggers working on both engines', async () => {
+    await wipePostgres(url)
+    // A test-only migration models a derived table whose values are part of the snapshot.
+    const id = 'test_triggered_totals'
+    const tables = `
+      create table events (id text primary key);
+      create table aggregate_totals (id text primary key, n integer not null);
+    `
+    sqliteMigrations.push({ id, sql: tables + `
+      create trigger count_events after insert on events begin
+        insert into aggregate_totals values ('all', 1) on conflict(id) do update set n = n + 1;
+      end;
+    ` })
+    pgMigrations.push({ id, sql: tables + `
+      create or replace function count_events() returns trigger language plpgsql as $$
+      begin
+        insert into aggregate_totals values ('all', 1) on conflict(id) do update set n = aggregate_totals.n + 1;
+        return new;
+      end $$;
+      create trigger count_events after insert on events for each row execute function count_events();
+    ` })
+    const sql = new SQL(url)
+    try {
+      const file = await seededSqlite('counts.db')
+      const seed = new Database(file)
+      seed.exec("insert into events values ('one')")
+      seed.close()
+      await importSqliteIntoPostgres(url, file)
+      expect((await sql`select n from aggregate_totals`)[0].n).toBe(1)
+      await sql`insert into events values ('two')`
+      const back = join(root, 'counts-back.db')
+      await exportPostgresToSqlite(url, back)
+      const db = new Database(back)
+      try {
+        expect(db.query('select n from aggregate_totals').get()).toEqual({ n: 2 })
+        db.exec("insert into events values ('three')")
+        expect(db.query('select n from aggregate_totals').get()).toEqual({ n: 3 })
+      } finally {
+        db.close()
+      }
+    } finally {
+      pgMigrations.pop()
+      sqliteMigrations.pop()
+      await sql.close()
+    }
+  }, 30000)
 
   it('an older database lands at its own migration level, and boot brings it forward', async () => {
     await wipePostgres(url)

@@ -7,6 +7,7 @@ import { Type, type Static } from '@core/utils/typeboxHelpers'
 
 const Sha256Schema = Type.String({ pattern: '^[0-9a-f]{64}$' })
 const SizeSchema = Type.Integer({ minimum: 0 })
+export const FirstCopyOperation = Type.String({ pattern: '^[a-f0-9]{32}$' })
 
 export const TransferFileSchema = Type.Object({
   path: Type.String({ minLength: 1, maxLength: 1024 }),
@@ -24,6 +25,7 @@ export const OpenTransferSchema = Type.Object({
   database: Type.Object({ sizeBytes: SizeSchema, sha256: Sha256Schema }),
   files: Type.Array(TransferFileSchema, { maxItems: 200000 }),
   allowSecretKeyMismatch: Type.Optional(Type.Boolean()),
+  firstCopyOperation: Type.Optional(FirstCopyOperation),
 })
 export type OpenTransferBody = Static<typeof OpenTransferSchema>
 
