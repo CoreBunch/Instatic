@@ -43,6 +43,7 @@ function PreviewDocument({ site, page, templatePreviewContext }: PreviewDocument
     site,
     page,
     templatePreviewContext,
+    { sandboxed: true },
   )
 
   useEffect(() => {
