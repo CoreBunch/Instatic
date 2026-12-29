@@ -38,10 +38,11 @@ function releaseDigest(root: string, prepare: boolean) {
   const buffer = Buffer.allocUnsafe(256 * 1024)
   function visit(path: string, relative: string) {
     const stat = lstatSync(path)
-    if (stat.uid !== process.getuid?.() || stat.mode & 0o7022)
-      throw new Error('Unsafe release ownership or permissions')
+    // Linux symlinks report mode 0777. Reject links before inspecting access bits.
     if (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1))
       throw new Error('Links and special files are not allowed in releases')
+    if (stat.uid !== process.getuid?.() || stat.mode & 0o7022)
+      throw new Error('Unsafe release ownership or permissions')
     if (relative === '.tree' || relative === '.archive') {
       if (prepare || !stat.isFile() || (stat.mode & 0o077) !== 0 || stat.size !== 64)
         throw new Error('Unexpected release marker')

@@ -79,11 +79,11 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Test
-        run: bun test
-
       - name: Test Server CLI with native Bun APIs
         working-directory: tools/server-cli
+        run: bun test
+
+      - name: Test
         run: bun test
 
 # The Playwright E2E suite runs in its own workflow (.github/workflows/e2e.yml),
