@@ -176,6 +176,8 @@ docker compose -f compose.prod.yml logs -f app
 docker compose -f compose.prod.yml logs -f postgres   # Postgres installs only
 ```
 
+Take a backup before updating; [upgrading.md](upgrading.md) covers every install type in one place.
+
 Update a source-build install:
 
 ```sh

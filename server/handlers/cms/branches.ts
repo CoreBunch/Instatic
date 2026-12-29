@@ -45,6 +45,8 @@ import {
 } from '@core/branches'
 import {
   MergeRequestAlreadyOpenError,
+  ChangedBranchError,
+  ReviewedBranchSchema,
   NoOpenMergeRequestError,
   addReviewComment,
   closeMergeRequest,
@@ -55,7 +57,7 @@ import {
 import { renderBranchReviewPage } from '../../publish/branchReviewRender'
 import { getOpenMergeRequest, reopenMergedRequest } from '../../repositories/branchReviews'
 import { requireAuthenticatedUser, userHasCapability } from '../../auth/authz'
-import { canReadTable } from '../../auth/dataAccess'
+import { canReadTable, canSeeTableSchema, seesOnlyOwnRows } from '../../auth/dataAccess'
 import { listDataTables } from '../../repositories/data'
 import { MAIN_SCOPE } from '../../branches/scope'
 import type { AuthUser } from '../../repositories/users'
@@ -137,6 +139,10 @@ export async function handleBranchesRoutes(
       if (req.method === 'POST') return handleMergeApply(req, db, branchId, direction, options)
       return methodNotAllowed()
     }
+    if (direction === 'merge' && segments.length === 3 && segments[2] === 'reviewed') {
+      if (req.method === 'POST') return handleMergeApply(req, db, branchId, direction, options, true)
+      return methodNotAllowed()
+    }
     if (segments.length === 3 && segments[2] === 'undo') {
       if (req.method === 'POST') return handleMergeUndo(req, db, branchId, direction, options)
       return methodNotAllowed()
@@ -176,9 +182,12 @@ async function handleMergePlan(
  */
 const SITE_TABLES = new Set(['pages', 'components', 'layouts'])
 
+/** Whether a withheld change conflicts still shows, so it can be resolved; which fields do not. */
+function hiddenConflicts(change: MergePlan['changes'][number]): string[] {
+  return change.conflicts.length > 0 ? ['content you cannot read'] : []
+}
+
 async function redactPlanForReader(db: DbClient, plan: MergePlan, user: AuthUser): Promise<MergePlan> {
-  const gated = plan.changes.filter((change) => change.kind === 'row' && change.tableId !== null && !SITE_TABLES.has(change.tableId))
-  if (gated.length === 0) return plan
   const tables = new Map<string, { system: boolean }>()
   for (const scope of [MAIN_SCOPE, { branchId: plan.branchId }]) {
     for (const table of await listDataTables(db, scope)) tables.set(table.id, table)
@@ -186,10 +195,17 @@ async function redactPlanForReader(db: DbClient, plan: MergePlan, user: AuthUser
   return {
     ...plan,
     changes: plan.changes.map((change) => {
+      if (change.kind === 'table') {
+        // `detail` of a table change is its schema; a deleted table is on one side only.
+        const table = tables.get(change.key.slice(change.key.indexOf(':') + 1))
+        if (table && canSeeTableSchema(user, table)) return change
+        return { ...change, label: 'A table you cannot open', conflicts: hiddenConflicts(change), detail: { kind: 'table', fields: [], schema: [] } }
+      }
       if (change.kind !== 'row' || change.tableId === null || SITE_TABLES.has(change.tableId)) return change
       const table = tables.get(change.tableId)
-      if (table && canReadTable(user, table)) return change
-      return { ...change, label: 'A row you cannot read', detail: { kind: 'row', fields: [], tree: null } }
+      // A row change carries the row's cells: the table and every row of it.
+      if (table && canReadTable(user, table) && !seesOnlyOwnRows(user)) return change
+      return { ...change, label: 'A row you cannot read', tableName: null, conflicts: hiddenConflicts(change), detail: { kind: 'row', fields: [], tree: null } }
     }),
   }
 }
@@ -200,6 +216,7 @@ async function handleMergeApply(
   branchId: string,
   direction: MergeDirection,
   options: CmsHandlerOptions,
+  reviewed = false,
 ): Promise<Response> {
   const user = await requireAuthenticatedUser(req, db)
   if (user instanceof Response) return user
@@ -213,12 +230,15 @@ async function handleMergeApply(
   // Both are re-verified like publishing is.
   const stepUp = await requireStepUp(req, db, user)
   if (stepUp) return stepUp
-  const body = await readValidatedBody(req, ApplyMergeBodySchema)
+  const review = reviewed ? await readValidatedBody(req, ReviewedBranchSchema) : null
+  if (reviewed && !review) return badRequest('Invalid branch review')
+  const body = review ? { resolutions: {}, deleteBranch: false } : await readValidatedBody(req, ApplyMergeBodySchema)
   if (!body) return badRequest('Invalid merge payload')
 
   let applied
   try {
     applied = await applyBranchMerge(db, {
+      review: review ?? undefined,
       branchId,
       direction,
       resolutions: body.resolutions ?? {},
@@ -226,6 +246,7 @@ async function handleMergeApply(
       ...(options.uploadsDir ? { uploadsDir: options.uploadsDir } : {}),
     })
   } catch (err) {
+    if (err instanceof ChangedBranchError) return jsonResponse({ error: err.message, code: 'branch_changed' }, { status: 409 })
     if (err instanceof MergeConflictsUnresolvedError) {
       return jsonResponse({ error: err.message, code: 'merge_conflicts', keys: err.keys }, { status: 409 })
     }
@@ -260,7 +281,7 @@ async function handleMergeApply(
       })
     }
   }
-  return jsonResponse({ plan, branchDeleted, merge: branchDeleted ? null : merge })
+  return jsonResponse({ plan: await redactPlanForReader(db, plan, user), branchDeleted, merge: branchDeleted ? null : merge })
 }
 
 async function handlePreviewState(req: Request, db: DbClient, branchId: string): Promise<Response> {
@@ -443,10 +464,11 @@ async function handleReviewRender(req: Request, db: DbClient, branchId: string, 
     return badRequest('Pass ?row=<page row id>&side=main|branch')
   }
   // Pages are the site: `site.read` (the canvas viewer) is the whole gate.
+  // The rows a page's loops bind are not: see `canSeeEveryDraftRow`.
   const width = Number(url.searchParams.get('width') ?? REVIEW_VIEWPORT.width)
   const height = Number(url.searchParams.get('height') ?? REVIEW_VIEWPORT.height)
   if (![width, height].every(n => Number.isInteger(n) && n >= 10 && n <= 4096)) return badRequest('Invalid screenshot viewport')
-  const html = await renderBranchReviewPage(db, branchId, side, rowId, { width, height })
+  const html = await renderBranchReviewPage(db, branchId, side, rowId, { width, height }, user)
   if (html === null) return jsonResponse({ error: `No page "${rowId}" on ${side}` }, { status: 404 })
   // Served as text and sandboxed: the review reads it and hands it to a
   // scriptless srcdoc frame; navigated to directly it is never a page that
@@ -469,7 +491,7 @@ function branchNotFound(branchId: string): Response {
 async function handleList(req: Request, db: DbClient): Promise<Response> {
   const user = await requireCapability(req, db, 'site.read')
   if (user instanceof Response) return user
-  return jsonResponse({ branches: await listBranches(db) })
+  return jsonResponse({ branches: await listBranches(db), reviewedWrites: true })
 }
 
 async function handleCreate(req: Request, db: DbClient, options: CmsHandlerOptions): Promise<Response> {

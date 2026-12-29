@@ -159,6 +159,74 @@ describe('inline marks with whitespace at their edges', () => {
   })
 })
 
+describe('overlapping marks survive save and reload (#687, point F)', () => {
+  // Italic is left out: bold and italic sharing an edge meet as `***`, which
+  // CommonMark reads in more than one way (see content-workspace.md).
+  const MARKS = [
+    { type: 'bold' },
+    { type: 'strike' },
+    { type: 'underline' },
+    { type: 'link', attrs: { href: 'https://e.com' } },
+  ]
+  const WORDS = ['one ', 'two ', 'three']
+
+  /** Every character with the marks on it; the order marks are listed in does not matter. */
+  function markedCharacters(nodes: Array<{ text?: string; marks?: Array<{ type: string }> }>): string[] {
+    return nodes.flatMap((node) =>
+      [...(node.text ?? '')].map((char) => {
+        // A space carries no visible bold or strike, and the serializer moves it out of them.
+        const types = (node.marks ?? []).map((mark) => mark.type).filter((type) => char !== ' ' || type === 'underline' || type === 'link')
+        return `${char}:${types.sort().join('+')}`
+      }),
+    )
+  }
+
+  it('keeps every combination of bold, strike, underline and link over three words', () => {
+    const failures: string[] = []
+    const subsets = Array.from({ length: 2 ** MARKS.length }, (_, bits) => MARKS.filter((_, index) => bits & (1 << index)))
+    for (const first of subsets) for (const second of subsets) for (const third of subsets) {
+      const content = [first, second, third].map((marks, index) =>
+        marks.length > 0 ? { type: 'text', text: WORDS[index], marks } : { type: 'text', text: WORDS[index] },
+      )
+      const markdown = proseMirrorDocToMarkdown({ type: 'doc', content: [{ type: 'paragraph', content }] })
+      const reloaded = markdownToProseMirrorDoc(markdown).content?.[0]?.content ?? []
+      if (markedCharacters(reloaded).join('|') !== markedCharacters(content).join('|')) failures.push(markdown)
+    }
+    expect(failures).toEqual([])
+  })
+
+  it('writes a link that starts inside bold text as one link', () => {
+    const link = { type: 'link', attrs: { href: 'https://e.com' } }
+    const markdown = proseMirrorDocToMarkdown({
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'fett ', marks: [{ type: 'bold' }] },
+          { type: 'text', text: 'halb', marks: [{ type: 'bold' }, link] },
+          { type: 'text', text: ' link', marks: [link] },
+        ],
+      }],
+    })
+    expect(markdown).toBe('**fett** [**halb** link](https://e.com)')
+  })
+
+  it('keeps code innermost and unescaped', () => {
+    const markdown = proseMirrorDocToMarkdown({
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'run ', marks: [{ type: 'bold' }] },
+          { type: 'text', text: 'a_b*c', marks: [{ type: 'bold' }, { type: 'code' }] },
+          { type: 'text', text: ' now', marks: [{ type: 'code' }] },
+        ],
+      }],
+    })
+    expect(markdown).toBe('**run `a_b*c`**` now`')
+  })
+})
+
 describe('link destinations survive save and reload (#687, point E)', () => {
   const linkDoc = (href: string): JSONNode => ({
     type: 'doc',
@@ -197,11 +265,10 @@ describe('publisher markdown renderer', () => {
     expect(html).toContain('<ul>')
   })
 
-  it('emits safe URLs and target=_blank for inline links', () => {
-    const html = renderMarkdownToHtml('See [the docs](https://example.com).')
-    expect(html).toContain('href="https://example.com"')
-    expect(html).toContain('target="_blank"')
-    expect(html).toContain('rel="noopener noreferrer"')
+  it('emits safe URLs for inline links and leaves the new-tab rule to the sanitizer', () => {
+    const html = renderMarkdownToHtml('See [the docs](https://example.com "Docs").')
+    expect(html).toContain('<a href="https://example.com" title="Docs">the docs</a>')
+    expect(renderMarkdownToHtml('[x](javascript:alert(1))')).toContain('href="#"')
   })
 
   it('drops javascript: URLs in images and links', () => {
@@ -274,4 +341,102 @@ it('keeps publisher sanitization effective after an HTML editing round-trip', ()
   expect(published).not.toContain('onerror')
   expect(published).not.toContain('javascript:')
   expect(published).not.toContain('<script')
+})
+
+describe('line breaks survive save and reload (#687, point B)', () => {
+  const text = (value: string, marks?: JSONNode['marks']): JSONNode =>
+    marks ? { type: 'text', text: value, marks } : { type: 'text', text: value }
+  const br: JSONNode = { type: 'hardBreak' }
+  const paragraph = (...content: JSONNode[]): JSONNode => ({ type: 'paragraph', content })
+  const doc = (...content: JSONNode[]): JSONNode => ({ type: 'doc', content })
+  const cell = (type: string, ...content: JSONNode[]): JSONNode => ({ type, content: [paragraph(...content)] })
+
+  it.each([
+    {
+      where: 'between two lines',
+      input: doc(paragraph(text('L1'), br, text('L2'))),
+      markdown: 'L1<br>L2',
+      html: '<p>L1<br>L2</p>',
+    },
+    {
+      where: 'twice in a row',
+      input: doc(paragraph(text('L1'), br, br, text('L2'))),
+      markdown: 'L1<br><br>L2',
+      html: '<p>L1<br><br>L2</p>',
+    },
+    {
+      where: 'at the end of a paragraph',
+      input: doc(paragraph(text('L1'), br), paragraph(text('Next'))),
+      markdown: 'L1<br>\n\nNext',
+      html: '<p>L1<br></p>',
+    },
+    {
+      where: 'alone in a paragraph',
+      input: doc(paragraph(text('A')), paragraph(br), paragraph(text('B'))),
+      markdown: 'A\n\n<br>\n\nB',
+      html: '<br>',
+    },
+    {
+      where: 'before a line that starts like a list item',
+      input: doc(paragraph(text('Price:'), br, text('- 20%'))),
+      markdown: 'Price:<br>- 20%',
+      html: '<p>Price:<br>- 20%</p>',
+    },
+    {
+      where: 'between bold runs',
+      input: doc(paragraph(text('B1', [{ type: 'bold' }]), br, text('B2', [{ type: 'bold' }]))),
+      markdown: '**B1**<br>**B2**',
+      html: '<p><strong>B1</strong><br><strong>B2</strong></p>',
+    },
+    {
+      where: 'in a heading',
+      input: doc({ type: 'heading', attrs: { level: 2 }, content: [text('H1'), br, text('H2')] }),
+      markdown: '## H1<br>H2',
+      html: '<h2>H1<br>H2</h2>',
+    },
+    {
+      where: 'in a list item',
+      input: doc({ type: 'bulletList', content: [{ type: 'listItem', content: [paragraph(text('L1'), br, text('L2'))] }] }),
+      markdown: '- L1<br>L2',
+      html: '<li>L1<br>L2</li>',
+    },
+    {
+      where: 'in a blockquote',
+      input: doc({ type: 'blockquote', content: [paragraph(text('Q1'), br, text('Q2'))] }),
+      markdown: '> Q1<br>Q2',
+      html: '<p>Q1<br>Q2</p>',
+    },
+    {
+      where: 'in a table cell',
+      input: doc({
+        type: 'table',
+        content: [
+          { type: 'tableRow', content: [cell('tableHeader', text('A'))] },
+          { type: 'tableRow', content: [cell('tableCell', text('x'), br, text('y'))] },
+        ],
+      }),
+      markdown: '| A |\n| --- |\n| x<br>y |',
+      html: '<td>x<br>y</td>',
+    },
+  ])('keeps a hard break $where', ({ input, markdown, html }) => {
+    const serialised = proseMirrorDocToMarkdown(input)
+    expect(serialised).toBe(markdown)
+    expect(markdownToProseMirrorDoc(serialised)).toEqual(input)
+    expect(renderMarkdownToHtml(serialised)).toContain(html)
+  })
+
+  it('reads the markdown hard break forms as a hard break', () => {
+    const expected = doc(paragraph(text('L1'), br, text('L2')))
+    expect(markdownToProseMirrorDoc('L1\\\nL2')).toEqual(expected)
+    expect(markdownToProseMirrorDoc('L1  \nL2')).toEqual(expected)
+  })
+
+  it('keeps a <br> written inside inline HTML as it was', () => {
+    const source = 'Before <span class="a_b">one<br>two</span> after.'
+    let current = source
+    for (let save = 0; save < 3; save++) {
+      current = proseMirrorDocToMarkdown(markdownToProseMirrorDoc(current))
+      expect(current).toBe(source)
+    }
+  })
 })

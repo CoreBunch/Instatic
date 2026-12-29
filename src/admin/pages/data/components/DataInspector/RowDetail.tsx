@@ -1,3 +1,5 @@
+import { cn } from '@ui/cn'
+import { RowAttachments } from './RowAttachments'
 import { useEffect, useEffectEvent, useState, type ReactElement, type ReactNode } from 'react'
 import { Button } from '@ui/components/Button'
 import { ExternalLinkSolidIcon } from 'pixel-art-icons/icons/external-link-solid'
@@ -205,6 +207,10 @@ function DataRowForm({
     ? (pickerField.allowMultiple ?? false)
     : false
 
+  // The parent's callback is read through Effect Events, so a new callback
+  // identity never re-runs these effects. The parent stores each report in
+  // state; reporting again on its re-render would loop for as long as a row
+  // is open.
   const reportDraftState = useEffectEvent(() => {
     onDraftStateChange?.({
       hasSavedChanges: draft.hasSavedChanges,
@@ -214,14 +220,21 @@ function DataRowForm({
       flush: draft.flush,
     })
   })
+  const clearDraftState = useEffectEvent(() => onDraftStateChange?.(null))
   useEffect(() => {
     reportDraftState()
-    return () => onDraftStateChange?.(null)
-  }, [draft.hasSavedChanges, draft.isDirty, draft.isSaving, draft.saveError, onDraftStateChange])
+  }, [draft.hasSavedChanges, draft.isDirty, draft.isSaving, draft.saveError])
+  // The form is keyed by row id: unmounting means the row was closed or swapped.
+  useEffect(() => () => clearDraftState(), [])
 
   return (
     <>
-      <div className={styles.section}>
+      <div className={cn(styles.section, !canEdit && styles.readOnlyForm)}>
+        {!canEdit && (
+          <p className={styles.readOnlyNote} role="note">
+            View only. Editing entries here is not part of your role.
+          </p>
+        )}
         {table.fields.map((field) => (
           <div key={field.id} className={styles.formGroup}>
             {field.type !== 'repeater' && (
@@ -356,6 +369,7 @@ export function RowDetail({
           {!mobile && <RowMetaBlock row={row} />}
         </div>
       )}
+      <RowAttachments key={row.id} rowId={row.id} />
       <DataRowForm
         row={row}
         table={table}

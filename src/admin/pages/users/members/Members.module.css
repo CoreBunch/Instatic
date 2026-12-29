@@ -91,7 +91,7 @@
     gap: var(--space-s);
 }
 
-.addTag label {
+.addTag > :is(label, div) {
     display: grid;
     min-width: 0;
     gap: var(--space-3xs);
@@ -145,17 +145,10 @@
 
 @media (max-width: 320px) {
     .addTag { grid-template-columns: minmax(0, 1fr) auto; }
-    .addTag label:first-child { grid-column: 1 / -1; }
+    .addTag > :first-child { grid-column: 1 / -1; }
 }
 
 /* An invitation link beside its Copy button. */
-.linkRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-s);
-}
-
 /* ── Apps dialog ── */
 .apps {
     display: grid;

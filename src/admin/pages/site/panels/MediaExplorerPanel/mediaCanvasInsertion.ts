@@ -1,4 +1,5 @@
 import type { CmsMediaAsset } from '@core/persistence/cmsMedia'
+import type { EditorSurface } from '@site/store/slices/site/types'
 import { targetBucket } from './mediaExplorerUtils'
 
 export type MediaCanvasModuleId = 'base.image' | 'base.video'
@@ -9,7 +10,7 @@ export interface MediaCanvasInsertion {
   name: 'Image' | 'Video'
 }
 
-export function mediaCanvasInsertionForAsset(asset: CmsMediaAsset): MediaCanvasInsertion | null {
+export function mediaCanvasInsertionForAsset(asset: CmsMediaAsset, surface: EditorSurface): MediaCanvasInsertion | null {
   const bucket = targetBucket(asset)
   if (bucket === 'images') {
     return {
@@ -19,7 +20,8 @@ export function mediaCanvasInsertionForAsset(asset: CmsMediaAsset): MediaCanvasI
     }
   }
 
-  if (bucket === 'videos') {
+  // No mail client plays a video.
+  if (bucket === 'videos' && surface === 'site') {
     return {
       moduleId: 'base.video',
       defaults: { videoUrl: asset.publicPath },

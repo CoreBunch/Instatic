@@ -42,7 +42,7 @@ it('opens the main entry by row id and uses Data for pages without Site access',
       </MemoryRouter>,
     )
     const article = await screen.findByRole('link', { name: /^\/news\/live-slug/ })
-    const home = screen.getByRole('link', { name: /^\/ draft$/ })
+    const home = screen.getByRole('link', { name: /^Home draft$/ })
     expect(home.getAttribute('href')).toBe('/admin/data?table=pages&row=home&branch=main')
     expect(article.getAttribute('href')).toBe('/admin/content?table=articles&row=article%261&branch=main')
     fireEvent.click(article)

@@ -84,6 +84,7 @@ const InputPropsSchema = Type.Object({
     Type.Literal('file'),
     Type.Literal('hidden'),
   ], { default: 'text' }),
+  multiple: Type.Boolean({ default: false }),
   fieldId: Type.String({ default: '' }),
   name: Type.String({ default: '' }),
   id: Type.String({ default: '' }),
@@ -184,6 +185,7 @@ const FormMessagePropsSchema = Type.Object({
   /** An error message only: show it for errors about this one field instead of every error. */
   fieldName: Type.String({ default: '' }),
   text: Type.String({ default: '' }),
+  htmlAttributes: Type.Record(Type.String(), Type.String(), HtmlAttributesPropSchemaOptions),
 })
 
 type FormMessageProps = Static<typeof FormMessagePropsSchema>
@@ -331,14 +333,14 @@ export const InputModule: ModuleDefinition<InputProps> = {
     ['name', props.name || props.fieldId],
     ['id', props.id],
     ['placeholder', props.placeholder],
-    ['value', props.value],
+    ['value', props.inputType === 'file' ? '' : props.value],
     ['autocomplete', props.autocomplete],
     ['min', props.min],
     ['max', props.max],
     ['minlength', positiveNumber(props.minLength)],
     ['maxlength', positiveNumber(props.maxLength)],
     ['pattern', props.pattern],
-  ])}${booleanAttrs(props, ['required', 'disabled', 'readOnly'])}${htmlAttributesAttr(props.htmlAttributes)}>` }),
+  ])}${booleanAttrs(props, ['required', 'disabled', 'readOnly', ...(props.inputType === 'file' && props.multiple ? ['multiple'] : [])])}${htmlAttributesAttr(props.htmlAttributes)}>` }),
 }
 
 export const TextareaModule: ModuleDefinition<TextareaProps> = {
@@ -533,13 +535,14 @@ export const FormMessageModule: ModuleDefinition<FormMessageProps> = {
       condition: { field: 'kind', eq: 'error' },
     },
     text: { type: 'text', label: 'Text' },
+    htmlAttributes: htmlAttributesControl(),
   },
   propsSchema: FormMessagePropsSchema,
   defaults: Value.Create(FormMessagePropsSchema),
   component: FormMessageEditor,
   htmlTag: 'div',
   render: (props) => ({
-    html: `<div data-instatic-form-message="${props.kind}" data-instatic-form-id="${normalizeIdentifierValue(props.formId)}"${props.kind === 'error' && props.fieldName ? ` data-instatic-form-field="${props.fieldName}"` : ''} role="${props.kind === 'error' ? 'alert' : 'status'}"${props.kind === 'status' ? '' : ' hidden'}>${props.text}</div>`,
+    html: `<div data-instatic-form-message="${props.kind}" data-instatic-form-id="${normalizeIdentifierValue(props.formId)}"${props.kind === 'error' && props.fieldName ? ` data-instatic-form-field="${props.fieldName}"` : ''} role="${props.kind === 'error' ? 'alert' : 'status'}"${props.kind === 'status' ? '' : ' hidden'}${htmlAttributesAttr(props.htmlAttributes)}>${props.text}</div>`,
   }),
 }
 
@@ -564,6 +567,7 @@ function inputLikeSchema(typeLabel: string): ModuleDefinition<InputProps>['schem
     id: { type: 'text', label: 'ID' },
     placeholder: { type: 'text', label: 'Placeholder' },
     value: { type: 'text', label: 'Default value' },
+    multiple: { type: 'toggle', label: 'Multiple files', condition: { field: 'inputType', eq: 'file' } },
     required: { type: 'toggle', label: 'Required' },
     disabled: { type: 'toggle', label: 'Disabled' },
     readOnly: { type: 'toggle', label: 'Read-only' },

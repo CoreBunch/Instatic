@@ -119,6 +119,7 @@ export function rankWarning(kind: ImportWarning['kind']): number {
     case 'unresolved-asset':
     case 'asset-upload-failed':
     case 'missing-stylesheet':
+    case 'external-stylesheet':
     case 'missing-script':
     case 'missing-svg-sprite':
     case 'script-order-conflict':

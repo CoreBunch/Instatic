@@ -20,7 +20,7 @@
  * -------------
  * Default config allows safe formatting tags (strong, em, u, a, ul, ol, li, p, br, h1-h6)
  * and blocks all script execution. Published content paths use
- * `RICHTEXT_CONTENT_CONFIG`, which also admits images. Use `sanitizeRichtext(val, STRICT_CONFIG)` to strip
+ * `RICHTEXT_CONTENT_CONFIG`, which also admits images, tables and dividers. Use `sanitizeRichtext(val, STRICT_CONFIG)` to strip
  * all HTML tags and return plain text only (e.g. for meta fields, titles).
  *
  * @see Task #261 — Enforce DOMPurify at Properties Panel boundary
@@ -29,7 +29,7 @@
  */
 
 import DOMPurify, { type Config } from 'dompurify'
-import { normalizeUrlForParsing, urlScheme } from '@core/html-sanitize'
+import { isExternalHttpUrl, normalizeUrlForParsing, urlScheme } from '@core/html-sanitize'
 
 type DOMPurifyHookNode = {
   tagName?: string
@@ -49,6 +49,17 @@ export type SanitizerConfig = Config & {
   _plainText?: true
   /** Drop `<img src>` that is not absolute http(s) and stamp the rest no-referrer + lazy. */
   _externalImagesOnly?: true
+  /**
+   * Open only links that leave the site in a new tab. Without it every link
+   * does, which suits admin surfaces and email, where following a link in
+   * place would replace the admin or has no place to go.
+   */
+  _newTabForExternalLinksOnly?: true
+  /**
+   * Keep each attribute in `SCOPED_ATTRIBUTE_RULES` only on the elements it
+   * belongs to, and only with a value it may take.
+   */
+  _scopedAttributes?: true
 }
 
 export type DOMPurifyRuntime = {
@@ -66,20 +77,60 @@ let activeDOMPurify: DOMPurifyRuntime | null = null
 const hookedPurifiers = new WeakSet<object>()
 
 /**
+ * Attributes of published content that mean something on a few elements only,
+ * each with those elements and, where the value is a closed set, the values it
+ * may take. `align` is what the markdown renderer writes for a GFM column
+ * alignment (`| :---: |`); `colspan`, `rowspan` and `scope` only come from a
+ * table written as raw HTML. `width` and `height` size an image; a browser
+ * also honours them on tables, cells and rules, where they would let one
+ * attribute stretch the page.
+ */
+const SCOPED_ATTRIBUTE_RULES: Record<string, { elements: readonly string[]; value?: RegExp }> = {
+  align: { elements: ['TH', 'TD'], value: /^(?:left|center|right)$/ },
+  colspan: { elements: ['TH', 'TD'], value: /^[1-9]\d{0,2}$/ },
+  rowspan: { elements: ['TH', 'TD'], value: /^[1-9]\d{0,2}$/ },
+  scope: { elements: ['TH'], value: /^(?:row|col|rowgroup|colgroup)$/ },
+  width: { elements: ['IMG'] },
+  height: { elements: ['IMG'] },
+}
+
+/**
  * Attribute post-pass, installed once per purifier: every link opens in a new
- * tab with `noopener`. Images (only in profiles that allow `<img>`) accept
+ * tab with `noopener`, or, for profiles that opt in
+ * (`_newTabForExternalLinksOnly`), only the links that leave the site, while
+ * a `target` the markup set itself is kept. Images (only in profiles that allow `<img>`) accept
  * http(s) or same-origin relative paths; profiles that opt in
  * (`_externalImagesOnly`) keep only absolute http(s) images, stamped
  * no-referrer + lazy. DOMPurify admits
  * `data:` on <img> regardless of `ALLOWED_URI_REGEXP`, so the image rule
- * cannot be expressed in the config alone.
+ * cannot be expressed in the config alone. Nor can an attribute that belongs
+ * to some elements only: DOMPurify's attribute allowlist is not per element,
+ * so profiles that opt in (`_scopedAttributes`) have the attributes in
+ * `SCOPED_ATTRIBUTE_RULES` removed here from every other element, and from an
+ * element that gives one a value outside its set.
  */
 function installAttributeHook(purifier: DOMPurifyRuntime): DOMPurifyRuntime {
   if (!hookedPurifiers.has(purifier) && typeof purifier.addHook === 'function') {
     purifier.addHook('afterSanitizeAttributes', (node, _hookEvent, config) => {
+      if (config._scopedAttributes) {
+        for (const [name, rule] of Object.entries(SCOPED_ATTRIBUTE_RULES)) {
+          const value = node.getAttribute?.(name)
+          if (value === null || value === undefined) continue
+          if (!rule.elements.includes(node.tagName ?? '') || (rule.value && !rule.value.test(value))) {
+            node.removeAttribute?.(name)
+          }
+        }
+      }
       if (node.tagName === 'A') {
-        node.setAttribute?.('target', '_blank')
-        node.setAttribute?.('rel', 'noopener noreferrer')
+        const everyLink = !config._newTabForExternalLinksOnly
+        if (everyLink || isExternalHttpUrl(node.getAttribute?.('href') ?? '')) {
+          node.setAttribute?.('target', '_blank')
+        }
+        // A target the markup set itself is kept. Any target can open another
+        // browsing context, so each one gets the same guard.
+        if (node.getAttribute?.('target')) {
+          node.setAttribute?.('rel', 'noopener noreferrer')
+        }
       }
       if (node.tagName === 'IMG') {
         const src = node.getAttribute?.('src') ?? ''
@@ -194,21 +245,38 @@ const RICHTEXT_CONFIG: Config = {
 }
 
 /**
- * Content richtext config: the default set plus images and captions, for site
- * content that is stored and published (entry bodies, richtext props, binding
- * outputs, module placeholders). The attribute hook keeps an `<img src>` only
+ * Content richtext config: the default set plus images, captions, tables and
+ * dividers, for site content that is stored and published (entry bodies,
+ * richtext props, binding outputs, module placeholders). The attribute hook keeps an `<img src>` only
  * when it is absolute http(s) or a same-origin relative path, so `data:`,
  * `javascript:`, protocol-relative and backslash forms lose their `src`.
+ * Links follow the visitor's expectations for a site: only a link to another
+ * site opens in a new tab (`_newTabForExternalLinksOnly`).
+ * Tables are structure only: beyond `class`, `id` and `title`, which every
+ * element of this profile may carry, the only table attributes are `align`,
+ * `colspan`, `rowspan` and `scope`, which the attribute hook confines to
+ * cells (`_scopedAttributes`, `SCOPED_ATTRIBUTE_RULES`). No `style`, no
+ * `background`, no `bgcolor`, no `<col>`, and `width` / `height` stay on
+ * images. `<video>`, `<audio>`,
+ * `<source>` and `<iframe>` are deliberately absent.
  * Never use this profile for admin-only renderers of untrusted text (the AI
  * chat), where a remote image is an exfiltration channel.
  */
 export const RICHTEXT_CONTENT_CONFIG: SanitizerConfig = {
   ...RICHTEXT_CONFIG,
-  ALLOWED_TAGS: [...(RICHTEXT_CONFIG.ALLOWED_TAGS ?? []), 'img', 'figure', 'figcaption'],
+  ALLOWED_TAGS: [
+    ...(RICHTEXT_CONFIG.ALLOWED_TAGS ?? []),
+    'img', 'figure', 'figcaption',
+    'hr',
+    'table', 'caption', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
+  ],
   ALLOWED_ATTR: [
     ...(RICHTEXT_CONFIG.ALLOWED_ATTR ?? []),
     'src', 'alt', 'title', 'width', 'height', 'loading', 'decoding',
+    'align', 'colspan', 'rowspan', 'scope',
   ],
+  _newTabForExternalLinksOnly: true,
+  _scopedAttributes: true,
 }
 
 /**

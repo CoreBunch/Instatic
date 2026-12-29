@@ -26,6 +26,7 @@ import { useCmsMediaAssetByPath } from '@admin/pages/media/hooks/useCmsMediaAsse
 import { buildVariantSrcset, pickVariantUrl } from '@admin/pages/media/utils/variants'
 import { CanvasModulePlaceholder } from '@ui/components/CanvasModulePlaceholder'
 import { VideoSolidIcon } from 'pixel-art-icons/icons/video-solid'
+import { useCanvasHtmlAttributes } from '@modules/base/shared/useCanvasHtmlAttributes'
 import { parseYoutubeId, youtubeEmbedUrl } from './youtube'
 import type { VideoStoredProps } from './props'
 
@@ -73,6 +74,9 @@ const FACADE_SHIELD_STYLE: CSSProperties = {
 
 export const VideoEditor: React.FC<ModuleComponentProps<VideoStoredProps>> = ({ props, mcClassName, nodeWrapperProps }) => {
   const youtubeId = parseYoutubeId(props.videoUrl || '')
+  // Authored attributes sit on the root element, ahead of the module's own
+  // props so a clash keeps the module's value, as in the published render.
+  const htmlAttrs = useCanvasHtmlAttributes(props.htmlAttributes)
 
   // Resolve both assets in parallel via the per-path cache. For YouTube
   // URLs the videoUrl isn't a library asset, so that lookup returns null —
@@ -94,7 +98,7 @@ export const VideoEditor: React.FC<ModuleComponentProps<VideoStoredProps>> = ({ 
     const iframeTitle = props.title || 'YouTube video'
     if (posterUrl) {
       return (
-        <div {...nodeWrapperProps} className={mcClassName} style={FACADE_WRAP_STYLE}>
+        <div {...nodeWrapperProps} {...htmlAttrs} className={mcClassName} style={FACADE_WRAP_STYLE}>
           <img
             src={posterUrl}
             srcSet={posterSrcset ?? undefined}
@@ -119,7 +123,7 @@ export const VideoEditor: React.FC<ModuleComponentProps<VideoStoredProps>> = ({ 
       )
     }
     return (
-      <div {...nodeWrapperProps} className={mcClassName} style={FACADE_WRAP_STYLE}>
+      <div {...nodeWrapperProps} {...htmlAttrs} className={mcClassName} style={FACADE_WRAP_STYLE}>
         <iframe
           src={src}
           title={iframeTitle}
@@ -154,6 +158,7 @@ export const VideoEditor: React.FC<ModuleComponentProps<VideoStoredProps>> = ({ 
   return (
     <video
       {...nodeWrapperProps}
+      {...htmlAttrs}
       className={mcClassName}
       src={props.videoUrl}
       poster={posterUrl ?? undefined}

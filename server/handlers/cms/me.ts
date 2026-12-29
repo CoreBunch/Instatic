@@ -158,11 +158,14 @@ export async function handleMeRoutes(
     if (stepUp) return stepUp
     const body = await readValidatedBody(req, ChangePasswordBodySchema)
     if (!body) return badRequest(PASSWORD_TOO_SHORT_MESSAGE)
-    if (await verifyPassword(body.newPassword, user.passwordHash)) {
+    // Sign-in trims what was typed, so the stored password is trimmed the same way.
+    const newPassword = body.newPassword.trim()
+    if (newPassword.length < MIN_PASSWORD_LENGTH) return badRequest(PASSWORD_TOO_SHORT_MESSAGE)
+    if (await verifyPassword(newPassword, user.passwordHash)) {
       return badRequest('Choose a different password')
     }
 
-    const updated = await updateUserPasswordHash(db, user.id, await hashPassword(body.newPassword))
+    const updated = await updateUserPasswordHash(db, user.id, await hashPassword(newPassword))
     if (!updated) return jsonResponse({ error: 'User not found' }, { status: 404 })
     const currentSessionHash = await getSessionHash(req)
     const revokedSessions = await revokeAllOtherSessions(db, user.id, currentSessionHash)

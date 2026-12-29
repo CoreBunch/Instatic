@@ -163,6 +163,16 @@
   border-top: 1px solid var(--divider);
 }
 
+/* The running release, so an owner can compare it against the latest one
+   without leaving the admin (#845). */
+.versionLabel {
+  margin: 0;
+  padding-inline: var(--space-s);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Sits on the footer's close Button. Keeps the row reading as a quiet hint
    rather than a control (the keycap already carries the affordance) while
    the element underneath is a real button. Alignment and width come from the

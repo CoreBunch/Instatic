@@ -9,6 +9,7 @@ export type ServerPluginLifecycleHook =
   | 'uninstall'
   | 'migrate'
 
+/** @experimental May change in any minor release. */
 export const SERVER_PLUGIN_LIFECYCLE_HOOKS: ServerPluginLifecycleHook[] = [
   'install',
   'activate',

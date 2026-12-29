@@ -85,6 +85,34 @@ interface RecordMailInput {
 
 /** The `source` of an email the core sends itself. */
 export const CORE_MAIL_SOURCE = 'core'
+/** The `source` of a broadcast's or an automation's email. */
+export const CAMPAIGN_MAIL_SOURCE = 'campaign'
+
+/** Whether a plugin asked for the email: its limits apply, and it is told the outcome. */
+export function isPluginMailSource(source: string): boolean {
+  return source !== CORE_MAIL_SOURCE && source !== CAMPAIGN_MAIL_SOURCE
+}
+
+/** The `kind` of a campaign's emails in the log. They have no template in the catalogue. */
+export const CAMPAIGN_MAIL_KINDS = { broadcast: 'campaign.broadcast', automation: 'campaign.automation' } as const
+
+/**
+ * Drop what is beyond the newest `RETENTION` emails of `source`. Called with
+ * every email but a campaign's, which are written many at a time and pruned
+ * once after them.
+ */
+export async function pruneMailLog(db: DbClient, source: string): Promise<void> {
+  const { rows } = await db<{ id: string; created_at: Date | string }>`
+    select id, created_at from mail_outbox where source = ${source} order by created_at desc, id desc limit 1 offset ${RETENTION - 1}
+  `
+  const oldest = rows[0]
+  if (!oldest) return
+  const at = isoDate(oldest.created_at)
+  await db`
+    delete from mail_outbox
+     where source = ${source} and status <> 'queued' and (created_at < ${at} or (created_at = ${at} and id < ${oldest.id}))
+  `
+}
 
 /** Write one row and return its id, so a queued email can be settled later. */
 export async function recordMail(db: DbClient, input: RecordMailInput): Promise<string> {
@@ -105,13 +133,7 @@ export async function recordMail(db: DbClient, input: RecordMailInput): Promise<
       ${source}, ${input.sourceLabel ?? null}, ${attempts}, ${input.status === 'queued' ? at : null}, ${at}
     )
   `
-  await db`
-    delete from mail_outbox
-     where source = ${source} and status <> 'queued'
-       and id not in (
-         select id from mail_outbox where source = ${source} order by created_at desc, id desc limit ${RETENTION}
-       )
-  `
+  if (source !== CAMPAIGN_MAIL_SOURCE) await pruneMailLog(db, source)
   return id
 }
 
@@ -145,6 +167,12 @@ export async function updateMailProgress(db: DbClient, id: string, progress: Mai
   `
 }
 
+/** Whether any email queued since `since`, of any kind, was sent. */
+export async function hasMailSentSince(db: DbClient, since: string): Promise<boolean> {
+  const { rows } = await db`select id from mail_outbox where status = 'sent' and created_at >= ${since} limit 1`
+  return rows.length > 0
+}
+
 /**
  * Mark an email sent without touching what an earlier, interrupted update
  * may already have written about how it left.
@@ -163,6 +191,8 @@ function isStatus(value: string): value is MailActivityStatus {
 
 function kindLabel(kind: string): string {
   if (kind === CONNECTOR_TEST_KIND) return 'Connector test'
+  if (kind === CAMPAIGN_MAIL_KINDS.broadcast) return 'Broadcast'
+  if (kind === CAMPAIGN_MAIL_KINDS.automation) return 'Automation'
   return getMailTemplateDefinition(kind)?.label ?? kind
 }
 

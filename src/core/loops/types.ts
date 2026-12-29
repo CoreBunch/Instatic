@@ -143,6 +143,18 @@ export interface SourceFetchContext {
    */
   closed?: ClosedContent
   /**
+   * The only tables (by logical id) the signed-in reader of an admin render
+   * may read rows from. Absent means every table. A list of what is open,
+   * not of what is closed, so a table nobody listed stays shut.
+   */
+  openTableIds?: ReadonlySet<string>
+  /**
+   * Tables outside `openTableIds` whose published rows any visitor can
+   * open. The reader gets those rows as a visitor would: main's published
+   * versions, never a draft.
+   */
+  publicTableIds?: ReadonlySet<string>
+  /**
    * Read draft rows instead of published versions. Unset, the source decides
    * from `branchId` (drafts off main). The merge review sets it on both
    * sides, because a merge compares drafts with drafts.

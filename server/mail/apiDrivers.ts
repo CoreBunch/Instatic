@@ -147,6 +147,7 @@ export async function sendViaResend(apiKey: string, sender: ApiSender, mail: Out
         text: mail.text,
         ...(mail.html ? { html: mail.html } : {}),
         ...(sender.replyTo ? { reply_to: sender.replyTo } : {}),
+        ...(mail.headers ? { headers: mail.headers } : {}),
       }),
     },
     (error) => field(ResendErrorSchema, error, (value) => value.message),
@@ -200,8 +201,11 @@ export async function sendViaPostmark(serverToken: string, sender: ApiSender, ma
         TextBody: mail.text,
         ...(mail.html ? { HtmlBody: mail.html } : {}),
         ...(sender.replyTo ? { ReplyTo: sender.replyTo } : {}),
-        // Sign-in links and the like are transactional mail, Postmark's default stream.
-        MessageStream: 'outbound',
+        ...(mail.headers
+          ? { Headers: Object.entries(mail.headers).map(([Name, Value]) => ({ Name, Value })) }
+          : {}),
+        // Postmark keeps transactional mail (sign-in links and the like) and broadcasts apart: these are its two default streams.
+        MessageStream: mail.stream === 'broadcast' ? 'broadcast' : 'outbound',
       }),
     },
     (error) => field(PostmarkErrorSchema, error, (value) => value.Message),
@@ -238,6 +242,7 @@ export async function sendViaMailgun(
   const form = new URLSearchParams({ from: sender.fromHeader, to: mail.to, subject: mail.subject, text: mail.text })
   if (mail.html) form.set('html', mail.html)
   if (sender.replyTo) form.set('h:Reply-To', sender.replyTo)
+  for (const [name, value] of Object.entries(mail.headers ?? {})) form.set(`h:${name}`, value)
   const json = await post(
     {
       provider: 'Mailgun',
@@ -294,6 +299,7 @@ export async function sendViaBrevo(
         textContent: mail.text,
         ...(mail.html ? { htmlContent: mail.html } : {}),
         ...(sender.replyTo ? { replyTo: { email: sender.replyTo } } : {}),
+        ...(mail.headers ? { headers: mail.headers } : {}),
       }),
     },
     (error) => field(BrevoErrorSchema, error, (value) => value.message),

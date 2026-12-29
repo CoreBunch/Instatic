@@ -24,8 +24,7 @@
  */
 
 import type { GuardedHostEvent, HostEventName, HostFilterName } from '@core/plugins/hookBus'
-import type { PluginPermission } from '@core/plugin-sdk'
-import type { ContentAccessMode } from '@core/plugin-sdk/contentSchemas'
+import type { ContentAccessMode, PluginPermission } from '@core/plugin-sdk'
 
 export type HookRule =
   /** Nothing guarded travels: the hooks permission is enough. */

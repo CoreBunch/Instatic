@@ -15,6 +15,7 @@
  * that are already rendered on every published page (site name, favicon),
  * so it adds no new information leak.
  */
+import { passwordResetAvailable } from '../../auth/passwordReset'
 import { nanoid } from 'nanoid'
 import type { DbClient } from '../../db/client'
 import { hashPassword } from '../../auth/tokens'
@@ -43,7 +44,9 @@ export async function handleSetupRoutes(req: Request, db: DbClient): Promise<Res
 
   if (url.pathname === `${CMS_API_PREFIX}/setup/status`) {
     if (req.method !== 'GET') return methodNotAllowed()
-    return jsonResponse(await getSetupStatus(db))
+    // The sign-in page reads this to offer "Forgot password?" or explain why it cannot.
+    const [status, resetAvailable] = await Promise.all([getSetupStatus(db), passwordResetAvailable(db, req)])
+    return jsonResponse({ ...status, passwordResetAvailable: resetAvailable })
   }
 
   if (url.pathname === `${CMS_API_PREFIX}/public-site`) {

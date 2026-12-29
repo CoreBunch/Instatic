@@ -49,6 +49,8 @@ interface AdminBootResult {
   phase: AdminBootPhase
   currentUser: CmsCurrentUser | null
   publicSite: CmsPublicSite
+  /** Whether the sign-in page can offer a password reset by email. */
+  passwordResetAvailable: boolean
   initialError: string | null
 }
 
@@ -70,6 +72,7 @@ export function useAdminBoot(): AdminBootResult {
   const [phase, setPhase] = useState<AdminBootPhase>('login')
   const [currentUser, setCurrentUser] = useState<CmsCurrentUser | null>(null)
   const [publicSite, setPublicSite] = useState<CmsPublicSite>(DEFAULT_PUBLIC_SITE)
+  const [passwordResetAvailable, setPasswordResetAvailable] = useState(false)
   const [initialError, setInitialError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -99,6 +102,7 @@ export function useAdminBoot(): AdminBootResult {
             )
         const setupStatus = await setupStatusPromise
         if (cancelled) return
+        setPasswordResetAvailable(setupStatus.passwordResetAvailable)
 
         if (setupStatus.needsSetup) {
           // flushSync — see comment on the editor-phase branch below.
@@ -157,5 +161,5 @@ export function useAdminBoot(): AdminBootResult {
     return () => { cancelled = true }
   }, [])
 
-  return { status, phase, currentUser, publicSite, initialError }
+  return { status, phase, currentUser, publicSite, passwordResetAvailable, initialError }
 }

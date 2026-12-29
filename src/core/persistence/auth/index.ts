@@ -1,8 +1,13 @@
 export {
+  acceptCmsUserInvitation,
+  checkCmsUserInvitation,
   getCmsPublicSite,
   getCmsSetupStatus,
+  checkCmsPasswordResetToken,
+  confirmCmsPasswordReset,
   getCurrentCmsUser,
   loginCms,
+  requestCmsPasswordReset,
   setupCms,
   verifyCmsMfa,
 } from '../cmsAuth'

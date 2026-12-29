@@ -34,6 +34,8 @@ import {
 import { notifyCmsPluginsChanged } from '../utils/pluginEvents'
 import { subscribePluginEvents } from '../utils/pluginEventStream'
 import { getErrorMessage } from '@core/utils/errorMessage'
+import { checkPluginHostCompatibility } from '@core/plugins/hostCompatibility'
+import { INSTATIC_VERSION } from '@core/version'
 import { ApiError } from '@core/http'
 import { pushToast } from '@ui/components/Toast'
 
@@ -321,6 +323,11 @@ export function usePluginsWorkspace(): PluginsWorkspaceVM {
       if (expected && (expected.id !== manifest.id || expected.version !== manifest.version)) {
         throw new Error('The update package does not match the offered plugin and version.')
       }
+
+      // Say so before the review dialog rather than after the upload: the
+      // server refuses a plugin that needs a newer Instatic with these words.
+      const hostCompatibility = checkPluginHostCompatibility(manifest, INSTATIC_VERSION)
+      if (!hostCompatibility.compatible) throw new Error(hostCompatibility.message)
 
       // Detect upgrade vs. reinstall vs. fresh install client-side so the
       // confirmation dialog can say which one is about to happen. The server

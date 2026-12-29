@@ -382,7 +382,9 @@ describe('a members-only page', () => {
     expect(reader.publishes).toContain(`publish.after:${home!.id}`)
   })
 
-  it('counts an entry template of a members-only table as members-only', async () => {
+  // A template has no address of its own: it reaches a filter only as part
+  // of an entry route, which the public router holds to the table's rule.
+  it('never hands an entry template to a filter as a page of its own on a background re-render', async () => {
     const template = {
       id: 'page_lesson_tpl',
       title: 'Lesson template',
@@ -404,10 +406,9 @@ describe('a members-only page', () => {
 
     expect(await republishAllPages(harness.db)).toBeGreaterThan(0)
 
-    for (const id of [HOOKS_ONLY, READER, EDITOR]) {
+    for (const id of [HOOKS_ONLY, READER, EDITOR, MEMBER_READER]) {
       expect((await seenBy(id)).html.join('\n')).not.toContain('Lesson template wording')
     }
-    expect((await seenBy(MEMBER_READER)).html.join('\n')).toContain('Lesson template wording')
   })
 })
 

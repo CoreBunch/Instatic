@@ -4,7 +4,7 @@ import type { TemplateRenderDataContext } from '@core/templates/dynamicBindings'
 import { normalizeSiteRuntimeConfig } from '@core/site-runtime'
 import { publishPage } from '@core/publisher'
 import type { PublishedRuntimePackageImportmap } from '@core/publisher'
-import { prefetchLoopData } from '../loopPrefetch'
+import { prefetchLoopData, type ReaderLoopRows } from '../loopPrefetch'
 import { prefetchMediaAssets } from '../mediaPrefetch'
 import { collectFrontendInjections, injectFrontendAssets } from '../frontendInjections'
 import type { DbClient } from '../../db/client'
@@ -39,8 +39,8 @@ interface RuntimePreviewDocumentInput {
    * loops emit a "no resolved data" comment.
    */
   db?: DbClient
-  /** Branch whose rows loops read (see `@core/branches`); absent means main. */
-  branchId?: string
+  /** Which branch's rows the loops read and which of them, for whoever the document is built for. */
+  loopRows?: ReaderLoopRows
 }
 
 interface RuntimePreviewDocumentResult extends SiteRuntimeBuildResult {
@@ -79,7 +79,7 @@ export async function buildRuntimePreviewDocument(
     }
   }
   const loopData = input.db
-    ? await prefetchLoopData(input.page, input.site, input.db, undefined, { branchId: input.branchId })
+    ? await prefetchLoopData(input.page, input.site, input.db, undefined, input.loopRows)
     : undefined
   const mediaAssets = input.db
     ? await prefetchMediaAssets(input.page, input.site, input.registry, input.db, {

@@ -74,16 +74,16 @@ export function FrameworkChangeConfirmDialog({
         </>
       }
     >
-      <p className={styles.summary}>
-        <span className={styles.summaryStrong}>{removedInUseCount}</span>
+      <p>
+        <strong>{removedInUseCount}</strong>
         {' '}
         generated {removedInUseCount === 1 ? 'class is' : 'classes are'} still
         assigned to{' '}
-        <span className={styles.summaryStrong}>{totalUsages}</span>
+        <strong>{totalUsages}</strong>
         {' '}
         {totalUsages === 1 ? 'element' : 'elements'}.
       </p>
-      <p className={styles.subline}>
+      <p>
         Proceeding will remove the {removedInUseCount === 1 ? 'class' : 'classes'} from
         every element below. The {removedInUseCount === 1 ? 'class itself' : 'classes themselves'} will
         be deleted from the site.

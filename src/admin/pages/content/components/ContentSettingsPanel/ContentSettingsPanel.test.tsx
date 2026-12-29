@@ -76,6 +76,7 @@ function fakeEntry(): DataRow {
 async function renderPanel(overrides: Partial<Parameters<typeof ContentSettingsPanel>[0]> = {}) {
   const collection = fakeCollection()
   const onCustomCellChange = mock(() => {})
+  const onPublishedAtChange = mock((_iso: string | null) => {})
   render(
     <ContentSettingsPanel
       selectedEntry={fakeEntry()}
@@ -113,6 +114,7 @@ async function renderPanel(overrides: Partial<Parameters<typeof ContentSettingsP
       onSeoDescriptionChange={mock(() => {})}
       onCustomCellChange={onCustomCellChange}
       onStatusChange={mock(() => {})}
+      onPublishedAtChange={onPublishedAtChange}
       onChooseFeaturedMedia={mock(() => {})}
       onClearFeaturedMedia={mock(() => {})}
       onEditFeaturedMedia={mock(() => {})}
@@ -124,7 +126,7 @@ async function renderPanel(overrides: Partial<Parameters<typeof ContentSettingsP
   // inside act() instead of warning after the test body.
   await screen.findByTestId('content-custom-field-subtitle')
   await act(async () => {})
-  return { onCustomCellChange }
+  return { onCustomCellChange, onPublishedAtChange }
 }
 
 describe('ContentSettingsPanel custom fields', () => {
@@ -168,5 +170,77 @@ describe('ContentSettingsPanel custom fields', () => {
 
     const subtitleInput = screen.getByLabelText('Subtitle') as HTMLInputElement
     expect(subtitleInput.readOnly).toBe(true)
+  })
+})
+
+describe('ContentSettingsPanel publish date', () => {
+  it('commits a backdated publish date on blur as an ISO instant', async () => {
+    const { onPublishedAtChange } = await renderPanel()
+
+    const input = screen.getByLabelText('Published on') as HTMLInputElement
+    expect(input.value).toBe('')
+    fireEvent.change(input, { target: { value: '2020-03-14T09:30' } })
+    fireEvent.blur(input)
+
+    expect(onPublishedAtChange).toHaveBeenCalledTimes(1)
+    expect(onPublishedAtChange.mock.calls[0][0]).toBe(new Date('2020-03-14T09:30').toISOString())
+  })
+
+  it('shows the saved date in local time and ignores an unchanged blur', async () => {
+    const publishedAt = new Date('2021-11-02T18:00').toISOString()
+    const { onPublishedAtChange } = await renderPanel({
+      selectedEntry: { ...fakeEntry(), status: 'published', publishedAt },
+    })
+
+    const input = screen.getByLabelText('Published on') as HTMLInputElement
+    expect(input.value).toBe('2021-11-02T18:00')
+    fireEvent.blur(input)
+    expect(onPublishedAtChange).not.toHaveBeenCalled()
+  })
+
+  it('refuses a future date next to the field instead of sending it', async () => {
+    const { onPublishedAtChange } = await renderPanel()
+
+    const input = screen.getByLabelText('Published on') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '2999-01-01T00:00' } })
+    fireEvent.blur(input)
+
+    expect(onPublishedAtChange).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toContain('Pick a date that has passed')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+
+    fireEvent.change(input, { target: { value: '2020-03-14T09:30' } })
+    fireEvent.blur(input)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(onPublishedAtChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears a date set on a draft, and keeps the date of a live entry', async () => {
+    const publishedAt = new Date('2021-11-02T18:00').toISOString()
+    const draft = await renderPanel({ selectedEntry: { ...fakeEntry(), publishedAt } })
+    const draftInput = screen.getByLabelText('Published on') as HTMLInputElement
+    fireEvent.change(draftInput, { target: { value: '' } })
+    fireEvent.blur(draftInput)
+    expect(draft.onPublishedAtChange).toHaveBeenCalledTimes(1)
+    expect(draft.onPublishedAtChange.mock.calls[0][0]).toBeNull()
+    cleanup()
+
+    const live = await renderPanel({ selectedEntry: { ...fakeEntry(), status: 'published', publishedAt } })
+    const liveInput = screen.getByLabelText('Published on') as HTMLInputElement
+    fireEvent.change(liveInput, { target: { value: '' } })
+    fireEvent.blur(liveInput)
+    expect(live.onPublishedAtChange).not.toHaveBeenCalled()
+    expect(liveInput.value).toBe('2021-11-02T18:00')
+  })
+
+  it('is read-only without publish rights and hidden for scheduled entries', async () => {
+    await renderPanel({ canPublishEntry: false })
+    expect((screen.getByLabelText('Published on') as HTMLInputElement).disabled).toBe(true)
+    cleanup()
+
+    await renderPanel({
+      selectedEntry: { ...fakeEntry(), status: 'scheduled', scheduledPublishAt: '2030-01-01T00:00:00.000Z' },
+    })
+    expect(screen.queryByLabelText('Published on')).toBeNull()
   })
 })

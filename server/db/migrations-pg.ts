@@ -1928,4 +1928,516 @@ export const pgMigrations: Migration[] = [
       );
     `,
   },
+  {
+    // Each full publish prunes the site snapshots no active page version
+    // references. Deleting one sets `site_snapshot_id` to null on the older
+    // version rows that pointed at it (`on delete set null`); without this
+    // index every deleted snapshot scanned the whole versions table.
+    id: '047_data_row_versions_site_snapshot_idx',
+    sql: `
+      create index if not exists data_row_versions_site_snapshot_idx
+        on data_row_versions (site_snapshot_id);
+    `,
+  },
+  {
+    id: '048_page_trees',
+    sql: `
+      create table if not exists page_trees (
+        hash text primary key,
+        tree_json jsonb not null,
+        created_at timestamptz not null default now()
+      );
+
+      alter table data_row_versions
+        add column if not exists page_tree_hash text references page_trees(hash);
+    `,
+  },
+  {
+    id: '049_user_password_resets',
+    sql: `
+      create table if not exists user_password_resets (
+        id_hash text primary key,
+        user_id text not null references users(id) on delete cascade,
+        created_at timestamptz not null default now(),
+        expires_at timestamptz not null,
+        used_at timestamptz
+      );
+
+      create index if not exists user_password_resets_user_idx
+        on user_password_resets (user_id);
+    `,
+  },
+  {
+    // Private files submitted with a row (form uploads). The bytes live in
+    // `data_attachments`, owned by a logical row; `data_row_attachments`
+    // links them to each branch copy of that row. The trigger removes the
+    // bytes once the last copy of the owning row is gone.
+    id: '050_private_row_attachments',
+    sql: `
+      create table if not exists data_attachments (
+        id text primary key,
+        owner_row_id text not null,
+        name text not null,
+        filename text not null,
+        mime_type text not null,
+        size_bytes integer not null,
+        content_bytes bytea not null
+      );
+      create index if not exists data_attachments_owner_idx on data_attachments (owner_row_id);
+      create table if not exists data_row_attachments (
+        row_id text not null references data_rows(id) on delete cascade,
+        attachment_id text not null references data_attachments(id),
+        primary key (row_id, attachment_id)
+      );
+      create index if not exists data_row_attachments_file_idx on data_row_attachments (attachment_id);
+
+      create or replace function delete_owned_attachments() returns trigger language plpgsql as $$
+      begin
+        delete from data_attachments where owner_row_id = old.logical_id
+          and not exists (select 1 from data_rows where logical_id = old.logical_id);
+        return old;
+      end;
+      $$;
+      drop trigger if exists delete_owned_attachments on data_rows;
+      create constraint trigger delete_owned_attachments after delete on data_rows
+        deferrable initially deferred for each row execute function delete_owned_attachments();
+    `,
+  },
+  {
+    id: '051_admin_user_invitations',
+    sql: `
+      alter table users add column if not exists invitation_hash text;
+      alter table users add column if not exists invitation_expires_at timestamptz;
+      create unique index if not exists users_invitation_hash_idx
+        on users (invitation_hash) where invitation_hash is not null;
+    `,
+  },
+  {
+    // Which form upload storage warning the owner was last emailed, so a
+    // warning is sent once per crossing and not again after a restart.
+    id: '052_form_upload_storage_alert',
+    sql: `
+      create table if not exists form_upload_storage_alert (
+        id text primary key,
+        level text not null,
+        updated_at timestamptz not null
+      );
+    `,
+  },
+  {
+    // `if not exists`: sites that ran a pre-release build of this feature
+    // already have the table under an older migration id.
+    id: '053_plugin_member_sign_in_requests',
+    sql: `
+      create table if not exists plugin_member_sign_in_requests (
+        plugin_id text not null references installed_plugins(id) on delete cascade,
+        member_id text not null references members(id) on delete cascade,
+        reference text not null,
+        primary key (plugin_id, member_id, reference)
+      );
+    `,
+  },
+  {
+    // Broadcasts and automations: email a site sends to its members.
+    //
+    // `mail_templates` gains the canvas design an owner may build instead of
+    // writing Markdown (`format` = 'text' | 'design'). `campaigns_json` holds
+    // what only this kind of email needs: the postal address, its own sender,
+    // quiet hours, the site's time zone.
+    //
+    // `mail_deliveries` is one row per member per email, and is what makes a
+    // send survive a restart without mailing anyone twice: the two partial
+    // unique indexes allow one row per member for a broadcast, and one for
+    // each email step of an automation. A row's `send_at` is the member's own
+    // time when the timing is smart.
+    //
+    // `mail_preferences` is a member's answer about receiving such email, with
+    // where and in what words they gave it. No row means they were never
+    // asked. `mail_suppressions` holds addresses that bounced for good or
+    // complained, as a hash, so it outlives the member. `member_activity_hours`
+    // is at most one row per member per clock hour and is pruned: it is what
+    // smart timing learns from.
+    id: '054_email_broadcasts',
+    sql: `
+      alter table mail_templates add column if not exists format text not null default 'text';
+      alter table mail_templates add column if not exists preheader text not null default '';
+      alter table mail_templates add column if not exists design_json jsonb;
+
+      alter table mail_settings add column if not exists campaigns_json jsonb;
+
+      create table if not exists mail_broadcasts (
+        id text primary key,
+        name text not null,
+        status text not null default 'draft',
+        content_json jsonb not null,
+        audience_json jsonb not null,
+        timing_json jsonb not null,
+        revision integer not null default 1,
+        send_at timestamptz,
+        started_at timestamptz,
+        prepared_at timestamptz,
+        resumed_at timestamptz,
+        finished_at timestamptz,
+        last_error text,
+        created_by_user_id text references users(id) on delete set null,
+        created_at timestamptz not null,
+        updated_at timestamptz not null
+      );
+
+      create index if not exists mail_broadcasts_status_idx
+        on mail_broadcasts (status, send_at);
+
+      create table if not exists mail_automations (
+        id text primary key,
+        name text not null,
+        status text not null default 'draft',
+        trigger_json jsonb not null,
+        audience_json jsonb not null,
+        steps_json jsonb not null,
+        exit_tag text,
+        purpose text not null default 'marketing',
+        include_existing boolean not null default false,
+        revision integer not null default 1,
+        activated_at timestamptz,
+        last_error text,
+        created_by_user_id text references users(id) on delete set null,
+        created_at timestamptz not null,
+        updated_at timestamptz not null
+      );
+
+      create table if not exists mail_automation_runs (
+        id text primary key,
+        automation_id text not null references mail_automations(id) on delete cascade,
+        member_id text not null references members(id) on delete cascade,
+        status text not null default 'active',
+        step_id text,
+        next_at timestamptz not null,
+        exit_reason text,
+        created_at timestamptz not null,
+        updated_at timestamptz not null
+      );
+
+      create unique index if not exists mail_automation_runs_member_idx
+        on mail_automation_runs (automation_id, member_id);
+      create index if not exists mail_automation_runs_due_idx
+        on mail_automation_runs (status, next_at);
+
+      create table if not exists mail_deliveries (
+        id text primary key,
+        broadcast_id text references mail_broadcasts(id) on delete cascade,
+        automation_id text references mail_automations(id) on delete cascade,
+        step_id text,
+        member_id text not null references members(id) on delete cascade,
+        status text not null default 'pending',
+        reason text,
+        tier text not null default 'fixed',
+        send_at timestamptz not null,
+        sent_at timestamptz,
+        clicked_at timestamptz,
+        bounced_at timestamptz,
+        complained_at timestamptz,
+        unsubscribed_at timestamptz,
+        returned_at timestamptz,
+        provider_message_id text,
+        address_hash text,
+        created_at timestamptz not null
+      );
+
+      create unique index if not exists mail_deliveries_broadcast_member_idx
+        on mail_deliveries (broadcast_id, member_id) where broadcast_id is not null;
+      create unique index if not exists mail_deliveries_step_member_idx
+        on mail_deliveries (automation_id, step_id, member_id) where automation_id is not null;
+      create index if not exists mail_deliveries_due_idx
+        on mail_deliveries (status, send_at);
+      create index if not exists mail_deliveries_member_idx
+        on mail_deliveries (member_id, sent_at);
+      create index if not exists mail_deliveries_provider_idx
+        on mail_deliveries (provider_message_id) where provider_message_id is not null;
+
+      create table if not exists mail_designs (
+        id text primary key,
+        name text not null,
+        purpose text not null,
+        design_json jsonb not null,
+        created_by_user_id text references users(id) on delete set null,
+        created_at timestamptz not null
+      );
+
+      create table if not exists mail_links (
+        id text primary key,
+        owner_key text not null,
+        url text not null,
+        created_at timestamptz not null
+      );
+
+      create unique index if not exists mail_links_owner_url_idx
+        on mail_links (owner_key, url);
+
+      create table if not exists mail_link_clicks (
+        link_id text not null references mail_links(id) on delete cascade,
+        delivery_id text not null references mail_deliveries(id) on delete cascade,
+        clicked_at timestamptz not null,
+        primary key (link_id, delivery_id)
+      );
+
+      create index if not exists mail_link_clicks_delivery_idx
+        on mail_link_clicks (delivery_id);
+
+      create table if not exists mail_preferences (
+        member_id text primary key references members(id) on delete cascade,
+        status text not null,
+        source text not null,
+        wording text,
+        changed_at timestamptz not null
+      );
+
+      create table if not exists mail_suppressions (
+        address_hash text primary key,
+        member_id text references members(id) on delete set null,
+        reason text not null,
+        created_at timestamptz not null
+      );
+
+      create index if not exists mail_suppressions_member_idx
+        on mail_suppressions (member_id);
+
+      create table if not exists member_activity_hours (
+        member_id text not null references members(id) on delete cascade,
+        hour_at timestamptz not null,
+        weight real not null default 1,
+        primary key (member_id, hour_at)
+      );
+
+      create index if not exists member_activity_hours_at_idx
+        on member_activity_hours (hour_at);
+
+      -- Sign-ins already on record: smart timing knows something from the first day.
+      insert into member_activity_hours (member_id, hour_at, weight)
+      select distinct member_id, date_trunc('hour', created_at, 'UTC'), 1
+        from member_events
+       where kind in ('login', 'verified') and member_id in (select id from members where deleted_at is null)
+      on conflict do nothing;
+    `,
+  },
+  {
+    // Totals per campaign and step, and emails per hour, kept by triggers so
+    // that no way of changing a delivery can leave them wrong. Also: how fast
+    // each connector may send, and provider reports that came before the
+    // email they are about was on record.
+    id: '055_email_sending_scale',
+    sql: `
+      alter table mail_connectors add column if not exists emails_per_second integer;
+
+      create index if not exists mail_outbox_source_idx
+        on mail_outbox (source, created_at, id);
+
+      create table if not exists mail_delivery_totals (
+        campaign_id text not null,
+        step_id text not null default '',
+        recipients integer not null default 0,
+        waiting integer not null default 0,
+        sent integer not null default 0,
+        failed integer not null default 0,
+        skipped integer not null default 0,
+        clicked integer not null default 0,
+        bounced integer not null default 0,
+        complained integer not null default 0,
+        unsubscribed integer not null default 0,
+        problems integer not null default 0,
+        primary key (campaign_id, step_id)
+      );
+
+      create table if not exists mail_delivery_hours (
+        sent_hour text not null,
+        clicked_hour text not null default '',
+        broadcasts integer not null default 0,
+        automations integer not null default 0,
+        primary key (sent_hour, clicked_hour)
+      );
+
+      create table if not exists mail_provider_reports (
+        connector_id text not null,
+        provider_message_id text not null,
+        what text not null,
+        received_at timestamptz not null,
+        primary key (connector_id, provider_message_id, what)
+      );
+
+      create index if not exists mail_provider_reports_message_idx
+        on mail_provider_reports (provider_message_id);
+      create index if not exists mail_provider_reports_received_idx
+        on mail_provider_reports (received_at);
+
+      insert into mail_delivery_totals (campaign_id, step_id, recipients, waiting, sent, failed, skipped, clicked, bounced, complained, unsubscribed, problems)
+      select coalesce(broadcast_id, automation_id), coalesce(step_id, ''),
+             count(*),
+             sum(case when status in ('pending', 'queued') then 1 else 0 end),
+             sum(case when status = 'sent' then 1 else 0 end),
+             sum(case when status = 'failed' then 1 else 0 end),
+             sum(case when status = 'skipped' then 1 else 0 end),
+             sum(case when clicked_at is not null then 1 else 0 end),
+             sum(case when bounced_at is not null then 1 else 0 end),
+             sum(case when complained_at is not null then 1 else 0 end),
+             sum(case when unsubscribed_at is not null then 1 else 0 end),
+             sum(case when (status in ('failed', 'skipped') or bounced_at is not null or complained_at is not null) then 1 else 0 end)
+        from mail_deliveries group by 1, 2;
+      insert into mail_delivery_hours (sent_hour, clicked_hour, broadcasts, automations)
+      select to_char(sent_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24'), coalesce(to_char(clicked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24'), ''),
+             sum(case when broadcast_id is null then 0 else 1 end), sum(case when broadcast_id is null then 1 else 0 end)
+        from mail_deliveries where status = 'sent' and sent_at is not null group by 1, 2;
+
+      create or replace function mail_deliveries_added() returns trigger language plpgsql as $$
+      begin
+        insert into mail_delivery_totals as t (campaign_id, step_id, recipients, waiting, sent, failed, skipped, clicked, bounced, complained, unsubscribed, problems)
+        select * from (
+        select coalesce(broadcast_id, automation_id) as campaign_id, coalesce(step_id, '') as step_id,
+               sum(n) as recipients,
+               sum(case when status in ('pending', 'queued') then n else 0 end) as waiting,
+               sum(case when status = 'sent' then n else 0 end) as sent,
+               sum(case when status = 'failed' then n else 0 end) as failed,
+               sum(case when status = 'skipped' then n else 0 end) as skipped,
+               sum(case when clicked_at is not null then n else 0 end) as clicked,
+               sum(case when bounced_at is not null then n else 0 end) as bounced,
+               sum(case when complained_at is not null then n else 0 end) as complained,
+               sum(case when unsubscribed_at is not null then n else 0 end) as unsubscribed,
+               sum(case when (status in ('failed', 'skipped') or bounced_at is not null or complained_at is not null) then n else 0 end) as problems
+          from (select 1 as n, * from added) changed group by 1, 2) d
+         where d.recipients <> 0 or d.waiting <> 0 or d.sent <> 0 or d.failed <> 0 or d.skipped <> 0 or d.clicked <> 0 or d.bounced <> 0 or d.complained <> 0 or d.unsubscribed <> 0 or d.problems <> 0
+         order by 1, 2
+        on conflict (campaign_id, step_id) do update
+          set recipients = t.recipients + excluded.recipients,
+              waiting = t.waiting + excluded.waiting,
+              sent = t.sent + excluded.sent,
+              failed = t.failed + excluded.failed,
+              skipped = t.skipped + excluded.skipped,
+              clicked = t.clicked + excluded.clicked,
+              bounced = t.bounced + excluded.bounced,
+              complained = t.complained + excluded.complained,
+              unsubscribed = t.unsubscribed + excluded.unsubscribed,
+              problems = t.problems + excluded.problems;
+        insert into mail_delivery_hours as t (sent_hour, clicked_hour, broadcasts, automations)
+        select * from (
+        select to_char(sent_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24') as sent_hour, coalesce(to_char(clicked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24'), '') as clicked_hour,
+               sum(case when broadcast_id is null then 0 else n end) as broadcasts, sum(case when broadcast_id is null then n else 0 end) as automations
+          from (select 1 as n, * from added) changed where status = 'sent' and sent_at is not null group by 1, 2) d
+         where d.broadcasts <> 0 or d.automations <> 0
+         order by 1, 2
+        on conflict (sent_hour, clicked_hour) do update
+          set broadcasts = t.broadcasts + excluded.broadcasts, automations = t.automations + excluded.automations;
+        return null;
+      end;
+      $$;
+      drop trigger if exists mail_deliveries_added on mail_deliveries;
+      create trigger mail_deliveries_added after insert on mail_deliveries referencing new table as added
+        for each statement execute function mail_deliveries_added();
+
+      create or replace function mail_deliveries_removed() returns trigger language plpgsql as $$
+      begin
+        insert into mail_delivery_totals as t (campaign_id, step_id, recipients, waiting, sent, failed, skipped, clicked, bounced, complained, unsubscribed, problems)
+        select * from (
+        select coalesce(broadcast_id, automation_id) as campaign_id, coalesce(step_id, '') as step_id,
+               sum(n) as recipients,
+               sum(case when status in ('pending', 'queued') then n else 0 end) as waiting,
+               sum(case when status = 'sent' then n else 0 end) as sent,
+               sum(case when status = 'failed' then n else 0 end) as failed,
+               sum(case when status = 'skipped' then n else 0 end) as skipped,
+               sum(case when clicked_at is not null then n else 0 end) as clicked,
+               sum(case when bounced_at is not null then n else 0 end) as bounced,
+               sum(case when complained_at is not null then n else 0 end) as complained,
+               sum(case when unsubscribed_at is not null then n else 0 end) as unsubscribed,
+               sum(case when (status in ('failed', 'skipped') or bounced_at is not null or complained_at is not null) then n else 0 end) as problems
+          from (select -1 as n, * from removed) changed group by 1, 2) d
+         where d.recipients <> 0 or d.waiting <> 0 or d.sent <> 0 or d.failed <> 0 or d.skipped <> 0 or d.clicked <> 0 or d.bounced <> 0 or d.complained <> 0 or d.unsubscribed <> 0 or d.problems <> 0
+         order by 1, 2
+        on conflict (campaign_id, step_id) do update
+          set recipients = t.recipients + excluded.recipients,
+              waiting = t.waiting + excluded.waiting,
+              sent = t.sent + excluded.sent,
+              failed = t.failed + excluded.failed,
+              skipped = t.skipped + excluded.skipped,
+              clicked = t.clicked + excluded.clicked,
+              bounced = t.bounced + excluded.bounced,
+              complained = t.complained + excluded.complained,
+              unsubscribed = t.unsubscribed + excluded.unsubscribed,
+              problems = t.problems + excluded.problems;
+        insert into mail_delivery_hours as t (sent_hour, clicked_hour, broadcasts, automations)
+        select * from (
+        select to_char(sent_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24') as sent_hour, coalesce(to_char(clicked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24'), '') as clicked_hour,
+               sum(case when broadcast_id is null then 0 else n end) as broadcasts, sum(case when broadcast_id is null then n else 0 end) as automations
+          from (select -1 as n, * from removed) changed where status = 'sent' and sent_at is not null group by 1, 2) d
+         where d.broadcasts <> 0 or d.automations <> 0
+         order by 1, 2
+        on conflict (sent_hour, clicked_hour) do update
+          set broadcasts = t.broadcasts + excluded.broadcasts, automations = t.automations + excluded.automations;
+        return null;
+      end;
+      $$;
+      drop trigger if exists mail_deliveries_removed on mail_deliveries;
+      create trigger mail_deliveries_removed after delete on mail_deliveries referencing old table as removed
+        for each statement execute function mail_deliveries_removed();
+
+      create or replace function mail_deliveries_changed() returns trigger language plpgsql as $$
+      begin
+        insert into mail_delivery_totals as t (campaign_id, step_id, recipients, waiting, sent, failed, skipped, clicked, bounced, complained, unsubscribed, problems)
+        select * from (
+        select coalesce(broadcast_id, automation_id) as campaign_id, coalesce(step_id, '') as step_id,
+               sum(n) as recipients,
+               sum(case when status in ('pending', 'queued') then n else 0 end) as waiting,
+               sum(case when status = 'sent' then n else 0 end) as sent,
+               sum(case when status = 'failed' then n else 0 end) as failed,
+               sum(case when status = 'skipped' then n else 0 end) as skipped,
+               sum(case when clicked_at is not null then n else 0 end) as clicked,
+               sum(case when bounced_at is not null then n else 0 end) as bounced,
+               sum(case when complained_at is not null then n else 0 end) as complained,
+               sum(case when unsubscribed_at is not null then n else 0 end) as unsubscribed,
+               sum(case when (status in ('failed', 'skipped') or bounced_at is not null or complained_at is not null) then n else 0 end) as problems
+          from (select 1 as n, * from added union all select -1, * from removed) changed group by 1, 2) d
+         where d.recipients <> 0 or d.waiting <> 0 or d.sent <> 0 or d.failed <> 0 or d.skipped <> 0 or d.clicked <> 0 or d.bounced <> 0 or d.complained <> 0 or d.unsubscribed <> 0 or d.problems <> 0
+         order by 1, 2
+        on conflict (campaign_id, step_id) do update
+          set recipients = t.recipients + excluded.recipients,
+              waiting = t.waiting + excluded.waiting,
+              sent = t.sent + excluded.sent,
+              failed = t.failed + excluded.failed,
+              skipped = t.skipped + excluded.skipped,
+              clicked = t.clicked + excluded.clicked,
+              bounced = t.bounced + excluded.bounced,
+              complained = t.complained + excluded.complained,
+              unsubscribed = t.unsubscribed + excluded.unsubscribed,
+              problems = t.problems + excluded.problems;
+        insert into mail_delivery_hours as t (sent_hour, clicked_hour, broadcasts, automations)
+        select * from (
+        select to_char(sent_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24') as sent_hour, coalesce(to_char(clicked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24'), '') as clicked_hour,
+               sum(case when broadcast_id is null then 0 else n end) as broadcasts, sum(case when broadcast_id is null then n else 0 end) as automations
+          from (select 1 as n, * from added union all select -1, * from removed) changed where status = 'sent' and sent_at is not null group by 1, 2) d
+         where d.broadcasts <> 0 or d.automations <> 0
+         order by 1, 2
+        on conflict (sent_hour, clicked_hour) do update
+          set broadcasts = t.broadcasts + excluded.broadcasts, automations = t.automations + excluded.automations;
+        return null;
+      end;
+      $$;
+      drop trigger if exists mail_deliveries_changed on mail_deliveries;
+      create trigger mail_deliveries_changed after update on mail_deliveries referencing old table as removed new table as added
+        for each statement execute function mail_deliveries_changed();
+    `,
+  },
+  {
+    // A broadcast can go to every member (`service`), not only to those who
+    // agreed to receive news.
+    id: '056_broadcast_purpose',
+    sql: `
+      alter table mail_broadcasts add column if not exists purpose text not null default 'marketing';
+    `,
+  },
+  {
+    // An email the site sends by itself can have a sender of its own. Empty
+    // means the site's. Broadcasts and automations keep theirs in their JSON.
+    id: '057_template_sender',
+    sql: `
+      alter table mail_templates add column if not exists from_address text not null default '';
+      alter table mail_templates add column if not exists from_name text not null default '';
+      alter table mail_templates add column if not exists reply_to text not null default '';
+    `,
+  },
 ]

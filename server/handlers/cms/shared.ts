@@ -70,3 +70,18 @@ export function mutationErrorResponse(err: unknown): Response {
   }
   throw err
 }
+
+/**
+ * A 429 response with a `Retry-After` header. Centralises the
+ * `Math.ceil(ms / 1000)` rounding so it is not repeated in every rate-limit
+ * branch.
+ */
+export function rateLimitedResponse(message: string, retryAfterMs: number): Response {
+  return jsonResponse(
+    { error: message },
+    {
+      status: 429,
+      headers: { 'Retry-After': String(Math.ceil(retryAfterMs / 1000)) },
+    },
+  )
+}

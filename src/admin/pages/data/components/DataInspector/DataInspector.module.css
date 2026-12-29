@@ -346,3 +346,27 @@
     font-size: var(--text-2xl);
     overflow-wrap: anywhere;
 }
+
+/* A row the viewer may read but not change: say so, and show the fields as
+   settled values. Text stays selectable, so it can still be copied. */
+.readOnlyNote {
+    margin: 0;
+    padding: var(--space-xs) var(--space-s);
+    border-radius: var(--radius);
+    background: var(--overlay-10);
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    line-height: 1.4;
+}
+
+.readOnlyForm input:read-only:not([type='checkbox'], [type='radio']),
+.readOnlyForm textarea:read-only {
+    border-style: dashed;
+    color: var(--text-muted);
+    cursor: default;
+}
+
+.readOnlyForm input:read-only:not([type='checkbox'], [type='radio']):focus-within,
+.readOnlyForm textarea:read-only:focus-within {
+    border-color: var(--overlay-20);
+}

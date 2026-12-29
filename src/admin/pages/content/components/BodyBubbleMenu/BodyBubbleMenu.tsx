@@ -28,16 +28,13 @@ import { UnderlineIcon } from 'pixel-art-icons/icons/underline'
 import { StrikeIcon } from 'pixel-art-icons/icons/strike'
 import { CodeIcon } from 'pixel-art-icons/icons/code'
 import { LinkIcon } from 'pixel-art-icons/icons/link'
-import { TextAlignLeftIcon } from 'pixel-art-icons/icons/text-align-left'
-import { TextAlignCenterIcon } from 'pixel-art-icons/icons/text-align-center'
-import { TextAlignRightIcon } from 'pixel-art-icons/icons/text-align-right'
-import { TextAlignJustifyIcon } from 'pixel-art-icons/icons/text-align-justify'
 import { PlusIcon } from 'pixel-art-icons/icons/plus'
 import { HeadingIcon } from 'pixel-art-icons/icons/heading'
 import { BulletlistSolidIcon } from 'pixel-art-icons/icons/bulletlist-solid'
 import { TextStartTIcon } from 'pixel-art-icons/icons/text-start-t'
 import { TextPlusIcon } from 'pixel-art-icons/icons/text-plus'
 import { MinusIcon } from 'pixel-art-icons/icons/minus'
+import { normalizeLinkInput } from '@content/utils/linkInput'
 import styles from './BodyBubbleMenu.module.css'
 
 interface BodyBubbleMenuProps {
@@ -154,7 +151,6 @@ export function BodyBubbleMenu({ editor, iframeEl }: BodyBubbleMenuProps) {
           linkHref: '',
           activeBlockLabel: 'Paragraph',
           activeBlockKind: 'paragraph' as BlockKind,
-          textAlign: 'left' as TextAlignKind,
         }
       }
       const linkAttrs = ed.getAttributes('link') as { href?: string }
@@ -168,7 +164,6 @@ export function BodyBubbleMenu({ editor, iframeEl }: BodyBubbleMenuProps) {
         linkHref: typeof linkAttrs.href === 'string' ? linkAttrs.href : '',
         activeBlockLabel: readActiveBlockLabel(ed),
         activeBlockKind: readActiveBlockKind(ed),
-        textAlign: readActiveTextAlign(ed),
       }
     },
   })
@@ -283,31 +278,6 @@ export function BodyBubbleMenu({ editor, iframeEl }: BodyBubbleMenuProps) {
               }}
             />
             <span className={styles.divider} aria-hidden="true" />
-            <MarkButton
-              label="Align left"
-              icon={TextAlignLeftIcon}
-              active={state.textAlign === 'left'}
-              onClick={() => editor.chain().focus().setTextAlign('left').run()}
-            />
-            <MarkButton
-              label="Align center"
-              icon={TextAlignCenterIcon}
-              active={state.textAlign === 'center'}
-              onClick={() => editor.chain().focus().setTextAlign('center').run()}
-            />
-            <MarkButton
-              label="Align right"
-              icon={TextAlignRightIcon}
-              active={state.textAlign === 'right'}
-              onClick={() => editor.chain().focus().setTextAlign('right').run()}
-            />
-            <MarkButton
-              label="Justify"
-              icon={TextAlignJustifyIcon}
-              active={state.textAlign === 'justify'}
-              onClick={() => editor.chain().focus().setTextAlign('justify').run()}
-            />
-            <span className={styles.divider} aria-hidden="true" />
             <Button
               variant="ghost"
               size="sm"
@@ -330,12 +300,12 @@ export function BodyBubbleMenu({ editor, iframeEl }: BodyBubbleMenuProps) {
               editor.chain().focus().unsetLink().run()
               setLinkDraft(null)
             }}
-            onSubmit={(href) => {
-              const trimmed = href.trim()
-              if (!trimmed) {
+            onSubmit={(input) => {
+              const href = normalizeLinkInput(input)
+              if (!href) {
                 editor.chain().focus().unsetLink().run()
               } else {
-                editor.chain().focus().extendMarkRange('link').setLink({ href: trimmed }).run()
+                editor.chain().focus().extendMarkRange('link').setLink({ href }).run()
               }
               setLinkDraft(null)
             }}
@@ -572,18 +542,4 @@ function readActiveBlockKind(editor: Editor): BlockKind {
   if (editor.isActive('blockquote')) return 'blockquote'
   if (editor.isActive('codeBlock')) return 'code-block'
   return 'paragraph'
-}
-
-type TextAlignKind = 'left' | 'center' | 'right' | 'justify'
-
-// "left" is the implicit default — the TextAlign extension is configured
-// with `defaultAlignment: null`, so a paragraph / heading that's never
-// been aligned has no `textAlign` attribute at all. We display the Left
-// button as the active state for those "default" cases so the toolbar
-// always shows a single highlighted alignment.
-function readActiveTextAlign(editor: Editor): TextAlignKind {
-  if (editor.isActive({ textAlign: 'center' })) return 'center'
-  if (editor.isActive({ textAlign: 'right' })) return 'right'
-  if (editor.isActive({ textAlign: 'justify' })) return 'justify'
-  return 'left'
 }

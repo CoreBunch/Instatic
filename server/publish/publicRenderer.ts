@@ -24,6 +24,8 @@ import { readEntrySeoOverride } from '@core/data/cells'
 import type { DbClient } from '../db/client'
 import type { PublishedPageSnapshot } from '../repositories/publish'
 import { getDataTable } from '../repositories/data'
+import { publicDataPath } from '../repositories/data/publish'
+import { NOT_FOUND_ARTEFACT_URL_PATH, pageArtefactUrlPath } from './staticArtefact'
 import { MAIN_SCOPE } from '../branches/scope'
 
 /**
@@ -50,6 +52,14 @@ export interface RendererOutput {
   /** Identifies what was rendered, for the publish.html filter context. */
   pageId: string
   slug: string
+  /**
+   * The page's canonical public pathname, percent-encoded (`/`, `/about`,
+   * `/posts/caf%C3%A9`), handed to `publish.html` filters as `path`. Derived
+   * from what was rendered, never from how the request spelled its URL, so a
+   * bake, a live render and a background republish of one page all report
+   * the same value.
+   */
+  path: string
   siteId: string
   /**
    * The module scripts this page must load, each with the content hash of
@@ -147,6 +157,14 @@ async function renderMergedTemplate(
   return { html, moduleScripts, cssBundle }
 }
 
+/**
+ * The canonical public pathname of a route, as a browser reports it
+ * (`location.pathname`): percent-encoded, no query string.
+ */
+function canonicalPublicPath(routePath: string): string {
+  return new URL(`http://localhost${routePath}`).pathname
+}
+
 /** The binding frames for a page render: the served page itself, and the request route when known. */
 function pageTemplateContext(page: Page, url: URL | undefined): TemplateRenderDataContext {
   return { entryStack: [], page: buildPageFrame(page), ...(url ? { route: buildRouteFrame(url.toString()) } : {}) }
@@ -172,7 +190,13 @@ export async function renderPublishedSnapshot(
   const templateContext = pageTemplateContext(page, ctx.url)
 
   const rendered = await renderMergedTemplate(merged, snapshot, templateContext, ctx)
-  return { ...rendered, pageId: snapshot.pageRowId, slug: page.slug, siteId: snapshot.site.id }
+  return {
+    ...rendered,
+    pageId: snapshot.pageRowId,
+    slug: page.slug,
+    path: canonicalPublicPath(pageArtefactUrlPath(page.slug)),
+    siteId: snapshot.site.id,
+  }
 }
 
 /**
@@ -195,7 +219,15 @@ export async function renderPublishedNotFound(
   const templateContext = pageTemplateContext(page, ctx.url)
 
   const rendered = await renderMergedTemplate(merged, snapshot, templateContext, ctx)
-  return { ...rendered, pageId: page.id, slug: page.slug, siteId: snapshot.site.id }
+  // One body answers every missed address, so it reports the reserved 404
+  // path, not the address that was asked for.
+  return {
+    ...rendered,
+    pageId: page.id,
+    slug: page.slug,
+    path: NOT_FOUND_ARTEFACT_URL_PATH,
+    siteId: snapshot.site.id,
+  }
 }
 
 export async function renderPublishedDataRowTemplate(
@@ -233,5 +265,11 @@ export async function renderPublishedDataRowTemplate(
     ctx,
     readEntrySeoOverride(row.cells),
   )
-  return { ...rendered, pageId: merged.id, slug: merged.slug, siteId: snapshot.site.id }
+  return {
+    ...rendered,
+    pageId: merged.id,
+    slug: merged.slug,
+    path: canonicalPublicPath(publicDataPath(row.tableRouteBase, row.slug)),
+    siteId: snapshot.site.id,
+  }
 }

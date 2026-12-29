@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdtemp, readFile, rm, readlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { SiteFile } from '@core/files/schemas'
 import type { DbResult } from '../../../server/db'
 import type { PublishedPageSnapshot } from '../../../server/repositories/publish'
 import { handleServerRequest } from '../../../server/router'
@@ -63,8 +64,10 @@ function makeSnapshot(page: ReturnType<typeof makePage>): PublishedPageSnapshot 
 function buildFakeDb(
   staticPage: ReturnType<typeof makePage>,
   dynamicPage: ReturnType<typeof makePage>,
+  files: SiteFile[] = [],
 ) {
   const staticSnapshot = makeSnapshot(staticPage)
+  staticSnapshot.site.files = files
   const dynamicSnapshot = makeSnapshot(dynamicPage)
 
   /** Row shape the snapshot getters' 3-way join returns. */
@@ -115,7 +118,7 @@ function buildFakeDb(
             metaTitle: 'Test Site',
             shortcuts: {},
           },
-          files_json: [],
+          files_json: files,
           classes_json: {},
           breakpoints_json: [
             { id: 'desktop', label: 'Desktop', width: 1440, icon: 'monitor' },
@@ -374,6 +377,30 @@ describe('publishDraftSite — Layer A static artefacts', () => {
     expect(snapshotLookupCalled).toBe(false)
   })
 
+  it('publishes the root guide as plain text, including on snapshot-only servers', async () => {
+    const page = makePage({ root: { moduleId: 'base.body', props: {}, children: [] } })
+    const files: SiteFile[] = [
+      { id: 'guide', type: 'doc', path: 'llms.txt', content: '# Guide\n', createdAt: 1, updatedAt: 1 },
+      { id: 'private', type: 'doc', path: 'notes.txt', content: 'Private', createdAt: 1, updatedAt: 1 },
+    ]
+    const db = buildFakeDb(page, { ...page, id: 'second', slug: 'second' }, files)
+    const { publishDraftSite } = await import('../../../server/publish/publishSite')
+    await publishDraftSite(db, 'user-1', uploadsDir)
+    for (const runtime of [{ db, uploadsDir }, { db }]) {
+      const res = await handleServerRequest(new Request('http://localhost/llms.txt'), runtime)
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+      expect(await res.text()).toBe('# Guide\n')
+    }
+    expect(await readStaticAsset(uploadsDir, '/notes.txt')).toBeNull()
+    files.length = 0
+    await publishDraftSite(db, 'user-1', uploadsDir)
+    expect(await readStaticAsset(uploadsDir, '/llms.txt')).toBeNull()
+    const emptyDb = createFakeDb(async () => ({ rows: [], rowCount: 0 }))
+    const removed = await handleServerRequest(new Request('http://localhost/llms.txt'), { db: emptyDb, uploadsDir })
+    expect(removed.status).toBe(404)
+  })
+
   it('does NOT write disk artefact when uploadsDir is not provided', async () => {
     const page = makePage({
       root: { moduleId: 'base.body', props: {}, children: ['heading'] },
@@ -485,6 +512,34 @@ describe('publicRouter — Layer A disk fast-path', () => {
 
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('text/html')
+    expect(await res.text()).toContain('Baked about page')
+    expect(snapshotLookupCalled).toBe(false)
+  })
+
+  it('serves the baked artefact for the trailing-slash form of a page URL', async () => {
+    const { prepareInactiveSlot, writeArtefact, swapSlot } = await import('../../../server/publish/staticArtefact')
+    const { slot, slotDir } = await prepareInactiveSlot(uploadsDir)
+    await writeArtefact(slotDir, '/about', '<html><body><h1>Baked about page</h1></body></html>')
+    await writeArtefact(slotDir, '/', '<html><body><h1>Baked home page</h1></body></html>')
+    await swapSlot(uploadsDir, slot)
+
+    // The bake writes `/about` to `about.html`; `/about/` is the same page
+    // (WordPress-style links) and must hit that file, not a live render.
+    expect(await readArtefact(uploadsDir, '/about/')).toContain('Baked about page')
+    expect(await readArtefact(uploadsDir, '/about')).toContain('Baked about page')
+    expect(await readArtefact(uploadsDir, '/')).toContain('Baked home page')
+
+    let snapshotLookupCalled = false
+    const db = createFakeDb(async (sql: string): Promise<DbResult> => {
+      const s = sql.toLowerCase()
+      if (s.includes('site_snapshots')) snapshotLookupCalled = true
+      if (s.includes('count(*) as count from site')) return { rows: [{ count: 1 }], rowCount: 1 }
+      if (s.includes('from users') && s.includes('role_id')) return { rows: [{ count: 1 }], rowCount: 1 }
+      return { rows: [], rowCount: 0 }
+    })
+    const res = await handleServerRequest(new Request('http://localhost/about/'), { db, uploadsDir })
+
+    expect(res.status).toBe(200)
     expect(await res.text()).toContain('Baked about page')
     expect(snapshotLookupCalled).toBe(false)
   })

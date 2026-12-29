@@ -14,6 +14,8 @@
 
 import { lazy, Suspense, useState } from 'react'
 import type { CSSPropertyBag } from '@core/page-tree'
+import type { EditorSurface } from '@site/store/slices/site/types'
+import { useEditorStore } from '@site/store/store'
 import { ClassPropertyRow } from './ClassPropertyRow'
 import { Section } from '@ui/components/Section'
 import { SpacingBoxControl } from './SpacingBoxControl/SpacingBoxControl'
@@ -111,7 +113,8 @@ export function StyleSectionsEditor({
   onPreview,
   onClearPreview,
 }: StyleSectionsEditorProps) {
-  const visibleStyleSections = getVisibleStyleSections(styleQuery, textElement)
+  const surface = useEditorStore((s) => s.editorSurface)
+  const visibleStyleSections = getVisibleStyleSections(styleQuery, textElement, surface)
 
   // Default open/closed state for every section, from the user preference.
   const sectionsExpanded = useEditorPreference('propertiesSectionsExpanded')
@@ -140,7 +143,7 @@ export function StyleSectionsEditor({
       ))}
       {/* Custom properties — generic editor for the long tail of CSS the curated
           sections don't claim. Hidden while a style search is active. */}
-      {!styleQuery.trim() && (
+      {!styleQuery.trim() && surface === 'site' && (
         <div data-style-section="custom">
           <CustomPropertiesSection
             key={sectionKey}
@@ -196,7 +199,7 @@ function StyleSectionGroup({
 }: StyleSectionGroupProps) {
   const [pending, setPending] = useState<keyof CSSPropertyBag>()
   const standing = STANDING_ROWS[section.id]
-  const extras = section.id === LAYOUT_SECTION_ID ? EXTRA_LAYOUT_PROPERTIES
+  const extras = section.id === LAYOUT_SECTION_ID ? EXTRA_LAYOUT_PROPERTIES.filter((prop) => section.properties.includes(prop))
     : standing ? section.properties.filter((prop) => !standing.includes(prop) && !BORDER_CONTROLS.has(prop)) : []
   const rows = standing ? [
     ...standing.filter((prop) => section.properties.includes(prop)),
@@ -369,10 +372,10 @@ function StyleSectionGroup({
 // Section filtering by search query
 // ---------------------------------------------------------------------------
 
-function getVisibleStyleSections(query: string, textElement: boolean): ReadonlyArray<ClassStyleSectionDefinition> {
+function getVisibleStyleSections(query: string, textElement: boolean, surface: EditorSurface): ReadonlyArray<ClassStyleSectionDefinition> {
   const normalizedQuery = query.trim().toLowerCase()
 
-  return orderedStyleSections(textElement).map((section) => ({
+  return orderedStyleSections(textElement, surface).map((section) => ({
     ...section,
     properties: section.properties.filter(
       (prop) =>

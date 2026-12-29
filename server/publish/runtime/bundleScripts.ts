@@ -1,5 +1,7 @@
-import { isAbsolute, relative, sep } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import * as esbuild from 'esbuild'
+import { Type } from '@sinclair/typebox'
+import { safeParseJson } from '@core/utils/jsonValidate'
 import type { Page, SiteDocument } from '@core/page-tree'
 import {
   analyzeRuntimeScriptImports,
@@ -18,6 +20,7 @@ import {
   clonePackageJson,
   DEFAULT_SITE_PACKAGE_JSON,
 } from '@core/site-dependencies/manifest'
+import { confineBuildToRoots, type BuildConfinement } from './buildConfinement'
 import type { RuntimeDependencyCache } from './dependencyCache'
 import { materializeSiteScriptWorkspace } from './virtualSiteWorkspace'
 
@@ -147,6 +150,7 @@ function buildClassicRuntimeFiles(
       fileId: script.file.id,
       src: publicPath,
       format: 'classic',
+      defer: script.config.defer,
       placement: script.config.placement,
       timing: script.config.timing,
       priority: script.config.priority,
@@ -278,6 +282,54 @@ async function validateClassicRuntimeScripts(
   return diagnostics
 }
 
+/**
+ * The inline source map esbuild appends as the last thing in a built file.
+ * Anchored to the end, so text inside the bundle that merely looks like a map
+ * comment (an author's string, say) is never taken for it.
+ */
+const TRAILING_INLINE_SOURCE_MAP =
+  /((?:\/\/|\/\*)# sourceMappingURL=data:application\/json;base64,)([A-Za-z0-9+/=]+)((?: \*\/)?\s*)$/
+
+const EmittedSourceMapSchema = Type.Object(
+  {
+    sources: Type.Array(Type.String()),
+    sourcesContent: Type.Optional(Type.Array(Type.Union([Type.String(), Type.Null()]))),
+  },
+  { additionalProperties: true },
+)
+
+/**
+ * The text of a canvas-built file with its inline source map limited to
+ * sources the build may read. The confinement plugin already stops esbuild
+ * following input source maps; this is the second check on the way out, so the
+ * map returned to the caller can only carry the site's own files and packages.
+ * A map that cannot be read is cut off.
+ */
+function confineInlineSourceMap(
+  text: string,
+  absoluteOutputPath: string,
+  isInsideRoots: BuildConfinement['isInsideRoots'],
+): string {
+  const match = TRAILING_INLINE_SOURCE_MAP.exec(text)
+  if (!match) return text
+  const [comment, opening, encoded, closing] = match
+  const withoutMap = text.slice(0, text.length - comment.length)
+
+  const parsed = safeParseJson(Buffer.from(encoded, 'base64').toString('utf8'), EmittedSourceMapSchema)
+  if (!parsed.ok) return withoutMap
+
+  const map = parsed.value
+  const outputDir = dirname(absoluteOutputPath)
+  const allowed = map.sources.map((source) => isInsideRoots(resolve(outputDir, source)))
+  if (allowed.every(Boolean)) return text
+
+  const confined = {
+    ...map,
+    sourcesContent: (map.sourcesContent ?? []).map((content, index) => (allowed[index] ? content : null)),
+  }
+  return `${withoutMap}${opening}${Buffer.from(JSON.stringify(confined)).toString('base64')}${closing}`
+}
+
 function selectedScriptByEntryPoint(
   selectedScripts: RuntimeScriptEntry[],
   entryPointByFileId: Map<string, string>,
@@ -362,6 +414,16 @@ export async function buildSiteRuntimeScripts(
       throw new Error(`runtime bundle timed out after ${bundleTimeoutMs}ms`)
     }
 
+    const nodeModulesDirs = [
+      ...(input.dependencyCache?.nodeModulesDir ? [input.dependencyCache.nodeModulesDir] : []),
+      ...(input.dependencyNodeModulesDir ? [input.dependencyNodeModulesDir] : []),
+    ]
+
+    // Site scripts are authored by editor users. The bundler may read the
+    // site's own script files and its locked packages, and nothing else on
+    // the server.
+    const confinement = confineBuildToRoots([workspace.rootDir, ...nodeModulesDirs])
+
     const buildPromise = esbuild.build({
       absWorkingDir: workspace.rootDir,
       assetNames: 'assets/[name]-[hash]',
@@ -376,16 +438,10 @@ export async function buildSiteRuntimeScripts(
       // unminified), so publish output is minified. Canvas builds stay
       // readable for the inline source maps below.
       minify: input.target === 'publish',
-      nodePaths: [
-        ...(
-          input.dependencyCache?.nodeModulesDir
-            ? [input.dependencyCache.nodeModulesDir]
-            : []
-        ),
-        ...(input.dependencyNodeModulesDir ? [input.dependencyNodeModulesDir] : []),
-      ],
+      nodePaths: nodeModulesDirs,
       outdir: outputRoot,
       platform: 'browser',
+      plugins: [confinement.plugin],
       // Inline source maps for canvas preview keep runtime errors mappable
       // back to user code without serving separate .map assets. Publish
       // output stays minimal — the published surface is read-only and we
@@ -393,6 +449,10 @@ export async function buildSiteRuntimeScripts(
       sourcemap: input.target === 'canvas' ? 'inline' : false,
       splitting: splitRuntimeChunks,
       target: ['es2020'],
+      // Stops esbuild reading a `tsconfig.json` from disk. A site script file
+      // can be named `tsconfig.json`, and its `extends` would otherwise be
+      // followed to any path without passing through the plugin above.
+      tsconfigRaw: '{}',
       write: false,
     })
     buildPromise.catch(() => {
@@ -422,11 +482,15 @@ export async function buildSiteRuntimeScripts(
 
     const files = build.outputFiles.map((file) => {
       const path = toPosixPath(relative(`${workspace.rootDir}/${outputRoot}`, file.path))
+      // Only the canvas target carries a source map.
+      const content = input.target === 'canvas'
+        ? confineInlineSourceMap(file.text, file.path, confinement.isInsideRoots)
+        : file.text
       return {
         path,
         publicPath: joinPublicPath(input.assetBasePath, path),
-        content: file.text,
-        bytes: file.contents,
+        content,
+        bytes: content === file.text ? file.contents : textEncoder.encode(content),
         contentType: contentTypeForPath(path),
       }
     })

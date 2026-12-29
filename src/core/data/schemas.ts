@@ -693,5 +693,7 @@ export const DataRowVersionSummarySchema = Type.Object({
   publishedAt: Type.String(),
   publishedByUserId: Type.Union([Type.String(), Type.Null()]),
   publishedByName: Type.Union([Type.String(), Type.Null()]),
+  /** False when the version's content is no longer stored, so Restore has nothing to bring back. */
+  restorable: Type.Boolean(),
 })
 export type DataRowVersionSummary = Static<typeof DataRowVersionSummarySchema>

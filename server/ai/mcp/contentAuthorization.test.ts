@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { createCapabilityTestHarness, type CapabilityTestHarness } from '../../../src/__tests__/helpers/capabilityHarness'
 import { createDataRow } from '../../repositories/data'
 import { authorizeMcpContentTool } from './contentAuthorization'
+import { contentWriteTools } from '../tools/content/writeTools'
 import { MAIN_SCOPE } from '../../branches/scope'
 import { MAIN_SCOPE } from '../../branches/scope'
 
@@ -109,5 +110,46 @@ describe('MCP content row authorization', () => {
       { documentId: foreignRow.id, status: 'published' },
       MAIN_SCOPE,
     )).resolves.toBeUndefined()
+  })
+  it('applies the table-family check to every relayed content tool', async () => {
+    const post = await createDataRow(harness.db, MAIN_SCOPE, {
+      id: 'system-post',
+      tableId: 'posts',
+      cells: { title: 'System post' },
+      slug: 'system-post',
+    }, foreignUserId)
+    const customOnly = ['content.create', 'content.edit.any', 'content.publish.any', 'data.custom.tables.read'] as const
+    const withSystem = [...customOnly, 'data.system.tables.read'] as const
+    const calls: Array<[tool: string, input: Record<string, unknown>]> = [
+      ['content_create_document', { tableId: 'posts' }],
+      ['content_set_active_collection', { tableId: 'posts' }],
+      ['content_set_active_document', { documentId: post.id }],
+      ['content_delete_document', { documentId: post.id }],
+      ['content_set_document_field', { documentId: post.id, fieldId: 'title', value: 'x' }],
+      ['content_set_document_fields', { documentId: post.id, fields: { title: 'x' } }],
+      ['content_set_document_author', { documentId: post.id, userId: ownerId }],
+      ['content_set_document_status', { documentId: post.id, status: 'published' }],
+    ]
+
+    // The relayed write tools in the registry and the cases above are the same set.
+    expect(contentWriteTools.filter((tool) => tool.execution === 'browser').map((tool) => tool.name).sort())
+      .toEqual(calls.map(([tool]) => tool).sort())
+
+    for (const [tool, input] of calls) {
+      await expect(authorizeMcpContentTool(harness.db, ownerId, customOnly, tool, input, MAIN_SCOPE))
+        .rejects.toThrow('not found')
+      await authorizeMcpContentTool(harness.db, ownerId, withSystem, tool, input, MAIN_SCOPE)
+    }
+  })
+
+  it('refuses a relayed tool it has no rule for', async () => {
+    await expect(authorizeMcpContentTool(
+      harness.db,
+      ownerId,
+      ['content.manage', 'data.system.tables.read', 'data.custom.tables.read'],
+      'content_some_future_tool',
+      { documentId: 'anything' },
+      MAIN_SCOPE,
+    )).rejects.toThrow('no relay authorization rule')
   })
 })

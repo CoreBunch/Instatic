@@ -26,9 +26,9 @@ function mod(id: string, category: string, name = id): RegistryModuleForInserter
   return { id, category, name, description: `${name} description` }
 }
 
-const PAGE_CTX: ModuleInsertionContext = { isVCMode: false, activeVcId: null, isTemplate: false, hasOutlet: false }
-const TEMPLATE_CTX: ModuleInsertionContext = { isVCMode: false, activeVcId: null, isTemplate: true, hasOutlet: false }
-const VC_CTX: ModuleInsertionContext = { isVCMode: true, activeVcId: 'vc-1', isTemplate: false, hasOutlet: false }
+const PAGE_CTX: ModuleInsertionContext = { surface: 'site', isVCMode: false, activeVcId: null, isTemplate: false, hasOutlet: false }
+const TEMPLATE_CTX: ModuleInsertionContext = { surface: 'site', isVCMode: false, activeVcId: null, isTemplate: true, hasOutlet: false }
+const VC_CTX: ModuleInsertionContext = { surface: 'site', isVCMode: true, activeVcId: 'vc-1', isTemplate: false, hasOutlet: false }
 
 beforeEach(() => {
   localStorage.clear()

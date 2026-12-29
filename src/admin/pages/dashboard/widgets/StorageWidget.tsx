@@ -25,7 +25,7 @@ import { StackedBar, StatValue } from '@ui/components/charts'
 import type { DashboardWidgetRendererProps } from '@core/dashboard'
 import { Widget } from '@ui/components/Widget'
 import { useStorageStats } from '../hooks/useDashboardStats'
-import styles from './widgets.module.css'
+import { WidgetLoadError, WidgetRetry } from './WidgetLoadError'
 
 /**
  * Human-readable byte formatter — drops decimals for B/KB/MB and keeps
@@ -45,7 +45,7 @@ function dialectLabel(dialect: 'sqlite' | 'postgres'): string {
 }
 
 export function StorageWidget({ span, editing }: DashboardWidgetRendererProps) {
-  const { data: stats, loading, error } = useStorageStats()
+  const { data: stats, loading, error, refresh } = useStorageStats()
   return (
     <Widget
       widgetId="storage"
@@ -55,8 +55,9 @@ export function StorageWidget({ span, editing }: DashboardWidgetRendererProps) {
       span={span}
       editing={editing}
       loading={loading}
+      action={<WidgetRetry error={error} editing={editing} onRetry={refresh} />}
     >
-      {error && <p className={styles.feedTime} role="status">{error}</p>}
+      <WidgetLoadError message={error} />
       {stats && (
         <>
           <StatValue

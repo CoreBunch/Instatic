@@ -37,6 +37,9 @@ import type { EditorStore } from '@site/store/types'
 // the EditorStore.
 // ---------------------------------------------------------------------------
 
+/** What the canvas edits: a page of the site, or an email. */
+export type EditorSurface = 'site' | 'email'
+
 export type ColorVariantOptions = { enabled: boolean; count: number }
 
 export interface CreateFrameworkColorTokenInput {
@@ -106,10 +109,16 @@ type UpdateFontTokenPatch = Partial<{
 
 export interface SiteSlice {
   site: SiteDocument | null
+  /**
+   * What `site` holds. `'email'` means the email builder put an email there,
+   * shaped as a one-page site so the canvas and panels work on it: nothing may
+   * save it, connect it to the relay or show it as this installation's site.
+   */
+  editorSurface: EditorSurface
 
   // SiteDocument lifecycle
   createSite: (name: string) => SiteDocument
-  loadSite: (site: SiteDocument) => void
+  loadSite: (site: SiteDocument, surface?: EditorSurface) => void
   clearSite: () => void
   updateSiteName: (name: string) => void
 
@@ -348,6 +357,18 @@ export interface SiteSlice {
    * mutation; `false` for explicit no-ops.
    */
   mutateAllPagesAndSite(fn: (site: SiteDocument, helpers: SiteImportTransaction) => SiteMutationResult): boolean
+
+  // ─── Plugin transactions ──────────────────────────────────────────────────
+  /**
+   * Run `mutate` against a draft of the whole editor store as ONE step — the
+   * store end of a plugin's `api.editor.store.transaction`. Site changes take
+   * the collab write path every editor action takes (synced to collaborators,
+   * persisted by the relay) and undo as a single step however many edits the
+   * recipe makes; editor-state changes apply live and are not undoable. With
+   * no site loaded there is no document to sync: editor state just updates.
+   * Returns false when nothing changed or the collab write path refused it.
+   */
+  transaction(mutate: (draft: Draft<EditorStore>) => void): boolean
 
   // ─── Undo / Redo ──────────────────────────────────────────────────────────
   // History lives in per-doc Y.UndoManagers inside the collab binding

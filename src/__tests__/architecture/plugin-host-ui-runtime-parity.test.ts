@@ -1,5 +1,5 @@
 /**
- * Architecture gate: @instatic/host-ui runtime parity.
+ * Architecture gate: @instatic-cms/plugin-sdk/host-ui runtime parity.
  *
  * Enforces that the three surfaces which constitute the plugin UI contract
  * are always in sync:

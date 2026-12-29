@@ -5,7 +5,8 @@
  *   GET    /admin/api/cms/data/rows/:id                 — read a single row
  *   PATCH  /admin/api/cms/data/rows/:id                 — save the draft cells
  *   DELETE /admin/api/cms/data/rows/:id                 — soft delete
- *   POST   /admin/api/cms/data/rows/:id/publish         — publish
+ *   POST   /admin/api/cms/data/rows/:id/publish         — publish (optional { publishedAt })
+ *   PATCH  /admin/api/cms/data/rows/:id/published-at    — set the publish date, backdating allowed
  *   PATCH  /admin/api/cms/data/rows/:id/status          — flip between draft/unpublished
  *   PATCH  /admin/api/cms/data/rows/:id/author          — reassign the author
  *   PATCH  /admin/api/cms/data/rows/:id/table           — move row to a new table
@@ -14,6 +15,7 @@
  * `runRouteTable` dispatcher (`../routeTable.ts`); one handler below per
  * `(method, pattern)` owns its own body-parsing and audit emission.
  */
+import { handleRowAttachments } from './attachments'
 import type { DbClient } from '../../../db/client'
 import type { AuthUser } from '../../../repositories/users'
 import type { DataRow } from '@core/data/schemas'
@@ -37,10 +39,12 @@ import {
   getDataRowVersion,
   listDataRowVersions,
 } from '../../../repositories/data'
-import { publishDataRow, retractDataRowArtefacts } from '../../../publish/publishRow'
+import { PublishDateStateError } from '../../../repositories/data/publish'
+import { publishDataRow, retractDataRowArtefacts, setDataRowPublishDate } from '../../../publish/publishRow'
 import { runPublishFlush } from '../../../publish/publishFlush'
 import { findUserById } from '../../../repositories/users'
-import { slugForTable } from '@core/data/cells'
+import { rowSlugError, settleRowSlug } from '@core/data/cells'
+import { replacePageCells } from '@core/data/pageFromRow'
 import { userHasCapability } from '../../../auth/authz'
 import { keepPageStructuralCells } from '../../../writePolicy/pageStructuralCells'
 import { badRequest, jsonResponse, readValidatedBody } from '../../../http'
@@ -49,7 +53,11 @@ import type { CmsHandlerOptions } from '../shared'
 import { CMS_API_PREFIX, requestAuditContext } from '../shared'
 import { runRouteTable, type Route, type RouteParams } from '../routeTable'
 import {
+  PAGE_PUBLISH_DATE_ERROR,
+  parsePublishDate,
   RowAuthorBodySchema,
+  RowPublishBodySchema,
+  RowPublishedAtBodySchema,
   RowScheduleBodySchema,
   RowStatusBodySchema,
   RowTableBodySchema,
@@ -66,6 +74,7 @@ import {
   canEditDataRow,
   canPublishDataRow,
   canReadDataRow,
+  loadReadableTable,
   resolveRowAccess,
   type RowCheck,
 } from '../../../auth/dataAccess'
@@ -101,6 +110,7 @@ type DataRowAuditAction =
   | 'data.row.status'
   | 'data.row.move'
   | 'data.row.publish'
+  | 'data.row.publishedAt'
   | 'data.row.schedule'
   | 'data.row.schedule.cancel'
   | 'data.author.assign'
@@ -211,8 +221,17 @@ async function handleRowItemPatch(
     actor: { kind: 'user', userId: user.id },
   })
   // Checked again after the filters: a plugin filter is not a way around the rule either.
-  const cells = keepPageStructuralCells(currentRow, filtered, userHasCapability(user, 'site.structure.edit'))
-  const slug = slugForTable(table, cells)
+  // The slug is normalised once and stored as that one value in both the
+  // `slug` column and the `slug` cell, so the row the admin shows is the row
+  // the router serves.
+  const { cells, slug } = settleRowSlug(
+    table,
+    keepPageStructuralCells(currentRow, filtered, userHasCapability(user, 'site.structure.edit')),
+  )
+  // A save may not move a page to an address a page cannot have. A page
+  // created through the rows endpoint has no slug yet and stays editable.
+  const slugError = slug === currentRow.slug ? null : rowSlugError(table, slug)
+  if (slugError) return badRequest(slugError)
 
   const row = await saveDataRowDraft(db, scope, rowId, { cells, slug }, user.id)
   if (!row) return rowNotFound()
@@ -276,12 +295,69 @@ async function handleRowPublish(
   const currentRow = await loadRowForAccess(db, scope, rowId, user, canPublishDataRow)
   if (currentRow instanceof Response) return currentRow
 
-  const result = await publishDataRow(db, rowId, user.id, options.uploadsDir)
+  // The body is optional: a bare POST publishes with the entry's own date.
+  let publishedAt: string | undefined
+  if (req.body) {
+    const body = await readValidatedBody(req, RowPublishBodySchema)
+    if (!body) return badRequest('Body must be { publishedAt?: ISO datetime }')
+    if (body.publishedAt !== undefined) {
+      if (currentRow.tableId === 'pages') return badRequest(PAGE_PUBLISH_DATE_ERROR)
+      const parsed = parsePublishDate(body.publishedAt)
+      if (!parsed.ok) return badRequest(parsed.error)
+      publishedAt = parsed.iso
+    }
+  }
+
+  const result = await publishDataRow(db, rowId, user.id, options.uploadsDir, publishedAt)
   await emitContentEntryUpdated(db, scope, rowId, ['status'], { kind: 'user', userId: user.id })
   await recordRowAuditEvent(db, user, req, 'data.row.publish', result.row, {
     versionNumber: result.version.versionNumber,
+    ...(publishedAt ? { publishedAt } : {}),
   })
   return jsonResponse(result)
+}
+
+// Same RBAC as publishing: the publish date is part of what goes live.
+async function handleRowPublishedAt(
+  req: Request,
+  db: DbClient,
+  params: RouteParams,
+  scope: BranchScope,
+  options: CmsHandlerOptions,
+): Promise<Response> {
+  const rowId = params.id
+  const user = await requireDataPublisher(req, db)
+  if (user instanceof Response) return user
+  const offMain = branchOnlyResponse(scope)
+  if (offMain) return offMain
+
+  const currentRow = await loadRowForAccess(db, scope, rowId, user, canPublishDataRow)
+  if (currentRow instanceof Response) return currentRow
+  if (currentRow.tableId === 'pages') return badRequest(PAGE_PUBLISH_DATE_ERROR)
+
+  const body = await readValidatedBody(req, RowPublishedAtBodySchema)
+  if (!body) return badRequest('Body must be { at: ISO datetime | null }')
+  let publishedAt: string | null = null
+  if (body.at !== null) {
+    const parsed = parsePublishDate(body.at)
+    if (!parsed.ok) return badRequest(parsed.error)
+    publishedAt = parsed.iso
+  }
+
+  let row: DataRow | null
+  try {
+    row = await setDataRowPublishDate(db, rowId, publishedAt, user.id, options.uploadsDir)
+  } catch (err) {
+    if (err instanceof PublishDateStateError) return badRequest(err.message)
+    throw err
+  }
+  if (!row) return rowNotFound()
+  await emitContentEntryUpdated(db, scope, rowId, ['publishedAt'], { kind: 'user', userId: user.id })
+  await recordRowAuditEvent(db, user, req, 'data.row.publishedAt', row, {
+    publishedAt,
+    previousPublishedAt: currentRow.publishedAt,
+  })
+  return jsonResponse({ row })
 }
 
 // Same RBAC as the publish endpoint — scheduling a publish is conceptually
@@ -447,6 +523,12 @@ async function handleRowTable(
   const currentRow = await loadRowForAccess(db, scope, rowId, user, canEditDataRow)
   if (currentRow instanceof Response) return currentRow
 
+  // The destination is a table the mover writes a row into, so it rides the
+  // same table-family boundary as the source row: without it a mover could
+  // place a row (published state included) in a table it cannot open.
+  const toTable = await loadReadableTable(db, scope, body.tableId, user)
+  if (!toTable) return jsonResponse({ error: 'Table not found' }, { status: 404 })
+
   const fromTable = await getDataTable(db, scope, currentRow.tableId)
   const result = await updateDataRowTable(db, scope, rowId, body.tableId, user.id)
   if (result.ok) {
@@ -508,7 +590,7 @@ async function handleRowVersionsList(
   if (user instanceof Response) return user
   const row = await loadRowForAccess(db, scope, params.id, user, canReadDataRow)
   if (row instanceof Response) return row
-  return jsonResponse({ versions: await listDataRowVersions(db, row.id) })
+  return jsonResponse({ versions: await listDataRowVersions(db, row.id, row.tableId) })
 }
 
 /**
@@ -527,15 +609,23 @@ async function handleRowVersionRestore(
   if (user instanceof Response) return user
   const current = await loadRowForAccess(db, scope, params.id, user, canEditDataRow)
   if (current instanceof Response) return current
-  const version = await getDataRowVersion(db, current.id, params.versionId)
+  const version = await getDataRowVersion(db, current.id, current.tableId, params.versionId)
   if (!version) return jsonResponse({ error: 'Version not found' }, { status: 404 })
+  if (!version.cells) {
+    return jsonResponse(
+      { error: `Version ${version.versionNumber} can no longer be restored: its content is no longer stored` },
+      { status: 409 },
+    )
+  }
   const table = await getDataTable(db, scope, current.tableId)
   if (!table) return rowNotFound()
 
   // The restored cells go through the same pipeline as a draft save: the
   // `content.entry.cells` filter, then the slug derived from the cells —
   // the version's stored slug may since have been taken by another row.
-  const restored = await applyContentEntryCellsFilter(version.cells, {
+  // A page version holds what the Page owns; custom fields stay as they are now.
+  const versionCells = current.tableId === 'pages' ? replacePageCells(current.cells, version.cells) : version.cells
+  const restored = await applyContentEntryCellsFilter(versionCells, {
     scope,
     table,
     entryId: current.id,
@@ -543,8 +633,9 @@ async function handleRowVersionRestore(
   })
   // Restoring brings back a page's content, never who may open it or its
   // head settings: both stay as they are now, whatever the old version carried.
-  const cells = keepPageStructuralCells(current, restored)
-  const slug = slugForTable(table, cells)
+  const { cells, slug } = settleRowSlug(table, keepPageStructuralCells(current, restored))
+  const slugError = slug === current.slug ? null : rowSlugError(table, slug)
+  if (slugError) return badRequest(slugError)
   if (slug) {
     const holder = await getDataRowBySlug(db, scope, table.id, slug)
     if (holder && holder.id !== current.id) {
@@ -578,8 +669,10 @@ async function handleRowVersionRestore(
 const ROW_ITEM = `${CMS_API_PREFIX}/data/rows/(?<id>[^/]+)`
 
 export const DATA_ROW_ROUTES: readonly Route<[BranchScope, CmsHandlerOptions]>[] = [
+  { method: 'GET', pattern: new RegExp(`^${ROW_ITEM}/attachments(?:/(?<attachmentId>[^/]+))?$`), handler: handleRowAttachments },
   { method: 'GET', pattern: `${CMS_API_PREFIX}/data/authors`, handler: handleListAuthors },
   { method: 'POST', pattern: new RegExp(`^${ROW_ITEM}/publish$`), handler: handleRowPublish },
+  { method: 'PATCH', pattern: new RegExp(`^${ROW_ITEM}/published-at$`), handler: handleRowPublishedAt },
   { method: 'POST', pattern: new RegExp(`^${ROW_ITEM}/schedule$`), handler: handleRowSchedulePost },
   { method: 'DELETE', pattern: new RegExp(`^${ROW_ITEM}/schedule$`), handler: handleRowScheduleDelete },
   { method: 'PATCH', pattern: new RegExp(`^${ROW_ITEM}/status$`), handler: handleRowStatus },

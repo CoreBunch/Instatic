@@ -20,6 +20,7 @@
 import type { DbClient } from '../../db/client'
 import { requireCapability } from '../../auth/authz'
 import { listDataRows } from '../../repositories/data/rows'
+import { rowVisibilityFor } from '../../auth/dataAccess'
 import { listDataTables } from '../../repositories/data/tables'
 import { jsonResponse, readValidatedBody } from '../../http'
 import { parseValue } from '@core/utils/typeboxHelpers'
@@ -31,6 +32,7 @@ import {
 } from '@core/data/bundleSchema'
 import type { DataRow, DataTable } from '@core/data/schemas'
 import { CMS_API_PREFIX } from './shared'
+import { authorizeImportedTables } from './import'
 import type { BranchScope } from '../../branches/scope'
 
 export async function handleImportPreviewRoute(
@@ -50,6 +52,11 @@ export async function handleImportPreviewRoute(
     return jsonResponse({ error: 'Invalid bundle: body does not conform to SiteBundleSchema' }, { status: 400 })
   }
 
+  // The preview compares the bundle with local rows, so it asks for the same
+  // table families the import itself would.
+  const tablesDenied = await authorizeImportedTables(db, scope, user, bundle, 'preview')
+  if (tablesDenied) return tablesDenied
+
   // Fetch current local tables to know which ones exist
   const localTables = await listDataTables(db, scope)
   const localTableIds = new Set(localTables.map((t) => t.id))
@@ -67,7 +74,8 @@ export async function handleImportPreviewRoute(
       // Local rows for this table (0 if the table doesn't exist locally yet)
       let localRows: DataRow[]
       if (localTableIds.has(table.id)) {
-        localRows = await listDataRows(db, scope, table.id)
+        // An importer held to its own rows is not told about anyone else's.
+        localRows = await listDataRows(db, scope, table.id, rowVisibilityFor(user))
       } else {
         localRows = []
       }

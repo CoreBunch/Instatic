@@ -141,3 +141,64 @@ describe('deleteNodes — batch ordering and routing', () => {
     expect(tree.nodes['vc-root'].children).toEqual([])
   })
 })
+
+describe('locked layers survive every delete path (#566)', () => {
+  // The Layers panel already refuses to delete a locked row. The canvas
+  // toolbar trash, the canvas Delete key, cut, Spotlight and the agent all go
+  // through these store actions, so the lock has to hold here.
+  function lockedAndFree() {
+    const site = useEditorStore.getState().createSite('Lock')
+    const rootId = site.pages[0].rootNodeId
+    const locked = useEditorStore.getState().insertNode('base.text', { text: 'locked' }, rootId)!
+    const free = useEditorStore.getState().insertNode('base.text', { text: 'free' }, rootId)!
+    useEditorStore.getState().toggleNodeLocked(locked)
+    expect(useEditorStore.getState().site!.pages[0].nodes[locked].locked).toBe(true)
+    return { locked, free }
+  }
+  const nodes = () => useEditorStore.getState().site!.pages[0].nodes
+
+  it('deleteNode leaves a locked node in place', () => {
+    const { locked } = lockedAndFree()
+    useEditorStore.getState().deleteNode(locked)
+    expect(nodes()[locked]).toBeDefined()
+  })
+
+  it('deleteNodes skips locked ids and still deletes the rest', () => {
+    const { locked, free } = lockedAndFree()
+    useEditorStore.getState().deleteNodes([locked, free])
+    expect(nodes()[locked]).toBeDefined()
+    expect(nodes()[free]).toBeUndefined()
+  })
+
+  it('cutNode refuses a locked node and leaves the clipboard alone', () => {
+    const { locked } = lockedAndFree()
+    expect(useEditorStore.getState().cutNode(locked)).toBe(false)
+    expect(nodes()[locked]).toBeDefined()
+    expect(useEditorStore.getState().clipboardEntry).toBeNull()
+  })
+
+  it('cutNodes cuts only the unlocked ids', () => {
+    const { locked, free } = lockedAndFree()
+    expect(useEditorStore.getState().cutNodes([locked, free])).toBe(true)
+    expect(nodes()[locked]).toBeDefined()
+    expect(nodes()[free]).toBeUndefined()
+    expect(useEditorStore.getState().clipboardEntry?.rootNodeIds).toEqual([free])
+  })
+
+  it('cutNodes with only locked ids does nothing', () => {
+    const { locked } = lockedAndFree()
+    expect(useEditorStore.getState().cutNodes([locked])).toBe(false)
+    expect(nodes()[locked]).toBeDefined()
+  })
+
+  it('deleting an unlocked parent still removes its locked children', () => {
+    const site = useEditorStore.getState().createSite('Lock')
+    const rootId = site.pages[0].rootNodeId
+    const parent = useEditorStore.getState().insertNode('base.container', {}, rootId)!
+    const child = useEditorStore.getState().insertNode('base.text', { text: 'x' }, parent)!
+    useEditorStore.getState().toggleNodeLocked(child)
+    useEditorStore.getState().deleteNode(parent)
+    expect(nodes()[parent]).toBeUndefined()
+    expect(nodes()[child]).toBeUndefined()
+  })
+})

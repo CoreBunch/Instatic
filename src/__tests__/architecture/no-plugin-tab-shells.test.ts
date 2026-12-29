@@ -2,7 +2,7 @@
  * Architecture Source-Scan — Tab-Shell Regression Gate
  *
  * Host admin/editor code must use the Tabs compound component from
- * @instatic/host-ui (src/ui/components/Tabs/) for any tab UI. Rolling a
+ * @instatic-cms/plugin-sdk/host-ui (src/ui/components/Tabs/) for any tab UI. Rolling a
  * custom `role="tablist"` div is banned outside the primitive itself and a
  * small set of pre-existing §T-allowlisted files.
  *
@@ -26,7 +26,7 @@
  *         the §T.3 icon-only segmented-pill pattern.
  *
  * Any new file outside the allowlist that introduces role="tablist" fails this
- * test. Fix: use <Tabs> / <TabList> from @instatic/host-ui instead of a
+ * test. Fix: use <Tabs> / <TabList> from @instatic-cms/plugin-sdk/host-ui instead of a
  * hand-rolled tablist.
  *
  * @see src/ui/components/Tabs/Tabs.tsx — the compound component to use
@@ -170,7 +170,7 @@ describe('No-plugin-tab-shells — role="tablist" must come from the Tabs primit
 
     throw new Error(
       `[no-plugin-tab-shells] ${violations.length} file(s) contain role="tablist" outside the allowlist.\n` +
-        `Use <Tabs> / <TabList> from @instatic/host-ui instead of a hand-rolled tablist.\n\n` +
+        `Use <Tabs> / <TabList> from @instatic-cms/plugin-sdk/host-ui instead of a hand-rolled tablist.\n\n` +
         `Violations:\n` +
         lines.join('\n') +
         `\n\n§T-allowlisted files (role="tablist" is acceptable there):\n` +

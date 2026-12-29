@@ -8,7 +8,7 @@
  * the plan says changed, and no runtime scripts are bundled — the frame
  * is sandboxed without scripts, so bundling would be wasted work.
  */
-import { REVIEW_VIEWPORT } from '@core/branches'
+import type { DataPrincipal } from '../auth/dataAccess'
 import '../../src/modules/base'
 import '@core/loops/sources'
 import type { Page, SiteDocument } from '@core/page-tree'
@@ -20,7 +20,7 @@ import type { DbClient } from '../db/client'
 import { MAIN_SCOPE, type BranchScope } from '../branches/scope'
 import { getDraftSiteDocument } from '../repositories/publish'
 import { resolveViewportUnitsInHtml } from '@core/utils/viewportUnits'
-import { prefetchLoopData } from './loopPrefetch'
+import { draftLoopRowsFor, prefetchLoopData } from './loopPrefetch'
 import { prefetchMediaAssets } from './mediaPrefetch'
 
 export type ReviewRenderSide = 'main' | 'branch'
@@ -34,7 +34,8 @@ export async function renderBranchReviewPage(
   branchId: string,
   side: ReviewRenderSide,
   rowId: string,
-  viewport: { width: number; height: number } = REVIEW_VIEWPORT,
+  viewport: { width: number; height: number },
+  reader: DataPrincipal,
 ): Promise<string | null> {
   const scope: BranchScope = side === 'main' ? MAIN_SCOPE : { branchId }
   const site = await getDraftSiteDocument(db, scope)
@@ -42,7 +43,7 @@ export async function renderBranchReviewPage(
   const page = site.pages.find((candidate) => candidate.id === rowId)
   if (!page) return null
 
-  return renderReviewDocument(db, scope, site, page, composeReviewPage(site, page).composed, viewport)
+  return renderReviewDocument(db, scope, site, page, composeReviewPage(site, page).composed, viewport, reader)
 }
 
 export function composeReviewPage(site: SiteDocument, page: Page) {
@@ -53,6 +54,8 @@ export function composeReviewPage(site: SiteDocument, page: Page) {
 export async function renderReviewDocument(
   db: DbClient, scope: BranchScope, site: SiteDocument, page: Page, merged: Page,
   viewport: { width: number; height: number },
+  /** Who the render is for; decides which rows its loops are fed. */
+  reader: DataPrincipal,
 ) {
   const url = new URL(`http://localhost/${page.slug}`)
   const templateContext = { entryStack: [], page: buildPageFrame(page), route: buildRouteFrame(url.toString()) }
@@ -61,9 +64,8 @@ export async function renderReviewDocument(
   // branch's draft, and main's published versions are what visitors see,
   // not what the merge would write over.
   const loopData = await prefetchLoopData(merged, site, db, url, {
-    branchId: scope.branchId,
     requestFor: (source) => sourceRequestFor(source, requestScope),
-    drafts: true,
+    ...(await draftLoopRowsFor(db, scope, reader, true)),
   })
   const mediaAssets = await prefetchMediaAssets(merged, site, registry, db, { templateContext, loopData })
   const rendered = publishPage(merged, site, registry, {

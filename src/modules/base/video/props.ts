@@ -1,4 +1,5 @@
 import { Type, type Static } from '@core/utils/typeboxHelpers'
+import { HtmlAttributesPropSchemaOptions } from '@modules/base/shared/htmlAttributes'
 
 export const VideoPropsSchema = Type.Object({
   videoUrl: Type.String({ default: '' }),
@@ -16,6 +17,7 @@ export const VideoPropsSchema = Type.Object({
   title: Type.String({ default: 'YouTube video' }),
   /** When true, appends rel=0 to the YouTube embed URL to suppress related videos. */
   noRelatedVideos: Type.Boolean({ default: false }),
+  htmlAttributes: Type.Record(Type.String(), Type.String(), HtmlAttributesPropSchemaOptions),
 })
 
 export type VideoStoredProps = Static<typeof VideoPropsSchema>

@@ -202,6 +202,46 @@ export async function getDataRowMany(
 }
 
 /**
+ * Which table family each of these row ids currently sits in and who owns it,
+ * soft-deleted rows and soft-deleted tables included. An import upsert
+ * conflicts on the row id whatever the row's state, so the import access
+ * check asks with the same reach. Ids with no row are absent from the result.
+ */
+export async function listDataRowTableFamilies(
+  db: DbClient,
+  scope: BranchScope,
+  rowIds: ReadonlyArray<string>,
+): Promise<Array<{ id: string; system: boolean; authorUserId: string | null; createdByUserId: string | null }>> {
+  const found: Array<{ id: string; system: boolean; authorUserId: string | null; createdByUserId: string | null }> = []
+  const CHUNK = 500
+  for (let start = 0; start < rowIds.length; start += CHUNK) {
+    const chunk = rowIds.slice(start, start + CHUNK)
+    const placeholders = chunk.map((_, i) => placeholder(db.dialect, i + 1)).join(', ')
+    const { rows } = await db.unsafe<{
+      id: string
+      system: boolean | number
+      author_user_id: string | null
+      created_by_user_id: string | null
+    }>(
+      `select data_rows.logical_id as id, data_tables.system as system,
+              data_rows.author_user_id as author_user_id, data_rows.created_by_user_id as created_by_user_id
+       from data_rows join data_tables on data_tables.id = data_rows.table_id
+       where data_rows.id in (${placeholders})`,
+      chunk.map((rowId) => physicalId(scope.branchId, rowId)),
+    )
+    for (const row of rows) {
+      found.push({
+        id: row.id,
+        system: Boolean(row.system),
+        authorUserId: row.author_user_id,
+        createdByUserId: row.created_by_user_id,
+      })
+    }
+  }
+  return found
+}
+
+/**
  * Read a non-deleted row in a table by its denormalized slug. Plain ANSI
  * SQL — the `data_rows_table_slug_active_idx` index covers this query
  * (the `where slug <> ''` partial guard does not exclude the lookup here

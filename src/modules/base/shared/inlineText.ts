@@ -28,14 +28,26 @@ export function rawTextToBreakHtml(rawText: string): string {
   return escapeHtml(rawText).replace(/\n/g, '<br>')
 }
 
+const TEXT_NODE = 3
+
 /**
- * Read the edited text back out of a `contentEditable` element. `innerText`
- * resolves `<br>` and block boundaries to `\n` and applies the element's own
- * `white-space` rules — so what we store matches exactly what the element
- * shows. (`textContent` would drop `<br>` breaks entirely.)
+ * Read the edited text back out of a `contentEditable` element: the text
+ * nodes as they are stored in the DOM, with each `<br>` as `\n`.
+ *
+ * This walks the DOM instead of reading `innerText`, because `innerText`
+ * returns the text as RENDERED: under `text-transform: uppercase` it hands
+ * back upper-case characters, and storing those would overwrite what the
+ * author typed with what a style made it look like. (`textContent` is not an
+ * option either: it drops `<br>` breaks entirely.)
  */
-export function readInlineEditableText(el: HTMLElement): string {
-  return el.innerText
+export function readInlineEditableText(el: Node): string {
+  let text = ''
+  for (const child of Array.from(el.childNodes)) {
+    if (child.nodeType === TEXT_NODE) text += (child as Text).data
+    else if (child.nodeName === 'BR') text += '\n'
+    else text += readInlineEditableText(child)
+  }
+  return text
 }
 
 /**

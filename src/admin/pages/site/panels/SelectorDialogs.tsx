@@ -4,7 +4,6 @@ import { Button } from '@ui/components/Button'
 import { Dialog } from '@ui/components/Dialog'
 import { Input } from '@ui/components/Input'
 import dialogStyles from '../../../shared/dialogs/SiteCreateDialog/SiteCreateDialog.module.css'
-import styles from './SelectorDialogs.module.css'
 import { getErrorMessage } from '@core/utils/errorMessage'
 
 type SelectorDialogMode = 'auto' | 'class' | 'ambient'
@@ -142,8 +141,8 @@ export function DeleteSelectorDialog({
         </>
       }
     >
-      <p className={styles.dialogCopy}>
-        Delete <span className={styles.dialogStrong}>{selectorLabel}</span>?
+      <p>
+        Delete <strong>{selectorLabel}</strong>?
         {usage !== null && ` This selector is ${usage.toLowerCase()}.`}
       </p>
     </Dialog>

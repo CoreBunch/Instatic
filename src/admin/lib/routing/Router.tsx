@@ -40,6 +40,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react'
+import { askBeforeLeaving } from './leaveGuard'
 import {
   LOCATION_CHANGE_EVENT,
   RouteContext,
@@ -110,14 +111,19 @@ export function Router({ children }: { children: ReactNode }) {
     // The history update itself stays synchronous; only the
     // `useSyncExternalStore` re-read (triggered by the event) runs
     // inside the transition.
-    if (replace) {
-      window.history.replaceState(null, '', to)
-    } else {
-      window.history.pushState(null, '', to)
+    const go = () => {
+      if (replace) {
+        window.history.replaceState(null, '', to)
+      } else {
+        window.history.pushState(null, '', to)
+      }
+      startTransition(() => {
+        window.dispatchEvent(new Event(LOCATION_CHANGE_EVENT))
+      })
     }
-    startTransition(() => {
-      window.dispatchEvent(new Event(LOCATION_CHANGE_EVENT))
-    })
+    // A form with unsaved changes gets its say before another page takes over.
+    if (new URL(to, window.location.href).pathname === window.location.pathname) go()
+    else askBeforeLeaving(go)
   }
 
   const value: RouterContextValue = { location, navigate }

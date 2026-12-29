@@ -39,12 +39,15 @@ import { handleDraftPage } from '../../serviceAccounts/draftPage'
 import { handleBranchesRoutes } from './branches'
 import { handleSetupRoutes } from './setup'
 import { handleAuthRoutes } from './auth'
+import { handlePasswordResetRoutes } from './passwordReset'
+import { handleUserInvitationAcceptRoutes } from './userInvitationAccept'
 import { handleMeRoutes } from './me'
 import { handleUserPreferencesRoutes } from './userPreferences'
 import { handleUsersRoutes } from './users'
 import { handleRolesRoutes } from './roles'
 import { handleAuditRoutes } from './audit'
 import { handleMailRoutes } from './mail'
+import { handleMailCampaignRoutes } from './mailCampaigns'
 import { handleMembersRoutes } from './members'
 import { handleSiteRoutes } from './site'
 import { handleSiteDocumentRoutes } from './siteDocument'
@@ -110,6 +113,8 @@ async function dispatchCms(req: Request, db: DbClient, options: CmsHandlerOption
     (await handleSetupRoutes(req, db))
     ?? (await handleMeRoutes(req, db, options))
     ?? (await handleAuthRoutes(req, db))
+    ?? (await handlePasswordResetRoutes(req, db))
+    ?? (await handleUserInvitationAcceptRoutes(req, db))
     // User preferences sit next to /me/* because they share the same
     // self-targeted "anything an authenticated user can do to their own
     // account" surface. Routes mount under `/admin/api/cms/me/preferences/`.
@@ -119,6 +124,7 @@ async function dispatchCms(req: Request, db: DbClient, options: CmsHandlerOption
     ?? (await handleAuditRoutes(req, db))
     // Outgoing mail is installation-wide, not branched.
     ?? (await handleMailRoutes(req, db))
+    ?? (await handleMailCampaignRoutes(req, db))
     // Site members belong to the live site, not to a branch.
     ?? (await handleMembersRoutes(req, db))
   if (accountResponse) return accountResponse

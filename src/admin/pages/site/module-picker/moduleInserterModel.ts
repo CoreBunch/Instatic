@@ -1,5 +1,7 @@
 import type { AnyModuleDefinition } from '@core/module-engine'
+import type { EditorSurface } from '@site/store/slices/site/types'
 import type { SavedLayout } from '@core/layouts'
+import { isMailModuleId } from '@core/mail'
 import {
   DEFAULT_MODULE_INSERTER_PREFERENCE,
   type ModuleInserterItemRef,
@@ -99,6 +101,8 @@ export function moduleAccentForCategory(category: string): ModuleInserterAccent 
  * (hidden / disabled-with-reason / insertable).
  */
 export interface ModuleInsertionContext {
+  /** An email offers the modules an inbox can show. */
+  surface: EditorSurface
   /** The active document is a Visual Component definition tree. */
   isVCMode: boolean
   /** The open VC's id in VC mode; null in page mode. Feeds cycle checks. */
@@ -117,6 +121,7 @@ type ModuleAvailability =
 /**
  * Editor insertion rules for a registry module in the given context.
  *
+ * - An email holds only what an inbox can show → the rest is hidden.
  * - Auto-materialized internals (`base.body`, VC refs, slot instances) are
  *   never user-insertable → hidden.
  * - `base.slot-outlet` only means something inside a VC definition → hidden
@@ -131,6 +136,7 @@ export function moduleAvailability(
   context: ModuleInsertionContext,
 ): ModuleAvailability {
   if (HIDDEN_MODULE_IDS.has(mod.id)) return { kind: 'hidden' }
+  if (context.surface === 'email' && !isMailModuleId(mod.id)) return { kind: 'hidden' }
   if (mod.id === 'base.slot-outlet' && !context.isVCMode) return { kind: 'hidden' }
   if (mod.id === 'base.outlet') {
     if (context.isVCMode) {

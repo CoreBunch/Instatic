@@ -186,6 +186,20 @@ describe('dynamic template rendering', () => {
     expect(props.label).toBe('Dynamic Post')
   })
 
+  it('keeps resolving a body token already stored in a plain-text prop', () => {
+    // The binding picker no longer offers rich text fields for plain-text
+    // props (issue 687 part A), but templates saved before that still hold
+    // the token. It resolves exactly as it always did: the markdown source,
+    // not rendered and not dropped.
+    const props = resolveDynamicProps(
+      { text: 'Intro: {currentEntry.body}' },
+      undefined,
+      { entryStack: [currentEntry] },
+    )
+
+    expect(props.text).toBe('Intro: ## Heading\n\nBody text')
+  })
+
   it('passes through HTML stored in the body cell unchanged via markdown render', () => {
     // Seeded demo posts store HTML directly in the body cell. Marked is
     // GFM-safe — block HTML passes through, so the richtext-token path

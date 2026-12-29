@@ -128,18 +128,31 @@ function mergeGoogleFont(
  */
 export type GoogleFontCollector = (cssSource: string, stylesheetPath: string | null) => void
 
+/**
+ * The font install requests of one stylesheet URL. Empty when the URL is not a
+ * Google Fonts CSS2 stylesheet, or names no family the catalogue knows.
+ */
+export function googleFontRequestsFromStylesheetUrl(rawUrl: string): GoogleFontRequest[] {
+  const byFamily = new Map<string, GoogleFontRequest>()
+  collectFromUrl(rawUrl, byFamily)
+  return [...byFamily.values()]
+}
+
+function collectFromUrl(rawUrl: string, byFamily: Map<string, GoogleFontRequest>): void {
+  const url = parseGoogleCss2Url(rawUrl.trim())
+  if (!url) return
+  for (const spec of url.searchParams.getAll('family')) {
+    const font = parseFamilySpec(spec, url)
+    if (font) mergeGoogleFont(byFamily, font)
+  }
+}
+
 export function extractGoogleFontImports(cssSource: string): GoogleFontRequest[] {
   const byFamily = new Map<string, GoogleFontRequest>()
   const sourceWithoutComments = cssSource.replace(CSS_COMMENT_RE, '')
 
   for (const match of sourceWithoutComments.matchAll(CSS_IMPORT_RE)) {
-    const rawUrl = (match[2] ?? match[4] ?? '').trim()
-    const url = parseGoogleCss2Url(rawUrl)
-    if (!url) continue
-    for (const spec of url.searchParams.getAll('family')) {
-      const font = parseFamilySpec(spec, url)
-      if (font) mergeGoogleFont(byFamily, font)
-    }
+    collectFromUrl(match[2] ?? match[4] ?? '', byFamily)
   }
 
   return [...byFamily.values()]

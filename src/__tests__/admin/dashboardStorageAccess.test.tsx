@@ -15,7 +15,7 @@ test('storage widget finishes loading with a permission message after HTTP 403',
   })
   const { container } = render(<StorageWidget span={12} editing={false} />)
   expect(container.querySelector('[data-widget="storage"]')?.getAttribute('aria-busy')).toBe('true')
-  await screen.findByText("You don't have permission to view storage usage.")
+  await screen.findByText('You don’t have permission to view storage usage.')
   expect(container.querySelector('[data-widget="storage"]')?.hasAttribute('aria-busy')).toBe(false)
   expect(screen.queryByText(/self-hosted/)).toBeNull()
 })

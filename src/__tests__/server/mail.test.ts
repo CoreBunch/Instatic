@@ -25,9 +25,14 @@ import {
   sendSiteMail,
   type MailCarrier,
 } from '../../../server/mail/send'
-import { queueTemplateMail } from '../../../server/mail/delivery'
+import { queueTemplateMail } from '../../../server/mail/accept'
 import { signAwsRequest, sendViaSes } from '../../../server/mail/sesDriver'
 import { formatFromHeader, MailDeliveryError, resolveSmtpAddress } from '../../../server/mail/smtpDriver'
+
+/** The wording an owner saves for a template, as plain text. */
+function textEdit(subject: string, body: string) {
+  return { format: 'text' as const, subject, preheader: '', body, design: null, fromAddress: '', fromName: '', replyTo: '' }
+}
 
 const SMTP = {
   kind: 'smtp' as const,
@@ -236,7 +241,7 @@ describe('site mail', () => {
       })
 
       const put = await h.cms('/admin/api/cms/mail/templates/test.welcome', {
-        method: 'PUT', cookie: owner, json: { subject: 'Hey {member.name}', body: 'Custom body for {member.name}' },
+        method: 'PUT', cookie: owner, json: textEdit('Hey {member.name}', 'Custom body for {member.name}'),
       })
       expect((await readJson<{ template: MailTemplate }>(put)).template.customised).toBe(true)
       await send()
@@ -260,11 +265,11 @@ describe('site mail', () => {
 
     it('refuses to save a template that is not in the catalogue, or an empty one', async () => {
       const unknown = await h.cms('/admin/api/cms/mail/templates/nope', {
-        method: 'PUT', cookie: owner, json: { subject: 'S', body: 'B' },
+        method: 'PUT', cookie: owner, json: textEdit('S', 'B'),
       })
       expect(unknown.status).toBe(404)
       const empty = await h.cms('/admin/api/cms/mail/templates/test.welcome', {
-        method: 'PUT', cookie: owner, json: { subject: '', body: 'B' },
+        method: 'PUT', cookie: owner, json: textEdit('', 'B'),
       })
       expect(empty.status).toBe(400)
     })
@@ -486,7 +491,7 @@ describe('site mail', () => {
         ['POST', '/admin/api/cms/mail/connectors', SMTP],
         ['PUT', '/admin/api/cms/mail/defaults', { defaultConnectorId: null, fromAddress: '', fromName: '', replyTo: '' }],
         ['PUT', '/admin/api/cms/mail/templates/test.welcome/sending', { sendingEnabled: false }],
-        ['PUT', '/admin/api/cms/mail/templates/test.welcome', { subject: 'S', body: 'B' }],
+        ['PUT', '/admin/api/cms/mail/templates/test.welcome', textEdit('S', 'B')],
       ] as const) {
         await expectForbidden(await h.cms(path, { method, cookie: editor.cookie, ...(json ? { json } : {}) }))
       }
@@ -495,7 +500,7 @@ describe('site mail', () => {
     it('asks for step-up before adding or removing a connector or changing the defaults', async () => {
       const { cookie } = await h.createRoleUser({ name: 'Mailer', slug: 'mailer', capabilities: ['mail.manage'] })
       const edit = await h.cms('/admin/api/cms/mail/templates/test.welcome', {
-        method: 'PUT', cookie, json: { subject: 'S', body: 'B' },
+        method: 'PUT', cookie, json: textEdit('S', 'B'),
       })
       expect(edit.status).toBe(401)
       expect((await h.cms('/admin/api/cms/mail/templates/test.welcome/sending', {
@@ -530,6 +535,13 @@ describe('site mail', () => {
 
       const audit = await readJson<{ events: Array<{ action: string }> }>(await h.cms('/admin/api/cms/audit', { cookie: owner }))
       expect(audit.events.some((event) => event.action === 'mail.connector.create')).toBe(true)
+
+      const setSpeed = (emailsPerSecond: unknown, id = connector.id) =>
+        h.cms(`/admin/api/cms/mail/connectors/${id}/speed`, { method: 'PUT', cookie: owner, json: { emailsPerSecond } })
+      expect(connector.emailsPerSecond).toBe(10)
+      expect((await readJson<{ connector: MailConnector }>(await setSpeed(25))).connector.emailsPerSecond).toBe(25)
+      for (const bad of [0, 101, 2.5, '5', null]) expect((await setSpeed(bad)).status).toBe(400)
+      expect((await setSpeed(5, 'gone')).status).toBe(404)
 
       const removed = await h.cms(`/admin/api/cms/mail/connectors/${connector.id}`, { method: 'DELETE', cookie: owner })
       const after = (await readJson<{ overview: MailOverview }>(removed)).overview

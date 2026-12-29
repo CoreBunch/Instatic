@@ -1,8 +1,8 @@
 /**
- * `@instatic/host-hooks` — React hooks plugin code can use to reach into
+ * `@instatic-cms/plugin-sdk/host-hooks` — React hooks plugin code can use to reach into
  * host editor state, settings, and command runtime.
  *
- *   import { useEditorStore, usePluginSettings } from '@instatic/host-hooks'
+ *   import { useEditorStore, usePluginSettings } from '@instatic-cms/plugin-sdk/host-hooks'
  *
  *   function MyPanel() {
  *     const selected = useEditorStore((s) => s.selectedNodeId)
@@ -10,7 +10,7 @@
  *     return <p>Selected: {selected ?? 'none'}, sample: {settings.sampleRate}</p>
  *   }
  *
- * Like `@instatic/host-ui`, this is an externalized package — plugin
+ * Like `@instatic-cms/plugin-sdk/host-ui`, this is an externalized package — plugin
  * bundles compile against the named exports but resolve the runtime at
  * mount time through the host's import map.
  *
@@ -26,11 +26,15 @@ import { use, useEffect, useState } from 'react'
 import { useEditorStore as useHostEditorStore } from '@site/store/store'
 import { findRenderedCanvasNodes, type RenderedCanvasNode } from '@site/canvas/canvasNodeLookup'
 import { measureCanvasElementRect } from '@site/canvas/canvasOverlayGeometry'
-import type { EditorStore } from '@site/store/types'
-import type { PluginPermission } from '@core/plugin-sdk'
+import type { ExperimentalEditorState, PluginPermission } from '@core/plugin-sdk'
+import { toPluginEditorState } from '@core/plugins/editorState'
 import { PluginContext, type PluginContextValue } from './pluginContext'
 
-/** Marker attribute the host puts on the canvas overlay layer host element. */
+/**
+ * Marker attribute the host puts on the canvas overlay layer host element.
+ *
+ * @experimental May change in any minor release.
+ */
 export const CANVAS_OVERLAY_LAYER_ATTRIBUTE = 'data-canvas-overlay-layer'
 
 /**
@@ -65,20 +69,22 @@ function assertHookPermission(
  * `getState` / `setState` / `subscribe`: reads go through the selector,
  * writes go through `api.editor.store.transaction` (gated by
  * `editor.store.write`).
+ *
+ * @experimental May change in any minor release.
  */
-export function useEditorStore(): EditorStore
-export function useEditorStore<T>(selector: (state: EditorStore) => T): T
-export function useEditorStore<T>(selector?: (state: EditorStore) => T): T | EditorStore {
+export function useEditorStore(): ExperimentalEditorState
+export function useEditorStore<T>(selector: (state: ExperimentalEditorState) => T): T
+export function useEditorStore<T>(selector?: (state: ExperimentalEditorState) => T): T | ExperimentalEditorState {
   const ctx = use(PluginContext)
   assertHookPermission(ctx, 'editor.store.read', 'useEditorStore')
-  const select: (state: EditorStore) => T | EditorStore =
-    selector ?? ((state: EditorStore) => state)
-  return useHostEditorStore(select)
+  const select: (state: ExperimentalEditorState) => T | ExperimentalEditorState =
+    selector ?? ((state: ExperimentalEditorState) => state)
+  return useHostEditorStore((state) => select(toPluginEditorState(state)))
 }
 
 /**
  * Read the current plugin's persisted settings as a typed snapshot.
- * Updates flow through `setPluginSettings(...)` from `@instatic/host-hooks`
+ * Updates flow through `setPluginSettings(...)` from `@instatic-cms/plugin-sdk/host-hooks`
  * (round-trips through the host's settings PUT endpoint).
  *
  * Settings declared `secret: true` always read as the mask (`'***'`) here —
@@ -131,6 +137,8 @@ export function usePluginRoutes(): {
 /**
  * Run an editor command registered by any plugin. Returns the command's
  * result. Throws if the command id is unknown.
+ *
+ * @experimental May change in any minor release.
  */
 export function useEditorCommand(): (commandId: string) => Promise<{ message?: string } | void> {
   const ctx = use(PluginContext)
@@ -184,6 +192,8 @@ function findCanvasNode(nodeId: string): RenderedCanvasNode | null {
  *   const rect = useCanvasNodeRect(useEditorStore((s) => s.selectedNodeId))
  *   if (!rect) return null
  *   return <div style={{ position: 'absolute', top: rect.top, left: rect.left }}>...</div>
+ *
+ * @experimental May change in any minor release.
  */
 export function useCanvasNodeRect(nodeId: string | null): CanvasNodeRect | null {
   const [rect, setRect] = useState<CanvasNodeRect | null>(null)
@@ -261,6 +271,7 @@ export interface CanvasViewport {
   height: number
 }
 
+/** @experimental May change in any minor release. */
 export function useCanvasViewport(): CanvasViewport | null {
   const [viewport, setViewport] = useState<CanvasViewport | null>(null)
 

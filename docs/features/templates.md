@@ -106,7 +106,7 @@ type TerminalContent =
 Splice rule (applied from innermost outward):
 - Templates with **no `base.outlet`** are filtered out of the chain first — an unfinished template can't host content, so it simply doesn't apply (never an error). If that leaves the chain empty, a page renders as-is and an entry renders its innermost matched template as chrome only.
 - Each remaining template's **first `base.outlet` node** is the splice point; any extra outlets are left in place and render empty.
-- The inner content is spliced at the outlet position. Inner node ids are re-keyed with a prefix so merged trees never have collisions.
+- The inner content is spliced at the outlet position. Inner node ids are re-keyed with a prefix so merged trees never have collisions. An untouched outlet is removed; a styled one (a class, an inline style or an HTML attribute, `outletWrapsContent`) becomes a `base.container` with the outlet's id, tag, classes, inline style and attributes, holding the content (`outletWrapperNode`). Changing only the tag does not count, so templates that wrap the outlet in their own `<main>` publish as before.
 - **Inner `base.body` drop:** the inner tree's `base.body` wrapper is removed on splice — the outermost template owns the document `<body>`. If the inner `base.body` carries non-empty `props` or `breakpointOverrides`, its children are wrapped in a `base.container` bearing those values so body-level styling is not lost.
 
 Result: one merged `Page` consumed by `publishPage` unchanged — one CSS collection pass, one media prefetch, one HTML emit.
@@ -118,9 +118,10 @@ Result: one merged `Page` consumed by `publishPage` unchanged — one CSS collec
 `base.outlet` is the single, polymorphic outlet module:
 
 - **Tag:** the outlet renders as an author-chosen semantic element (`tag` / `customTag` props, default `<main>`), sharing `htmlTagControl` / `customHtmlTagControl` with `base.container` / `base.loop`. The Properties panel exposes the tag dropdown.
-- **Render:** emits `<{tag} data-instatic-content-region>{props.html}</{tag}>`. When `props.html` is empty, the empty element is the live-edit anchor for the Content workspace.
+- **Render:** emits `<{tag} data-instatic-content-region>{props.html}</{tag}>`, followed by any authored attributes (`htmlAttributes`). When `props.html` is empty, the empty element is the live-edit anchor for the Content workspace.
+- **Attributes:** authored attributes (`htmlAttributes`) are written after the content-region marker on an entry route, and onto the wrapper element on a page route (see Splice).
 - **Binding (entry route):** the seed attaches `dynamicBindings: { html: { source: 'currentEntry', field: 'body', format: 'html' } }` to the outlet node so the entry's body flows in at render time. The `html` prop is a binding target ONLY — it carries no panel control (you never hand-edit it). This keeps the Content workspace's Tiptap mount working via the `data-instatic-content-region` marker.
-- **Splice (page route):** `composeTemplateChain` removes the `base.outlet` node and inserts the page's content in its place before `publishPage` is called. No outlet node reaches the renderer on page routes.
+- **Splice (page route):** `composeTemplateChain` puts the page's content where the `base.outlet` node was before `publishPage` is called. An untouched outlet is removed, so no element of its own is published. A styled outlet is published as its tag around the content, carrying its classes, inline style and attributes but not the `data-instatic-content-region` marker, which belongs to the entry body. The tag control's description says this in the panel.
 - **Canvas preview:** `OutletEditor` renders the matched content READ-ONLY so the author sees what flows in — the first non-template page (`everywhere` target) via `ReadOnlyNodeTree`, or the entry body (`postTypes` target, resolved into `props.html`). It carries the editor wrapper bag so the outlet has a proper selection overlay; an empty match falls back to the shared placeholder.
 
 A template normally contains exactly one `base.outlet`. Having **no outlet** is not blocked — you set a page as a template first and add the outlet afterward (the outlet block is only meaningful on templates, so requiring it before save would be circular). A **second outlet** is prevented in two layers:
@@ -129,6 +130,41 @@ A template normally contains exactly one `base.outlet`. Having **no outlet** is 
 - **Store invariant (structural):** every mutation path that could mint a second outlet is guarded at the store chokepoint and surfaces a warning toast when blocked — `insertNode`, `duplicateNode` / `duplicateNodes` (a duplicated subtree carrying the outlet is refused/skipped), and `pasteNode` (a copied payload containing an outlet won't paste into a document that already has one). All in `nodeActions.ts` / `clipboardSlice.ts`, backed by the shared `treeHasOutlet` / `subtreeHasOutlet` helpers in `@core/templates`.
 
 The composer remains defensive for data that pre-dates or bypasses the guard: no outlet → the template is skipped; multiple → the first wins.
+
+### Styling the entry body
+
+On an entry route the outlet publishes the entry body as plain semantic HTML: the elements below as direct children of the outlet element, with no wrapper and no classes of their own.
+
+```html
+<main data-instatic-content-region class="post-body">
+  <h2>Heading</h2>
+  <p>Text with a <a href="/pricing">link</a>.</p>
+  <ul><li>Item</li></ul>
+</main>
+```
+
+Nothing styles these elements unless the site does. The site reset (`PUBLISHER_RESET_CSS`, `src/core/publisher/reset.ts`) removes every margin and padding, removes list markers, and makes links inherit their colour and decoration. A body in an unstyled outlet therefore publishes with no space between paragraphs, no bullets, and links that look like the text around them. This is by design: the output carries no opinionated prose stylesheet.
+
+The Content workspace's **write mode** is not a preview of this. Its spacing, underlined links and bullets come from admin CSS (`TiptapBodyEditor.module.css`) that is never published. **Live mode** renders the entry inside its template with the site's real CSS, and is the view to check the body's styling in. One difference remains: while editing there, the body sits in one extra wrapper element inside the outlet (the editor's own `div`), so a direct-child selector such as `.post-body > * + *` applies on the published page but not in Live mode.
+
+To style the body, give the Outlet a class in the Site editor (`post-body` here) and add selector rules scoped to it in the Selectors panel. The body's elements have no classes, so the rules are descendant selectors:
+
+| What | Selector |
+|---|---|
+| Space between blocks | `.post-body > * + *` |
+| Paragraphs | `.post-body p` |
+| Headings (the body uses `h2` to `h4`; `h1` is the entry title) | `.post-body h2`, `.post-body h3`, `.post-body h4` |
+| Links | `.post-body a`, `.post-body a:hover` |
+| Lists and their markers (set `list-style` and a left padding) | `.post-body ul`, `.post-body ol`, `.post-body li` |
+| Nested lists | `.post-body li > ul`, `.post-body li > ol` |
+| Quotes | `.post-body blockquote` |
+| Inline code and code blocks | `.post-body code`, `.post-body pre` |
+| Bold, italic, underline, strikethrough | `.post-body strong`, `.post-body em`, `.post-body u`, `.post-body del` |
+| Images (each sits alone in a `<p>`) | `.post-body img` |
+| Tables (browsers draw no borders by default) | `.post-body table`, `.post-body th`, `.post-body td` |
+| Dividers | `.post-body hr` |
+
+Without a class, `[data-instatic-content-region]` selects the outlet on entry routes only: the marker is not published where a page fills the outlet.
 
 ---
 
@@ -239,7 +275,7 @@ Source: `src/core/templates/tokenInterpolation.ts`.
 
 `resolveDynamicProps` walks a node's props and interpolates:
 
-- **every string-typed prop** — `text`, `href`, `src`, `alt`, and any module's own string prop. Richtext prop keys (`html`, `richtext`, `*html`, `*richtext`) additionally render the interpolated value as markdown, then sanitise the result with `sanitizeRichtext`. The editor canvas injects these through `dangerouslySetInnerHTML` and never runs the publisher's `escapeProps`, so the sanitiser has to live here for both surfaces to be safe. Richtext content (entry bodies, bound and stored richtext props) uses the `RICHTEXT_CONTENT_CONFIG` profile, which admits `<img>`, `<figure>` and `<figcaption>` but keeps an image `src` only when it is http(s) or a same-origin relative path; the default profile used by admin surfaces such as the AI chat stays image-free.
+- **every string-typed prop** — `text`, `href`, `src`, `alt`, and any module's own string prop. Richtext prop keys (`html`, `richtext`, `*html`, `*richtext`) additionally render the interpolated value as markdown, then sanitise the result with `sanitizeRichtext`. The editor canvas injects these through `dangerouslySetInnerHTML` and never runs the publisher's `escapeProps`, so the sanitiser has to live here for both surfaces to be safe. Richtext content (entry bodies, bound and stored richtext props) uses the `RICHTEXT_CONTENT_CONFIG` profile, which admits `<img>`, `<figure>` and `<figcaption>` but keeps an image `src` only when it is http(s) or a same-origin relative path, and admits `<hr>` and tables as structure only (`align`, `colspan`, `rowspan` on cells and `scope` on header cells are the only table attributes; `<video>` is not admitted, see [content-workspace.md](content-workspace.md) → "What the published page shows"); the default profile used by admin surfaces such as the AI chat stays image-free. The same profile decides link targets: a link that leaves the site (absolute `http(s)` or protocol-relative, per `isExternalHttpUrl` in `@core/html-sanitize`) gets `target="_blank" rel="noopener noreferrer"`; a path, an in-page anchor, `mailto:` and `tel:` get no `target`; a `target` written in raw HTML is kept and given the same `rel`. The site origin is not known to the sanitiser, so an absolute URL to the site itself counts as leaving it. The default profile and the email profiles still open every link in a new tab.
 - **every value inside `htmlAttributes`** — the one prop holding strings a level down. An author writing `src="{currentEntry.video-link}"` on a custom tag gets the same substitution a first-class `href` prop gets. Attribute values are never markdown-rendered: an attribute is a value, not a body.
 
 Nothing else is descended into. `filters` on a loop, for example, is a free-form bag whose values are configuration rather than authored output.
@@ -277,7 +313,7 @@ The preview selection lives in `templatePreviewSelection` (UI slice, `templateId
 The design canvas renders the active document the way it publishes: **inside its matching template chain**. `CanvasComposedTree` (`src/admin/pages/site/canvas/CanvasComposedTree.tsx`) is the single render entry used by both `BreakpointFrame` and `CanvasLiveSurface`:
 
 - `resolveEditorWrapperTemplates(site, activeDoc)` (`canvasComposition.ts`) returns the templates that WRAP the active document, outermost-first — the editor-side mirror of `resolveTemplateChain`. Editing a page, a `postTypes` template, or a `notFound` template ⇒ wrapped by the `everywhere` layout; editing the `everywhere` layout ⇒ nothing wraps it.
-- Wrappers render **read-only** via `ReadOnlyNodeTree` with the editable document spliced into the innermost wrapper's `base.outlet` (the `outletSlot` prop replaces the outlet node, mirroring `spliceIntoOutlet`). Only the active document's nodes keep `data-node-id` + handlers, so selection / hover / DnD stay scoped to it; the chrome is pixel-identical but non-interactive.
+- Wrappers render **read-only** via `ReadOnlyNodeTree` with the editable document spliced into the innermost wrapper's `base.outlet` (the `outletSlot` prop replaces an untouched outlet node, and renders inside the wrapper a styled one becomes, mirroring `spliceIntoOutlet`). Only the active document's nodes keep `data-node-id` + handlers, so selection / hover / DnD stay scoped to it; the chrome is pixel-identical but non-interactive.
 - Body ownership mirrors the publisher: the iframe `<body>` carries the OUTERMOST wrapper body's classes, and the active document renders as its body *children* (its own `base.body` is dropped, just as the composer drops the inner body).
 - `ReadOnlyNodeTree` (`src/modules/base/utils/ReadOnlyNodeTree.tsx`) is the shared non-interactive tree renderer — also used by `VCInlineTree` for inlined Visual Component bodies. It mirrors the publisher's per-node output: `classIds` resolve to class names, `inlineStyles` are applied as the element's `style` (via `bagToReactStyle` from `@core/publisher`, the same sanitisation gate as the published `style="…"` attribute), template bindings/tokens resolve against the canvas render context when one is provided, and `base.loop` nodes use the same live preview items as the editable canvas. Composed content (template chrome, outlet previews, VC bodies) therefore renders with the same styles and dynamic data as the editable canvas and the published page.
 - **Navigation guard:** the canvas iframe is an editing surface, never a browsing surface. `IframeFrameSurface` installs a capture-phase `click`/`auxclick`/`submit` listener on the iframe document that `preventDefault`s link navigation and form submission (without `stopPropagation`, so node selection still works) — so clicking a logo/link in the read-only template chrome, an inlined component, or any authored content never reloads the frame. Applies to both the design canvas and the live/preview frame.
@@ -297,6 +333,14 @@ Neither mode has a Confirm step — a single click is the action.
 **Unscoped state:** when the node is outside a loop or template context, table fields are not offered. A footer hint reads: *"Wrap in a Loop or open a postType template to bind to row fields."*
 
 Loop nodes supply `availableFields` / `sourceLabel` props to show loop-specific synthetic fields in a `"<SourceLabel> fields"` group in the same single-pane layout.
+
+**Field eligibility:** `bindingCompatibility.ts` (`src/admin/shared/DataBindingPicker/`) decides what the picker does with each field for the control it was opened from, through `metaFieldEligibility` (data-table fields) and `loopFieldEligibility` (loop and system fields). Three outcomes:
+
+- `offered`: a clickable row.
+- `hidden`: no row. The field has nothing to do with the control (a number for an image, a media file for a text).
+- `unavailable`: a disabled row with the reason shown beneath it. Used for a **rich text field under a plain-text control** (`text`, `textarea`). A plain-text prop is published as text, so `{currentEntry.body}` there would print the markdown source (`**bold**`, `[link](url)`). The row points the author to the Content Outlet, which is what renders the entry body as HTML.
+
+The rule lives in the picker only. `resolveDynamicProps` is unchanged, so a `{currentEntry.body}` token already stored in a plain-text prop keeps resolving to the markdown source as before. The Content workspace's body picker (`fieldSelectionMode="token"`) offers every field, because the body it inserts into is itself rich text.
 
 DataMeta is fetched once from `/data/_meta` and cached module-level in `cache.ts`; import `clearDataMetaCache()` in tests to reset between cases.
 

@@ -120,9 +120,11 @@ describe('cms.content plugin API surface', () => {
   })
 
   it('contentAccess[] manifest field is declared', async () => {
-    const manifest = await read('src/core/plugins/manifest.ts')
-    expect(manifest).toContain('contentAccess')
-    const types = await read('src/core/plugin-sdk/types/manifest.ts')
-    expect(types).toContain('contentAccess?:')
+    // One declaration: the SDK's manifest schema. The author-facing type is
+    // derived from it and the host's parser checks its coherence.
+    const schema = await read('src/core/plugin-sdk/manifest/schema.ts')
+    expect(schema).toContain('contentAccess: Type.Optional(Type.Array(ContentAccessEntrySchema')
+    const parser = await read('src/core/plugins/manifest.ts')
+    expect(parser).toContain('data.contentAccess')
   })
 })

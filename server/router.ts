@@ -10,6 +10,8 @@ import {
   tryServePublicRoute,
   trySetupRedirect,
 } from './publish/publicRoutes'
+import { handlePublicMailRequest } from './mail/campaigns/publicHandler'
+import { PUBLIC_MAIL_PREFIX } from './mail/campaigns/tokens'
 import type { DbClient } from './db/client'
 import type { RouteHandler, ServerRuntime } from './serverRuntime'
 import { readStaticAsset } from './publish/staticArtefact'
@@ -30,7 +32,7 @@ import { restorePublishedRuntimeCache } from './publish/runtime/publishedCacheRe
 import { jsonResponse } from './http'
 import { tryServeManager } from './manager/handler'
 import { binaryResponse, toArrayBuffer } from './binary'
-import { hardenUploadResponse, serveAdminApp, serveStaticFile } from './static'
+import { hardenUploadResponse, openPluginUploadResponse, serveAdminApp, serveStaticFile } from './static'
 import { registry } from '@core/module-engine'
 import type { CssBundleFile, SiteCssBundleId } from '@core/publisher'
 import { buildPublishedSiteCssBundle } from './publish/siteCssBundle'
@@ -80,6 +82,8 @@ const routes: readonly RouteHandler[] = [
   tryServePublicForm,
   // Site members: sign-up, sign-in and account actions for published pages.
   tryServeMembers,
+  // The links in broadcasts: unsubscribe, counted clicks, provider reports.
+  tryServePublicMail,
   // Plugin routes for the published site: public endpoints and member-only ones.
   tryServePublicPluginRoute,
   tryServeRuntimeAsset,
@@ -246,6 +250,11 @@ function tryServeMembers(req: Request, runtime: ServerRuntime, url: URL, pathnam
   if (pathname === MEMBER_OAUTH_METADATA_PATH) return handleMemberOAuthRequest(req, runtime.db, url)
   if (!pathname.startsWith(MEMBERS_PATH_PREFIX)) return null
   return handleMemberRequest(req, runtime.db, url)
+}
+
+function tryServePublicMail(req: Request, runtime: ServerRuntime, url: URL, pathname: string): Promise<Response> | null {
+  if (!pathname.startsWith(PUBLIC_MAIL_PREFIX)) return null
+  return handlePublicMailRequest(req, runtime.db, url)
 }
 
 function tryServePublicPluginRoute(req: Request, runtime: ServerRuntime, url: URL, pathname: string): Promise<Response> | null {
@@ -434,7 +443,7 @@ async function tryServeMediaRedirect(
  *   - `/favicon.svg`               — the site favicon copied from `public/`.
  *   - `/runtime/<shim>.js`         — plugin-runtime ESM shims that the
  *                                    admin's import map re-exports
- *                                    `react`, `react-dom`, `@instatic/*`
+ *                                    `react`, `react-dom`, the SDK and host modules
  *                                    from. Without these, plugin bundles
  *                                    fail to fetch on a production install
  *                                    (the dev server hides this because
@@ -460,7 +469,7 @@ async function tryServeStaticAsset(
 async function tryServeUpload(
   req: Request,
   runtime: ServerRuntime,
-  _url: URL,
+  url: URL,
   pathname: string,
 ): Promise<Response | null> {
   if (!runtime.uploadsDir || !pathname.startsWith('/uploads/')) return null
@@ -479,22 +488,7 @@ async function tryServeUpload(
   // file in the uploads dir can never be top-level navigated and rendered as
   // HTML on the admin origin. See `INERT_UPLOAD_MIMES` in `static.ts`.
   const hardened = hardenUploadResponse(upload)
-  // Plugin bundles live under `/uploads/plugins/<id>/<version>/...`. The
-  // editor's preview iframe loads them with `sandbox="allow-scripts"` (no
-  // `allow-same-origin`), which puts the iframe in an opaque origin —
-  // module fetches across that boundary need CORS. Plugin assets are
-  // distribution code (frontend bundles, plugin-shipped images), so
-  // allow-all is correct here. Non-plugin uploads stay default-deny.
-  if (pathname.startsWith('/uploads/plugins/')) {
-    const headers = new Headers(hardened.headers)
-    headers.set('access-control-allow-origin', '*')
-    headers.set('cross-origin-resource-policy', 'cross-origin')
-    return new Response(hardened.body, {
-      status: hardened.status,
-      statusText: hardened.statusText,
-      headers,
-    })
-  }
+  if (pathname.startsWith('/uploads/plugins/')) return openPluginUploadResponse(hardened, runtime.uploadsDir, pathname, url)
   return hardened
 }
 

@@ -6,22 +6,24 @@ import {
   createMailConnector,
   getMailConnector,
   noteConnectorUse,
-  setMailConnectorSecret, pauseConnectorDelivery } from '../../../server/mail/connectors'
+  setMailConnectorSecret,
+  setMailConnectorSpeed,
+  pauseConnectorDelivery,
+} from '../../../server/mail/connectors'
+import { connectorPace } from '../../../server/mail/speed'
 import { saveMailDefaults } from '../../../server/mail/defaults'
 import type { DbClient } from '../../../server/db/client'
-import {
-  __resetMailQueuePauseForTesting,
-  drainMailQueue,
-  mailRetryDelayMs,
-  setMailTemplateSending,
-  queueTemplateMail,
-} from '../../../server/mail/delivery'
+import { queueTemplateMail } from '../../../server/mail/accept'
+import { __resetMailQueuePauseForTesting, drainMailQueue, mailRetryDelayMs } from '../../../server/mail/delivery'
+import { setMailTemplateSending } from '../../../server/mail/discard'
 import { __resetMasterKeyCacheForTesting } from '../../../server/secrets/masterKey'
 import { __resetSuspectRecipientsForTesting, MailNotConfiguredError, type MailCarrier } from '../../../server/mail/send'
 import { sendViaBrevo, sendViaMailgun, sendViaPostmark, sendViaResend } from '../../../server/mail/apiDrivers'
 import { retryForSesError, sendViaSes } from '../../../server/mail/sesDriver'
+import { getMailTemplate, saveMailTemplate } from '../../../server/mail/templates'
 import { MailDeliveryError, retryForHttpStatus, retryForSmtpFailure } from '../../../server/mail/smtpDriver'
-import { flushMemberMail, queueMemberMail } from '../../../server/members/mail'
+import { flushBackgroundMail } from '../../../server/mail/background'
+import { queueMemberMail } from '../../../server/members/mail'
 
 const SMTP = {
   kind: 'smtp' as const,
@@ -314,7 +316,7 @@ describe('mail queue', () => {
     it('are queued by the request and delivered by the worker', async () => {
       await readyConnector()
       queueMemberMail(h.db, { kind: 'reset', to: 'member@example.com', link: LINK })
-      await flushMemberMail()
+      await flushBackgroundMail()
       expect((await listMailActivity(h.db)).entries[0]).toMatchObject({ kind: 'member.reset', status: 'queued' })
 
       let text = ''
@@ -335,13 +337,13 @@ describe('mail queue', () => {
     it('gives a member email the life of the link in it, and a notice a day', async () => {
       await readyConnector()
       queueMemberMail(h.db, { kind: 'magic', to: 'm@example.com', link: LINK })
-      await flushMemberMail()
+      await flushBackgroundMail()
       queueMemberMail(h.db, { kind: 'reset', to: 'm@example.com', link: LINK })
-      await flushMemberMail()
+      await flushBackgroundMail()
       queueMemberMail(h.db, { kind: 'invite', to: 'm@example.com', link: LINK })
-      await flushMemberMail()
+      await flushBackgroundMail()
       queueMemberMail(h.db, { kind: 'password_changed', to: 'm@example.com' })
-      await flushMemberMail()
+      await flushBackgroundMail()
       expect(await deliverBefore()).toEqual([
         { kind: 'member.magic', inMinutes: 15 },
         { kind: 'member.reset', inMinutes: 60 },
@@ -412,6 +414,22 @@ describe('mail queue', () => {
     const refusing: MailCarrier = async () => {
       throw new MailDeliveryError('Resend rejected the API key or its permissions.', { retry: 'connector' })
     }
+
+    it('is not held up by a template whose own sender address is refused', async () => {
+      const connector = await readyConnector()
+      await saveMailTemplate(h.db, MAIL.key, { ...(await getMailTemplate(h.db, MAIL.key))!, fromAddress: 'typo@example.org' }, (await h.db<{ id: string }>`select id from users`).rows[0].id)
+      await queueTemplateMail(h.db, MAIL)
+      const from: string[] = []
+      await drain(async (_connector, sender) => {
+        from.push(sender.fromAddress)
+        throw new MailDeliveryError('The domain is not verified.', { retry: 'connector' })
+      })
+      expect(from).toEqual(['typo@example.org'])
+      expect((await getMailConnector(h.db, connector.id))!.deliveryPaused).toBe(false)
+      // Tried again later, by which time the owner may have put it right.
+      expect((await queueRows()).map((row) => row.attempts)).toEqual([1])
+      expect((await listMailActivity(h.db)).waitingError).toContain('typo@example.org')
+    })
 
     it('pauses delivery at once, holds every email and says why, instead of retrying for a day', async () => {
       const connector = await readyConnector()
@@ -718,6 +736,95 @@ describe('mail queue', () => {
     })
   })
 
+  describe('several emails at once', () => {
+    /** A provider whose answers the test gives one by one. */
+    function heldCarrier() {
+      const waiting: Array<{ to: string; answer: (err?: Error) => void }> = []
+      const seen: string[] = []
+      const carrier: MailCarrier = (_c, _s, mail) => new Promise((resolve, reject) => {
+        seen.push(mail.to)
+        waiting.push({ to: mail.to, answer: (err) => (err ? reject(err) : resolve(null)) })
+      })
+      return { carrier, waiting, seen }
+    }
+    async function until(done: () => boolean): Promise<void> {
+      const giveUpAt = Date.now() + 3000
+      while (!done()) {
+        if (Date.now() > giveUpAt) throw new Error('it did not happen in time')
+        await Bun.sleep(2)
+      }
+    }
+    const queue = async (count: number) => {
+      for (let at = 0; at < count; at += 1) await queueTemplateMail(h.db, { ...MAIL, to: `r${at}@example.com` })
+    }
+
+    it('starts with one and opens up to the connections an SMTP server gets', async () => {
+      await readyConnector()
+      await queue(12)
+      const { carrier, waiting, seen } = heldCarrier()
+      const done = drain(carrier)
+      await until(() => seen.length === 1)
+      await Bun.sleep(30)
+      expect(seen).toHaveLength(1)
+      waiting[0].answer()
+      await until(() => seen.length === 6)
+      await Bun.sleep(30)
+      expect(seen).toHaveLength(6)
+      for (let at = 1; at < 12; at += 1) {
+        await until(() => waiting.length > at)
+        waiting[at].answer()
+      }
+      await done
+      expect(new Set(seen).size).toBe(12)
+      expect(await queueRows()).toHaveLength(0)
+    })
+
+    it('stops handing over when told to slow down, and records those already on their way', async () => {
+      const connector = await readyConnector()
+      await queue(12)
+      const { carrier, waiting, seen } = heldCarrier()
+      const done = drain(carrier)
+      await until(() => seen.length === 1)
+      waiting[0].answer()
+      await until(() => seen.length === 6)
+      waiting[1].answer(new MailDeliveryError('Rate limited.', { retry: 'slow-down' }))
+      waiting[2].answer(new MailDeliveryError('Rate limited.', { retry: 'slow-down' }))
+      await Bun.sleep(30)
+      for (const one of waiting.slice(3)) one.answer()
+      await done
+      expect(seen).toHaveLength(6)
+      const rows = await queueRows()
+      expect(rows.map((row) => row.attempts).sort()).toEqual([0, 0, 0, 0, 0, 0, 1, 1])
+      expect(rows.every((row) => row.claimed_at === null)).toBe(true)
+      // Two refusals at once are one: half the speed, not a quarter. A tenth of the full speed comes back each minute.
+      expect(connectorPace(connector, now).intervalMs).toBeCloseTo(200)
+      expect(connectorPace(connector, now + 2 * MINUTE).intervalMs).toBeCloseTo(1000 / 7)
+      expect(connectorPace(connector, now + 5 * MINUTE + 1).intervalMs).toBeCloseTo(100)
+    })
+
+    it('keeps to the speed of the connector', async () => {
+      const connector = await readyConnector()
+      await setMailConnectorSpeed(h.db, connector.id, 50)
+      await queue(21)
+      const startedAt = performance.now()
+      await drainMailQueue(h.db, { carrier: async () => null, now: clock })
+      // Twenty gaps of 20 ms, one of which may be made up for.
+      expect(performance.now() - startedAt).toBeGreaterThanOrEqual(370)
+      expect(await queueRows()).toHaveLength(0)
+    })
+
+    it('finishes a held-up record without announcing or sending twice while another pass runs', async () => {
+      await readyConnector()
+      await queue(20)
+      const seen: string[] = []
+      const carrier: MailCarrier = async (_c, _s, mail) => { seen.push(mail.to); await Bun.sleep(1); return `id-${mail.to}` }
+      await Promise.all([drain(carrier), drain(carrier), drain(carrier)])
+      expect(seen).toHaveLength(20)
+      const { rows } = await h.db<{ provider_message_id: string | null }>`select provider_message_id from mail_outbox`
+      expect(rows.every((row) => row.provider_message_id !== null)).toBe(true)
+    })
+  })
+
   describe('one recipient\'s trouble', () => {
     it('retries a greylisted recipient alone and sends everyone else\'s email in the same pass', async () => {
       await readyConnector()
@@ -845,7 +952,7 @@ describe('mail queue', () => {
       process.env.NODE_ENV = 'production'
       try {
         queueMemberMail(h.db, { kind: 'reset', to: 'member@example.com', link: LINK })
-        await flushMemberMail()
+        await flushBackgroundMail()
       } finally {
         process.env.NODE_ENV = before
       }

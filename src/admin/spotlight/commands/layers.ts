@@ -2,7 +2,8 @@
  * Layers commands — §4.4 of the Command Spotlight master plan.
  *
  * All commands operate on the currently selected node(s) in the editor.
- * Gated by workspace:'site' and when: selectedNodeIds.length > 0.
+ * Offered in the site editor and, where an email can take them, the email builder;
+ * gated by when: selectedNodeIds.length > 0.
  *
  * Phase 2 commands:
  *   - Duplicate selected layer
@@ -39,7 +40,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'copy-2-solid',
       keywords: ['layer', 'duplicate', 'copy', 'clone'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.structure.edit',
       when: hasSelection,
       priorityBoost: 1.1,
@@ -69,7 +70,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'trash-solid',
       keywords: ['layer', 'delete', 'remove', 'destroy'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.structure.edit',
       when: hasSelection,
       destructive: true,
@@ -99,7 +100,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'copy-solid',
       keywords: ['layer', 'copy', 'clipboard'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.read',
       when: hasSelection,
       keepOpenAfterRun: false,
@@ -129,7 +130,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'copy-x-solid',
       keywords: ['layer', 'cut', 'clipboard', 'remove'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.structure.edit',
       when: hasSelection,
       keepOpenAfterRun: false,
@@ -159,7 +160,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'box-solid',
       keywords: ['layer', 'paste', 'clipboard', 'insert'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.structure.edit',
       when: hasSelection,
       keepOpenAfterRun: false,
@@ -184,7 +185,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'edit-solid',
       keywords: ['layer', 'rename', 'label', 'name'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.structure.edit',
       when: hasSelection,
       args: [
@@ -218,7 +219,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'lock-solid',
       keywords: ['layer', 'lock', 'unlock', 'protect'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.structure.edit',
       when: hasSelection,
       run: async (ctx) => {
@@ -242,7 +243,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'eye-solid',
       keywords: ['layer', 'hide', 'show', 'visibility', 'visible', 'invisible'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.structure.edit',
       when: hasSelection,
       run: async (ctx) => {
@@ -290,7 +291,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'arrow-up',
       keywords: ['layer', 'move', 'up', 'reorder', 'position'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.structure.edit',
       when: hasSelection,
       run: async (ctx) => {
@@ -320,7 +321,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'arrow-down',
       keywords: ['layer', 'move', 'down', 'reorder', 'position'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.structure.edit',
       when: hasSelection,
       run: async (ctx) => {
@@ -350,7 +351,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'arrow-up',
       keywords: ['layer', 'parent', 'select', 'up', 'navigate'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.read',
       when: hasSelection,
       keepOpenAfterRun: false,
@@ -378,7 +379,7 @@ export function getLayersCommands(): Command[] {
       group: 'editor',
       iconName: 'arrow-down',
       keywords: ['layer', 'child', 'select', 'down', 'navigate', 'first'],
-      workspaces: ['site'],
+      workspaces: ['site', 'email'],
       capability: 'site.read',
       when: hasSelection,
       keepOpenAfterRun: false,

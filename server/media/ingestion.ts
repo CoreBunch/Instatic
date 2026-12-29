@@ -174,7 +174,7 @@ async function performUpsert(
         uploadedByUserId: null,
         oversizedMessage: 'Media source exceeds the 50 MB limit',
         unsupportedMessage: 'Media source must be a supported image',
-      })
+      }, 'new-url')
     : await acceptUploadedMedia(db, {
         file,
         maxBytes: MAX_MEDIA_BYTES,

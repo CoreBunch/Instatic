@@ -130,6 +130,11 @@ export function jsonBooleanParam(value: boolean, dialect: Dialect): boolean | nu
   return dialect === 'postgres' ? value : value ? 1 : 0
 }
 
+/** The same as a literal, for a fragment that is repeated and would need its value bound each time. */
+export function jsonBooleanLiteral(value: boolean, dialect: Dialect): string {
+  return String(jsonBooleanParam(value, dialect))
+}
+
 /**
  * ORDER BY terms that sort a JSON field the same way on both dialects:
  * rows without the field (or holding null) first, then booleans (false before

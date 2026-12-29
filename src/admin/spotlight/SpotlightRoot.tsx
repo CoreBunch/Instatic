@@ -71,6 +71,7 @@ function workspaceFromPathname(pathname: string): AdminWorkspace {
   if (pathname.startsWith('/admin/plugins')) return 'plugins'
   if (pathname.startsWith('/admin/users')) return 'users'
   if (pathname.startsWith('/admin/account')) return 'account'
+  if (pathname.startsWith('/admin/email')) return 'email'
   return 'site'
 }
 
@@ -166,16 +167,17 @@ export function SpotlightRoot({ children }: { children: ReactNode }) {
   }, []) // intentionally empty — run once on mount, clean up on unmount
 
   // ─── Editor context snapshot ──────────────────────────────────────────────
-  // Subscribe to the editor store while the active workspace is 'site'. This
+  // Subscribe to the editor store while the active workspace has an
+  // editor: the site's, or the email builder. This
   // feeds both Spotlight filtering and direct command-shortcut dispatch.
   // The subscription is established lazily so the editor store is never loaded
-  // on non-site workspaces.
+  // anywhere else.
 
   const [editorCtx, setEditorCtx] = useState<EditorCtxSnapshot | null>(null)
 
   useEffect(() => {
-    // Not on site workspace — subscribe nothing; cleanup resets ctx.
-    if (workspace !== 'site') {
+    // No editor there — subscribe nothing; cleanup resets ctx.
+    if (workspace !== 'site' && workspace !== 'email') {
       return () => { setEditorCtx(null) }
     }
 

@@ -1,3 +1,4 @@
+import { prepareBundleAttachments, restoreBundleAttachments, type AttachmentSource } from '../../repositories/bundleAttachments'
 /** Transactional site-bundle application shared by JSON and ZIP imports. */
 import type { DbClient } from '../../db/client'
 import type { ImportStrategy, SiteBundle } from '@core/data/bundleSchema'
@@ -7,6 +8,8 @@ import { normalizeRouteBase } from '@core/templates'
 import { listPublishedPageAccess } from '../../repositories/publish'
 import { MAIN_BRANCH_ID } from '@core/branches'
 import { isMainScope, type BranchScope } from '../../branches/scope'
+import { assertReviewedBranch, type ReviewedBranch } from '../../branches/review'
+import { runPublishFlush } from '../../publish/publishFlush'
 import { restoreBundlePublication, validateBundlePublication, BundlePublicationError } from '../../repositories/bundlePublication'
 import { withPublishLock, bumpPublishVersion } from '../../publish/publishState'
 import { prepareInactiveSlot, swapSlot } from '../../publish/staticArtefact'
@@ -54,9 +57,11 @@ function orderFoldersParentFirst<T extends { id: string; parentId: string | null
 }
 
 export interface ApplySiteBundleInput {
+  review?: ReviewedBranch
   /** The bundle's data. Media bytes, when present, are not read here. */
   bundle: SiteBundle
   runtimeFiles?: ReadonlyMap<string, Uint8Array>
+  attachmentFiles?: ReadonlyMap<string, AttachmentSource>
   uploadsDir?: string
   strategy: ImportStrategy
   /**
@@ -180,7 +185,9 @@ function rowImportInput(row: DataRow, cells: DataRow['cells'], publication: RowP
   return {
     id: row.id,
     tableId: row.tableId,
-    cells,
+    // The slug column is the address the row is served at. An archive whose
+    // slug cell says otherwise is imported with the cell brought into step.
+    cells: typeof cells.slug === 'string' && cells.slug !== row.slug ? { ...cells, slug: row.slug } : cells,
     slug: row.slug,
     ...publication,
     createdAt: row.createdAt,
@@ -203,6 +210,7 @@ export async function removeDeletedMediaFiles(deleted: readonly DeletedMediaAsse
  * media rows are written by the caller afterwards.
  */
 export async function applySiteBundle(db: DbClient, scope: BranchScope, input: ApplySiteBundleInput): Promise<AppliedSiteBundle> {
+  if (input.review) await runPublishFlush()
   const publication = input.bundle.publication
   if (publication) validateBundlePublication(publication, input.bundle.rows)
   for (const file of publication?.files ?? []) {
@@ -243,6 +251,7 @@ async function applySiteBundleLocked(
   input: ApplySiteBundleInput,
 ): Promise<AppliedSiteBundle> {
   const { bundle, strategy } = input
+  const attachments = await prepareBundleAttachments(bundle.attachments ?? [], new Set(bundle.rows.map((row) => row.id)), input.attachmentFiles ?? new Map())
   let tablesAffected = 0
   let rowsInserted = 0
   let rowsReplaced = 0
@@ -258,12 +267,14 @@ async function applySiteBundleLocked(
   let guardPublication = (publication: BundlePublication): BundlePublication => publication
   const transaction = (operation: (tx: DbClient) => Promise<void>) => db.transaction(async (tx) => {
     await operation(tx)
+    await restoreBundleAttachments(tx, scope, importedRowIds, attachments)
     if (isMainScope(scope) && bundle.publication) {
       await restoreBundlePublication(tx, guardPublication(bundle.publication), importedRowIds, input.runtimeFiles ?? new Map())
     }
   })
 
   await serializeCollabAwareWrite(async () => {
+    if (input.review) await assertReviewedBranch(db, scope.branchId, input.review)
     const affectedCollabRows = new Map(
       ['pages', 'components', 'layouts'].map((tableId) => [tableId, new Set<string>()]),
     )

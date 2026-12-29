@@ -23,38 +23,6 @@ export type FieldEntry =
 export type FieldGroup = { label: string; entries: FieldEntry[] }
 
 // ---------------------------------------------------------------------------
-// Loop source field compat (format-based, not type-based)
-//
-// Loop synthetic fields and system-source fields use the same `LoopSourceField`
-// shape, so they share this compat rule.
-// ---------------------------------------------------------------------------
-
-export function loopFieldMatchesControl(
-  field: LoopSourceField,
-  controlKind: PropertyControlKind,
-): boolean {
-  switch (controlKind) {
-    case 'image':
-    case 'media':
-      return field.format === 'media'
-    case 'richtext':
-      return field.format === 'html'
-    case 'text':
-    case 'textarea':
-      return field.format !== 'media' && field.format !== 'html'
-    case 'url':
-      return field.format === 'url' || field.format === 'media'
-    case 'number':
-    case 'toggle':
-    case 'color':
-    case 'select':
-      return false
-    default:
-      return false
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Preview value formatter — renders a LoopItem / frame field value as a
 // short, human-readable string for the per-row value pill in the picker.
 // Stays defensive: any unknown shape becomes a JSON snippet so authors can

@@ -1,8 +1,9 @@
 /**
  * Plugin SDK types — barrel re-exporting every focused submodule. The
- * submodules are split by concern (manifest, lifecycle, permissions,
- * editor surfaces, server surfaces, media tiers, etc.) so each file owns
- * one responsibility. Callers should import from the top-level SDK barrel
+ * submodules are split by concern (lifecycle, permissions, editor surfaces,
+ * server surfaces, media tiers, etc.) so each file owns one responsibility.
+ * The manifest's types are not here: they are derived from its schema in
+ * `../manifest/`. Callers should import from the top-level SDK barrel
  * (`@core/plugin-sdk`) which forwards this barrel and the runtime modules
  * (capabilities, guards, modules, storageSchemas, builders).
  */
@@ -14,10 +15,6 @@ import './sandboxGlobals'
 export * from './apiVersion'
 export * from './permissions'
 export * from './lifecycle'
-export * from './frontend'
-export * from './resources'
-export * from './adminPages'
-export * from './manifest'
 export * from './installedPlugin'
 export * from './commands'
 export * from './panels'

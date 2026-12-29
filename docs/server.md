@@ -20,6 +20,7 @@ The server is a single `Bun.serve` process that boots the DB, runs migrations, a
 - **Members** (`server/members/`) is everything about people who sign in on the published site: accounts, sessions, emailed links and the `/_instatic/members/*` endpoints. It shares no code with admin auth beyond hashing, origin checks and the rate limiter. See [`features/members.md`](features/members.md).
 - **Registry** (`server/registry/`) is the only code that talks to the npm registry, npm's downloads API and OSV: a TTL-cached client behind `handlers/cms/registry.ts` (browse) and `publish/runtime/dependencyResolver.ts` (install). `NPM_REGISTRY_URL` selects the registry for both. See [`features/dependencies.md`](features/dependencies.md).
 - **Write policy** (`server/writePolicy/`) — pure per-capability diff validators (`validateSiteWriteDiff`, `validatePageWriteDiff`) shared by BOTH write transports: the HTTP save handler (`server/handlers/cms/siteDocument.ts`) and the collab relay's CRDT update guard (`server/collab/updateGuard.ts`). No DB, no HTTP — plain data in, verdict out.
+- **Private PostgreSQL recovery:** The compiled executable's `--prepare-postgres-copy` command consumes a bounded JSON request on stdin. The native installer supplies the isolated destination URL, site ID, fresh reservation, exact version and session revocation intent. `server/manager/preparePostgresCopy.ts` checks the uninitialized copy before migration and confirms an active owner before marking it ready. The command exits before HTTP, plugins or background delivery start. Normal boot never takes this path.
 - **Plugins:** `server/plugins/runtime.ts` activates installed plugins at boot. Server entrypoints run in per-plugin Bun workers that host QuickJS-WASM (`server/plugins/pluginWorker.ts`, `server/plugins/host/workerPool.ts`, `server/plugins/quickjs/vm.ts`); module packs use `server/plugins/modulePackVm.ts` for server-side evaluation.
 - **Published pages and content rows** are served by `tryServePublicRoute`, which delegates resolution + render to `server/publish/publicRouter.ts`. A warm Layer B cache entry is served before any DB work; on a miss the live render reads the published `SiteDocument` from `site_snapshots` (stored once per publish, referenced by `data_row_versions.site_snapshot_id`, memoised per publish version). Uploads + admin SPA assets are served from disk by `tryServeUpload` and `tryServeStaticAsset`.
 
@@ -138,12 +139,18 @@ Several handlers own an entire prefix and 404 internally rather than falling thr
 
 This prevents an unknown path under a known namespace from accidentally matching a later handler.
 
+### Private site over SSH
+
+On native installations with `INSTATIC_SITE_TUNNEL=1`, a configured Unix socket and no public origin, the CMS listens on an additional `<socket>.site` Unix socket. Desktop reaches it through a paired device. The two listeners share the database, uploads and collaboration relay. Normal site actions have real effects, including external delivery. No new TCP port opens on the server.
+
+The private listener accepts a loopback Host with a port and checks any Origin against that exact address. It discards proxy IP headers and excludes Manager, shutdown and initial setup except the setup status read. Configuring a public origin and restarting the CMS removes this listener.
+
 ### Cross-cutting middleware
 
 `Bun.serve.fetch` in `server/index.ts` wraps every request with:
 
 1. **CORS preflight** — `OPTIONS` returns 204 immediately with `corsHeaders(origin)`. ACAO is only set when the request's `Origin` is in `DEV_ORIGIN_ALLOWLIST` (production is same-origin behind Caddy, so no ACAO is needed).
-2. **Socket IP stamping** — `stampSocketIp(req, ...)` writes the actual socket peer address onto the request so downstream `clientIp(req)` can ignore spoofed forwarding headers on direct requests. `X-Forwarded-For` is used only when the socket peer matches `TRUSTED_PROXY_CIDRS`; the chain is walked from right to left and the nearest untrusted IP becomes the client IP.
+2. **Socket IP stamping** — On TCP, `stampSocketIp(req, ...)` writes the actual peer address onto the request. When that peer matches `TRUSTED_PROXY_CIDRS`, `clientIp(req)` walks `X-Forwarded-For` from right to left to find the nearest untrusted IP. On a Unix listener, `stampUnixSocketIp` discards forwarding chains and only accepts a single address when [Unix proxy trust](deployment/README.md#runtime-contract) is explicitly enabled.
 3. **Top-level error catch** — any error that escapes `handleServerRequest` is logged with `console.error('[server] Unhandled request error:', err)` and responded to with a generic `500 Internal server error`. The raw error message is **never** echoed to the client (it can leak SQL fragments, absolute paths, etc.).
 
 `idleTimeout: 0` is set explicitly: the agent endpoint streams NDJSON over Claude's thinking gaps, which can easily exceed Bun's 10s default.
@@ -291,6 +298,8 @@ Conventions:
 
 `readValidatedBody` is the canonical body parser: it parses JSON and validates the shape against a TypeBox schema in one step, so handlers receive a fully typed value or return `badRequest` immediately.
 
+**A reply never overtakes an upload.** `server/index.ts` passes every reply through `settleUnreadUpload(req, db)` (`server/unreadUpload.ts`), which reads whatever is left of the request body and drops it (`discardRequestBody`) before the reply goes out. A reply sent while the browser is still uploading never reaches it over HTTP/3 behind a reverse proxy (the request stays open with no response), which is every refusal decided before the body was read: not signed in, step-up required, missing capability, too large. HTTP/1.1 and HTTP/2 deliver the early reply, so the fault only shows on installs served over HTTP/3. Handlers need do nothing, with one rule: a handler that takes `req.body.getReader()` itself and stops early releases the lock (`reader.releaseLock()`, or `ZipBodyReader.release()`) instead of cancelling the stream, so the rest can be read. Nothing is buffered. A caller with a live session has the upload read to its end (bounded by `maxRequestBodySize`); anyone else's is read up to `ANONYMOUS_UNREAD_UPLOAD_LIMIT` (64 MiB) and then cancelled, so an anonymous request cannot make the server read a gigabyte. Either way the wait ends when no data arrives for 30 seconds.
+
 ### Binary helpers (`server/binary.ts`)
 
 `server/binary.ts` provides two helpers for safely handing `Uint8Array` bytes to `Response` bodies and worker `postMessage` transfers:
@@ -316,7 +325,7 @@ Use `binaryResponse` whenever a route handler returns binary content (runtime as
 | `sessions.ts`     | Session lookup, MFA gate, step-up timer                                    |
 | `authz.ts`        | `requireAuthenticatedUser`, `requireCapability`, `requireAnyCapability`    |
 | `capabilities.ts` | `CoreCapability` enum and per-capability membership rules                  |
-| `dataAccess.ts`   | Table-family and row-ownership rules for data rows (`canReadTable`, `canReadDataRow`, `resolveRowAccess`, `rowVisibilityFor`), shared by the HTTP data handlers, the AI read tools, and the MCP relay |
+| `dataAccess.ts`   | Table-family and row-ownership rules for data rows (`canReadTable`, `canSeeTableSchema`, `loadReadableTable`, `canReadDataRow`, `resolveRowAccess`, `rowVisibilityFor`), shared by the HTTP data handlers, bundle export and import, the AI read tools, and the MCP relay. A floor capability such as `content.create`, `data.export` or `data.rows.move` never says which table family a caller may open; every path that loads a table or row decides that here. Gated by `data-table-family-boundary.test.ts` |
 | `lockout.ts`      | Failed-login lockout policy                                                |
 | `mfa.ts`          | TOTP enrollment, verification                                              |
 | `rateLimit.ts`    | Sliding-window rate limiters (sign-in, MFA, members)                       |
@@ -393,6 +402,7 @@ All SQL lives in `server/repositories/`. Each file owns one resource:
 | `data/`                    | `data_tables` + `data_rows` (the universal store) |
 | `fonts.ts`                 | Font assets                                       |
 | `loginAttempts.ts`         | Failed-login records for lockout                  |
+| `passwordResets.ts`        | Admin password reset tokens                       |
 | `media.ts`                 | Media assets                                      |
 | `mediaFolders.ts`          | Folder tree for media                             |
 | `mediaMigration.ts`        | Migration of media between storage adapters      |
@@ -438,6 +448,7 @@ export interface DbClient {
   ): Promise<DbResult<Row>>
   unsafe<Row>(sql: string, params?: unknown[]): Promise<DbResult<Row>>
   transaction<T>(fn: (tx: DbClient) => Promise<T>): Promise<T>
+  withDedicatedConnection<T>(fn: (connection: DbClient) => Promise<T>): Promise<T>
   readonly dialect: Dialect
 }
 
@@ -493,11 +504,20 @@ await withSchedulerLeaderLock(db, LOCK_KEY, '[my-scheduler]', async () => {
 })
 ```
 
-`withSchedulerLeaderLock` issues `pg_try_advisory_lock(lockKey)` — returning the lock immediately or not at all. If this instance wins, it runs `fn` and releases the lock in a `finally` block. If another instance holds the lock, it returns `undefined` and the body is skipped.
+`withSchedulerLeaderLock` issues `pg_try_advisory_lock(lockKey)`, which takes the lock immediately or not at all. If this instance wins, it runs `fn` and releases the lock in a `finally` block. If another instance holds the lock, it returns `undefined` and the body is skipped.
 
-Each tick loop passes its own distinct `lockKey` so the plugin scheduler and the publish scheduler don't contend with each other. On SQLite (single-instance by definition) the module catches the "no such function" error and returns a no-op sentinel — the body always runs.
+**The lock runs on its own connection.** A session advisory lock belongs to the connection that took it, and only that connection can release it. Both statements therefore go through `db.withDedicatedConnection(...)`, which opens one connection outside the pool for the tick and closes it afterwards. Never issue `pg_try_advisory_lock` / `pg_advisory_unlock` on the pooled client: the unlock can reach another connection, return `false`, and leave the lock held until the server restarts. The body's own queries still use the pool, and no transaction is open around it.
 
-The lock is **released between ticks**, so a crashed leader hands off naturally at the next interval. Tested by `server/db/__tests__/advisoryLock.test.ts` (unit, with a fake DbClient) and `server/__tests__/schedulers-advisory-lock.test.ts` (integration, against a real SQLite client).
+Each running tick costs one extra Postgres connection per scheduler, so leave room for two per instance in `max_connections`.
+
+Failures are visible:
+
+- **Postgres cannot be asked for the lock:** the call rejects, the body does not run, and the tick loop logs `tick failed`. An error never makes an instance the leader.
+- **The unlock throws or returns `false`** (the connection was lost mid-tick): logged with the caller's prefix. Closing the connection ends the session, so the lock is freed either way.
+
+Each tick loop passes its own distinct `lockKey` so the plugin scheduler and the publish scheduler don't contend with each other. On SQLite (`db.dialect === 'sqlite'`, single-instance by definition) there is no lock and the body always runs.
+
+The lock is **released between ticks**, so a crashed leader hands off naturally at the next interval. Tested by `server/db/__tests__/advisoryLock.test.ts` (unit, with a fake DbClient), `src/__tests__/server/schedulerLeaderLockPostgres.test.ts` (two pools on a real Postgres, when `INSTATIC_TEST_POSTGRES_URL` is set) and `server/__tests__/schedulers-advisory-lock.test.ts` (integration, against a real SQLite client).
 
 ---
 
@@ -555,7 +575,7 @@ Server-side publishing helpers live in `server/publish/`:
 | `renderCache.ts`                  | Layer B. Bounded LRU keyed by `(urlPath, canonicalQuery)`, entries versioned. Single-flight on cache miss. `bumpPublishVersion()` invalidates lazily; version captured at render start so mid-flight publishes discard without caching stale HTML. |
 | `holeRuntime.ts`                  | Layer C client-side runtime (~1.1 KB). Exports `runInstaticHoleRuntime` (TS source), `HOLE_RUNTIME_JS` (IIFE-serialized for browser delivery) and `HOLE_RUNTIME_VERSION` (its content hash, the `?v=` on the runtime's script tag). |
 | `loopRuntime.ts`                  | Infinite-loop client runtime. Exports `LOOP_RUNTIME_JS` and `LOOP_RUNTIME_VERSION` (its content hash, the `?v=` on the runtime's script tag). |
-| `assetVersion.ts`                 | `assetContentVersion(body)` (the `?v=` content hash) and `serveVersionedScript`, the response rule shared by `/_instatic/module-js/<id>.js`, `/_instatic/hole-runtime.js` and `/_instatic/assets/loop-runtime.js`: `public, max-age=3600` only when `?v=` names the body served, `no-cache` otherwise, with `ETag: "<contentHash>"` on both and `304 Not Modified` when `If-None-Match` names it. |
+| `assetVersion.ts`                 | `assetContentVersion(body)` (the `?v=` content hash) and `serveVersionedScript`, the response rule shared by `/_instatic/module-js/<id>.js`, `/_instatic/hole-runtime.js` and `/_instatic/assets/loop-runtime.js`: `public, max-age=3600` only when `?v=` names the body served, `no-cache` otherwise, with `ETag: "<contentHash>"` on both and `304 Not Modified` when `If-None-Match` names it. `uploadedAssetCacheControl` applies the same rule to a plugin's own frontend files under `/uploads/plugins/`, checking `?v=` against the file on disk. |
 | `publishSite.ts`                  | Full-site publish orchestrator (`publishDraftSite`): phase-1 builds, the short `persistSitePublish` transaction, Layer A bake + slot swap, Layer B bump. |
 | `publishRow.ts`                   | Per-row publish orchestrator (`publishDataRow`) + `retractDataRowArtefacts`: page rows use the site pipeline with published shared resources and just the selected draft; other rows use an in-place artefact update and Layer B bump. Both also drop the baked pages that loop over the row's table. |
 | `loopArtefacts.ts`                | `removeArtefactsLoopingOverTable`: removes from the active slot every baked route whose render tree loops over a table, so listings follow row changes without a site publish. |

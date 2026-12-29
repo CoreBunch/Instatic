@@ -7,7 +7,7 @@
  *   - base.text `render()` emits `<br>` for semantic tags;
  *   - no-wrapper base.text emits a literal newline;
  *   - the two text→HTML helpers (publisher path pre-escaped, canvas path raw);
- *   - `readInlineEditableText` reads `innerText` back out of a DOM element;
+ *   - `readInlineEditableText` reads the typed text back out of a DOM element;
  *   - the published `<br>` survives the publisher-boundary sanitizer.
  */
 import { describe, it, expect } from 'bun:test'
@@ -54,15 +54,21 @@ describe('inline-text helpers', () => {
     expect(rawTextToBreakHtml('<script>\nalert(1)')).toBe('&lt;script&gt;<br>alert(1)')
   })
 
-  it('readInlineEditableText returns the element innerText', () => {
+  it('readInlineEditableText reads text nodes and turns <br> into \\n', () => {
     const el = document.createElement('div')
-    el.textContent = 'Hello World'
-    expect(readInlineEditableText(el)).toBe('Hello World')
-    // It is exactly `el.innerText` — the contract is "read what the element
-    // shows" (in a real browser `<br>` / block boundaries resolve to `\n`;
-    // happy-dom's innerText doesn't model that, so assert the identity here).
-    el.textContent = 'Line one'
-    expect(readInlineEditableText(el)).toBe(el.innerText)
+    el.innerHTML = 'Line one<br>Line two<br><br>'
+    expect(readInlineEditableText(el)).toBe('Line one\nLine two\n\n')
+  })
+
+  it('readInlineEditableText returns the typed case under text-transform', () => {
+    // `innerText` returns rendered text, so an upper-casing style would be
+    // stored as the author's content. The reader must ignore styling.
+    const el = document.createElement('h1')
+    el.style.textTransform = 'uppercase'
+    el.textContent = 'Hello world'
+    document.body.append(el)
+    expect(readInlineEditableText(el)).toBe('Hello world')
+    el.remove()
   })
 })
 

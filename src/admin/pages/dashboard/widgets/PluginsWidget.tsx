@@ -12,8 +12,8 @@
 import { PlugSolidIcon } from 'pixel-art-icons/icons/plug-solid'
 import type { DashboardWidgetRendererProps } from '@core/dashboard'
 import { Widget } from '@ui/components/Widget'
-import { cn } from '@ui/cn'
 import { usePluginsStats, type DashboardPluginRow } from '../hooks/useDashboardStats'
+import { WidgetLoadError, WidgetRetry } from './WidgetLoadError'
 import styles from './widgets.module.css'
 
 function dotClass(state: DashboardPluginRow['state']): string {
@@ -23,16 +23,15 @@ function dotClass(state: DashboardPluginRow['state']): string {
 }
 
 function stateLabel(state: DashboardPluginRow['state']): string {
-  if (state === 'active') return 'active'
-  if (state === 'error') return 'error'
-  return 'off'
+  if (state === 'active') return 'Active'
+  if (state === 'error') return 'Error'
+  return 'Off'
 }
 
 export function PluginsWidget({ span, editing }: DashboardWidgetRendererProps) {
-  const stats = usePluginsStats()
-  const isLoading = stats === null
+  const { data: stats, loading: isLoading, error, refresh } = usePluginsStats()
   const plugins = stats?.rows ?? []
-  const isEmpty = !isLoading && plugins.length === 0
+  const isEmpty = stats !== null && plugins.length === 0
 
   return (
     <Widget
@@ -43,12 +42,12 @@ export function PluginsWidget({ span, editing }: DashboardWidgetRendererProps) {
       span={span}
       editing={editing}
       loading={isLoading}
+      action={<WidgetRetry error={error} editing={editing} onRetry={refresh} />}
     >
+      <WidgetLoadError message={error} />
       <div>
         {isEmpty && (
-          <p className={cn(styles.feedTime, styles.feedEmpty)}>
-            No plugins installed yet.
-          </p>
+          <p className={styles.widgetHint}>No plugins installed yet.</p>
         )}
         {!isLoading && plugins.map((p) => (
           <div key={p.id} className={styles.pluginRow}>

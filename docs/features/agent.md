@@ -62,7 +62,8 @@ server/ai/
 ├── drivers/
 │   ├── http/
 │   │   ├── sse.ts             — parseSseStream(res): reassemble SSE frames across chunks
-│   │   ├── execTool.ts        — executeAiTool(): server-handler vs browser-bridge dispatch; normaliseToolOutput(): wraps raw handler results in the canonical AiToolOutput envelope, validated via TypeBox (not duck-typed)
+│   │   ├── execTool.ts        — executeAiTool(): refuses unknown input keys, validates, then server-handler vs browser-bridge dispatch; normaliseToolOutput(): wraps raw handler results in the canonical AiToolOutput envelope, validated via TypeBox (not duck-typed)
+│   │   ├── unknownInputKeys.ts — findUnknownInputKeys(schema, input): the keys a tool's schema has no place for
 │   │   ├── toolLoop.ts        — runToolLoop(): provider-agnostic multi-turn loop
 │   │   ├── toolArgs.ts        — parseToolArguments(json): shared tool-argument JSON parsing (one copy for all drivers)
 │   │   ├── chatCompletions.ts — shared /v1/chat/completions SSE adapter (makeChatCompletionsAdapter); used by ollama + openai-compatible
@@ -96,7 +97,8 @@ src/admin/pages/site/agent/
 ├── pageContext.ts          — editor adapter: reads active page + store scalars, calls `buildSiteAgentSnapshot`
 ├── executor.ts             — browser-side dispatcher: validates + runs write tools; auto-navigates canvas to node's owning document before each write
 ├── cssTools.ts             — site_apply_css parser + exact-selector merge/replace/delete runners
-├── documentTools.ts        — list/read/open document helpers for pages, templates, and visual components
+├── documentTools.ts        — list/read/open document helpers for pages, templates, and visual components, plus active-document node lookup
+├── htmlTools.ts            — site_insert_html / site_replace_node_html runners and the stripped / head-only import notices (split from executor.ts)
 ├── tokenRunners.ts         — site_set_color_tokens / site_set_font_tokens / site_set_type_scale / site_set_spacing_scale runners (split from executor.ts)
 ├── renderEvidence.ts       — captureAgentRenderSnapshot (site_render_snapshot tool)
 ├── storeRef.ts             — setAgentStoreApi / getAgentStoreApi (avoids store ↔ executor cycle)
@@ -364,6 +366,10 @@ Requires `ai.tools.write`. Calls `resolveBridgeToolResult(bridgeId, requestId, r
 
 ## Tools
 
+**Unknown input is refused, never dropped.** `executeAiTool` is the one entry the in-app agent and the MCP server both dispatch through. Before it validates an input it walks the tool's `inputSchema` (`findUnknownInputKeys`) and returns `{ ok: false, error }` for any key a closed object in the schema does not declare, at any depth: a misspelt argument (`breakpoint` for `breakpointId`), `seo.ogImage` on `site_set_page_seo`, `tokens[1].dark` on `site_set_color_tokens`. The error names each key and lists the keys that object accepts; the tool does not run. Without the check the key would vanish, because `parseValue` cleans a value before checking it, and the tool would answer `ok` for input it never applied.
+
+Open records are the tool's own to judge, since their valid keys depend on live data: `site_update_node_props` checks `patch` against the node's module in the browser, and the content field tools check field ids against the collection (`assertCollectionHasFields` in `useContentToolBridge.ts`). Both refuse the whole write and list the valid keys.
+
 ### Site catalog read tools — 6, server-side
 
 Resolved server-side from the posted `SiteAgentSnapshot` or the data repositories via `ctx.db`. No browser round-trip. Results are returned directly to the model. Full annotated HTML reads are browser-backed because the live browser store owns every page/template/visual-component tree.
@@ -428,13 +434,13 @@ Selectors are matched by their exact emitted text across rule kinds. `.grad`, `.
 </instatic-loop>
 ```
 
-The agent calls `site_list_loop_sources` first to get the valid source id, data table id, order options, and field tokens. The token grammar is single-brace `{currentEntry.field}`; aliases such as `{{post.title}}` are invalid and should never be generated.
+Both `site_list_post_types` and `site_list_loop_sources` show only the tables the caller may see the schema of (`canSeeTableSchema`), the same rule as the HTTP table list. The agent calls `site_list_loop_sources` first to get the valid source id, data table id, order options, and field tokens. The token grammar is single-brace `{currentEntry.field}`; aliases such as `{{post.title}}` are invalid and should never be generated.
 
 **Node edits**
 
 | Tool              | Input                                      | Success `data`          | What it does                                               |
 |-------------------|--------------------------------------------|-------------------------|------------------------------------------------------------|
-| `site_update_node_props` | `{ nodeId, breakpointId?, patch }`         | none                    | Shallow-merge props; `breakpointId` requires schema `breakpointOverridable: true` |
+| `site_update_node_props` | `{ nodeId, breakpointId?, patch }`         | none                    | Shallow-merge props; a key the node's module does not have is refused with the list of valid keys, and nothing is written; `breakpointId` requires schema `breakpointOverridable: true` |
 | `site_move_node`        | `{ nodeId, newParentId, newIndex }`        | none                    | Re-parent or reorder; `newIndex` is 0-based               |
 | `site_delete_node`      | `{ nodeId }`                               | none                    | Remove node and all descendants                            |
 | `site_duplicate_node`   | `{ nodeId, count? }`                       | `{ nodeId, nodeIds }`   | Clone subtree 1–50 times right after the source           |
@@ -524,7 +530,7 @@ Content-scope tools are registered under `server/ai/tools/content/`. They use th
 
 - `ContentAgentMount` builds a `ContentSnapshot` from the live Content workspace: visible `postType` collections, active collection id, active document fields/schema, and current user identity.
 - `contentAgentStore.ts` mounts a standalone `AgentSlice` instance per `ContentPage` mount. The Content workspace is hook-based rather than a global Zustand store, so the bridge is exposed through `contentBridgeHandle.ts`.
-- Server read tools hit the data, media, and user repositories through `ctx.db`, and every document read resolves the table family and row ownership through `server/auth/dataAccess.ts` for the calling identity (`ctx.userId` + `ctx.capabilities`), exactly as `GET /admin/api/cms/data/rows/:id` does: a `content.edit.own` caller sees only its own rows, and system-table rows need `data.system.tables.read`; write tools are browser-bridged so unsaved draft state in `useContentEntryDraft` and the Tiptap body editor stay authoritative.
+- Server read tools hit the data, media, and user repositories through `ctx.db`, and every document read resolves the table family and row ownership through `server/auth/dataAccess.ts` for the calling identity (`ctx.userId` + `ctx.capabilities`), exactly as `GET /admin/api/cms/data/rows/:id` does: a `content.edit.own` caller sees only its own rows, and system-table rows need `data.system.tables.read`. The two schema tools (`content_list_collections`, `content_get_collection_schema`) show a collection only when the caller can open its table (`canReadTable`), stricter than the HTTP table list, which also serves the site editor's loop pickers; write tools are browser-bridged so unsaved draft state in `useContentEntryDraft` and the Tiptap body editor stay authoritative.
 
 **Server-side content reads — 7**
 
@@ -542,11 +548,11 @@ Content-scope tools are registered under `server/ai/tools/content/`. They use th
 
 | Tool | What it does |
 |---|---|
-| `content_create_document` | Creates a draft in a collection, optionally with initial fields/status, then switches the UI to the new document |
+| `content_create_document` | Creates a draft in a collection, optionally with initial fields, then switches the UI to the new document; a field id the collection does not have is refused |
 | `content_delete_document` | Soft-deletes a document; restore remains available through the Trash UI |
-| `content_set_document_status` | Changes status (`draft`, `unpublished`, `published`, `scheduled`); scheduled status requires `scheduledAt` |
-| `content_set_document_field` | Writes one field; body values are markdown and are converted by the browser bridge |
-| `content_set_document_fields` | Batch-writes multiple fields in one save |
+| `content_set_document_status` | Changes status (`draft`, `unpublished`, `published`, `scheduled`); scheduled status requires `scheduledAt`; published status accepts an optional past-or-present `publishedAt` (backdating) |
+| `content_set_document_field` | Writes one field; body values are markdown and are converted by the browser bridge; a field id the collection does not have is refused with the list of valid ids |
+| `content_set_document_fields` | Batch-writes multiple fields in one save; one unknown field id refuses the whole batch |
 | `content_set_document_author` | Reassigns author; gated by the same author-management capability path as the HTTP UI |
 | `content_set_active_document` | Loads a document by id across post-type collections and commits the live editor focus before subsequent writes |
 | `content_set_active_collection` | Switches the sidebar focus to a collection |
@@ -560,10 +566,11 @@ Snapshot frame readiness is event-driven: `waitForAgentRenderFrame` observes can
 `site_render_snapshot` (and `site_read_document` / `site_get_node_html`) return large payloads. Five rules keep them from exploding context (a screenshot inlined as base64 JSON text once pushed a single turn past 1M tokens):
 
 1. **Image channel, not text.** `AiToolOutput` carries an optional `images: { mimeType, data }[]` (`src/core/ai/toolOutput.ts`). `site_render_snapshot` puts the PNG there — never in `data`. The Anthropic driver forwards it as a **native `image` block** inside the `tool_result` (billed at the rendered image's token cost). Text-only tool channels (Ollama / OpenAI-compatible `function_call_output`) **drop** the image and append a one-line `[N screenshot(s) omitted…]` note. The capture caps the screenshot's long edge at `MAX_IMAGE_EDGE` (1568px in `renderEvidence.ts`) — a tall landing page would otherwise exceed Anthropic's hard 8000px-per-dimension limit (400 error), and the model downsizes the long edge to ~1568px anyway.
-2. **Capture is provider-channel-gated.** The chat handler resolves the selected model on every turn and places the result in `AiStreamRequest.modelCapabilities`. `visionInput` means pasted user images are accepted; the separate `toolResultImages` flag means that provider's tool-result wire shape can actually carry a native image. The shared tool loop injects `captureScreenshot: visionInput && toolResultImages` into `site_render_snapshot`. Today Anthropic supports both; Responses and chat/completions providers accept user images but have text-only function/tool results, so they get the layout report without paying for a screenshot that would be discarded. (The model never sets `captureScreenshot` itself.)
+2. **Capture is provider-channel-gated.** The chat handler resolves the selected model on every turn and places the result in `AiStreamRequest.modelCapabilities`. `visionInput` means pasted user images are accepted; the separate `toolResultImages` flag means that provider's tool-result wire shape can actually carry a native image. The shared tool loop hands `captureScreenshot: visionInput && toolResultImages` to `executeAiTool` as server input for `site_render_snapshot`; it is added after the model's own input is validated, so it needs no place in the advertised schema. Today Anthropic supports both; Responses and chat/completions providers accept user images but have text-only function/tool results, so they get the layout report without paying for a screenshot that would be discarded. (The model never sets `captureScreenshot` itself: sent by the model, it is an unknown key and the call is refused.)
 3. **`site_read_document` CSS is document-relevant, not the public full-site CSS bundle.** Public pages can share page-invariant CSS files, but `site_read_document` inlines CSS into model context. It keeps framework variables/utilities, font token variables, target-document module CSS, used class rules, ambient selectors whose class tokens all exist on the target document, classless/global ambient selectors, and document-targeted user stylesheets. It omits browser-only `@font-face` file declarations and ambient selectors from unrelated imported pages.
 4. **`site_read_document` is cleaned and paged before it reaches the model.** `renderAgentDocument` strips pathological strings from the broad read surface: long base64/data URLs become `data:<mime>;base64,[omitted N chars]`, and very long URLs are middle-truncated. The returned object always includes `pageInfo` with `part`, `totalParts`, `nextPart`, `ranges`, `serializedChars`, and cleanup counts. The hard budget is measured against `JSON.stringify({ html, css, pageInfo }).length`, because that is the text providers receive as the tool result. If `nextPart` is not `null`, the agent calls `site_read_document({ document, part: nextPart })` to continue. For exact node-level markup, use the `uid` with `site_get_node_html`.
 5. **Stale evidence is elided.** Within one tool loop, only the **most recent** heavy result per tool name (`site_render_snapshot`, `site_read_document`, `site_get_node_html`, or anything with an image) is replayed at full fidelity; earlier ones are rewritten to a one-line breadcrumb (`"Earlier <tool> output removed… Call <tool> again…"`). Older snapshots describe page state the model has since mutated, so they carry no value. See `applyHeavyElision` in `server/ai/drivers/http/toolLoop.ts`. The elision bookkeeping is positional, so the replay-overflow retry — which rebuilds the message array from a re-projected history — clears it before continuing: stale indices would otherwise rewrite an unrelated message, an assistant `tool_calls` turn included.
+   Across turns, persisted tool results keep only `{ ok, error }`. `buildMessageHistory` (`server/ai/conversations/history.ts`) replays an earlier successful result as `OMITTED_TOOL_RESULT_DATA` (`{"ok":true,"omitted":true,"note":"…"}`), never a bare `{"ok":true}`, so the model doesn't mistake dropped output for an empty read. The note says the call succeeded, that its output is no longer in history and must not be guessed, and that fresh data comes from reading the current state again. It deliberately does not say "call the tool again": the marker also lands on write tools, where a repeat would apply the change twice. Failed results keep their error message. All three driver families (Anthropic, Responses, chat/completions) serialise it through their existing `JSON.stringify(output.data)` path, and each call still gets exactly one result, so tool pairing is unchanged.
 
 Snapshot pixels come from the iframe document's authored rendering. Full-page captures rasterise `<html>` at the exact iframe viewport width and full document height, so a narrow/transformed body cannot shrink the reported viewport or omit document gutters. Node-scoped captures rasterise that same document painting context and crop to the node rectangle, so transparent sections retain HTML/body/ancestor colors, gradients, and background images. A white browser-default fallback is composited only behind pixels the authored page leaves transparent — it is never written onto the cloned document.
 
@@ -585,6 +592,7 @@ Drivers that support explicit prompt-cache controls (Anthropic) apply `cache_con
 - **Design system first.** Establish or reuse tokens before/while building (`site_set_color_tokens`, `site_set_type_scale`, `site_set_spacing_scale`, `site_set_font_tokens`), then reference them in CSS (`var(--<slug>)`, `var(--text-l)`, `var(--space-m)`, `var(--font-heading)`) instead of raw hex/px/font-family. Fonts use the role tokens `font-heading`, `font-body` and `font-mono`, which new sites already have; the prompt tells the model to change a typeface by updating the role token rather than inventing a new font variable. The dynamic suffix's `Tokens —` line shows what already exists; `(none …)` means no design system yet.
 - Structure as HTML (`site_insert_html` / `site_replace_node_html`); style with CSS in the same payload — a `<style>` block and/or `class=` attributes referencing the design tokens. The importer classifies selectors, so the agent never hand-builds classes at insert time.
 - `<style>` blocks inside imported HTML are parsed: class-bearing selectors become Selectors-panel classes while preserving complex selector text, class-free selectors (`a:hover`) become ambient rules, and supported `@keyframes` publish as raw keyframes CSS. `style=` attributes land on the node's inline styles. These are applied — not stripped.
+- What the importer does drop comes back as `warnings` on the tool result: `<script>` and `on*` handlers (write a code asset instead), and `<link>` / `<meta>` / `<title>` head elements, which are not page nodes (the notice points at `site_set_page_seo`). A payload made only of those is rejected with an error naming them, so a bare `<link rel="icon">` is never a silent no-op.
 - CSS-only edits use an explicit `site_apply_css` operation: merge for additive patches, remove-properties for stale declarations, replace only with the selector's complete desired CSS, and delete for whole exact rules. Read the document first before destructive operations; grouped and ungrouped selectors are different identities.
 - One `site_insert_html` call per logical section (nav, hero, pricing, footer = 4–6 calls); smaller chunks recover better if one fails.
 - Per-breakpoint variation: `@media` queries — in the `<style>` block of an insert or inside `site_apply_css` — with min/max-width queries that line up with the breakpoint widths in the dynamic suffix. Never invent ids like `"mobile"` or `"desktop"`.
@@ -727,7 +735,7 @@ The server admits only one active writer per conversation. A concurrent tab rece
 
 **User attachments are not tool screenshots.** A pasted image is a persisted `kind:'image'` block on a user message. Conversation-detail responses, authenticated image responses, and chat streams use `Cache-Control: private, no-store`; the database remains the intentional durable copy. Images returned by `site_render_snapshot` or another browser tool instead travel transiently on the plural `AiToolOutput.images` channel, are subject to the heavy-evidence rules above, and remain session-only even though the panel exposes every returned image through the same gallery and draggable preview. The two paths share provider-native image mapping but have different storage and replay lifecycles.
 
-**Tool outcomes are first-class.** A `role:'tool'` row records its result as a `{ kind: 'toolResult', ok, error? }` block — `ok` is an explicit boolean, never inferred from the emptiness of a text block. The persister writes it (`appendToolResult`), `buildMessageHistory` reads `ok`/`error` straight off the block to reconstruct the replay `AiToolOutput`, and the client folds it back into the matching tool-call badge (`rehydrateMessages`). A loaded conversation never owns a live bridge from its previous process: any persisted call without a matching valid result is finalized as `INTERRUPTED_TOOL_RESULT_ERROR`, never restored as pending. The heavy successful `data` an `AiToolOutput` may carry is intentionally **not** persisted: the model already consumed it in the round that produced the result, so replay only needs `{ ok, error }` — re-feeding large tool payloads every turn would bloat the context for no benefit.
+**Tool outcomes are first-class.** A `role:'tool'` row records its result as a `{ kind: 'toolResult', ok, error? }` block — `ok` is an explicit boolean, never inferred from the emptiness of a text block. The persister writes it (`appendToolResult`), `buildMessageHistory` reads `ok`/`error` straight off the block to reconstruct the replay `AiToolOutput`, and the client folds it back into the matching tool-call badge (`rehydrateMessages`). A loaded conversation never owns a live bridge from its previous process: any persisted call without a matching valid result is finalized as `INTERRUPTED_TOOL_RESULT_ERROR`, never restored as pending. The heavy successful `data` an `AiToolOutput` may carry is intentionally **not** persisted: the model already consumed it in the round that produced the result, so replay only needs `{ ok, error }` — re-feeding large tool payloads every turn would bloat the context for no benefit. A successful result is replayed with the `OMITTED_TOOL_RESULT_DATA` marker in place of its data (see "Stale evidence is elided" above), so the model reads it as output that is no longer available, not as a call that returned nothing.
 
 ---
 
@@ -764,6 +772,12 @@ The `getModelCatalogue(db)` export (used by the models handler for picker enrich
 ### Auto-defaults on credential creation
 
 When `POST /admin/api/ai/credentials` creates a new credential, `seedEmptyDefaults` auto-assigns it as the default for every scope (`site`, `content`, `data`, `plugin`) that has no default yet. The default model is the `tier === 'smartest'` live-catalogue entry from `driver.listModels()`, or the first live model if no smartest tier is found. If the model list can't be resolved (offline, bad key), seeding is skipped silently — it never fails the credential creation. Driver fallback models can still help the picker explain common local options, but they are not trusted for automatic defaults. Scopes that already point at a credential are left untouched.
+
+The Defaults tab (`src/admin/pages/ai/tabs/DefaultsTab.tsx`) holds unsaved
+choices for all four scopes above the scope switch, so a choice made for one
+scope survives selecting another. One Save action sends a
+`PUT /admin/api/ai/defaults/:scope` for every edited scope; a scope whose save
+fails is reported in a toast and stays pending, so a retry sends only that one.
 
 Defaults can also be cleared per scope from the Defaults tab. The UI calls
 `DELETE /admin/api/ai/defaults/:scope`, removes the row from `ai_defaults`, and

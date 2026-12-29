@@ -1,4 +1,4 @@
-import { canReadTable, dataRowReadScope, type DataPrincipal } from '../../auth/dataAccess'
+import { canReadTable, seesOnlyOwnRows, type DataPrincipal } from '../../auth/dataAccess'
 import { placeholder, type DbClient } from '../../db/client'
 
 /**
@@ -16,8 +16,7 @@ export function dashboardContentQuery(db: DbClient, principal: DataPrincipal) {
   const families: string[] = []
   if (canReadTable(principal, { system: true })) families.push('t.system = true')
   if (canReadTable(principal, { system: false })) families.push('t.system = false')
-  const scope = dataRowReadScope(principal)
-  const ownership = scope === 'all' ? '1 = 1' : scope === 'none' ? '1 = 0'
+  const ownership = !seesOnlyOwnRows(principal) ? '1 = 1'
     : `(r.author_user_id = ${bind(principal.id)} or
         (r.author_user_id is null and r.created_by_user_id = ${bind(principal.id)}))`
   const sql = `with visible_tables as (

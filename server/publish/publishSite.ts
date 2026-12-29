@@ -16,6 +16,7 @@
  * the sequencing, rendering, and disk artefacts. The dependency direction is
  * one-way: publish → repositories, never back.
  */
+import { LLMS_DOCUMENT_PATH, llmsDocumentContent } from '@core/files/llmsDocument'
 import { nanoid } from 'nanoid'
 import type { DataRow, DataRowVersion } from '@core/data/schemas'
 import type { SiteDocument } from '@core/page-tree'
@@ -173,10 +174,7 @@ async function publishSiteDocumentLocked(
     )
     snapshots.push(snapshot)
     pageWrites.push({
-      pageId: page.id,
-      title: page.title,
-      slug: page.slug,
-      ...(page.access && page.access.level !== 'public' ? { access: page.access } : {}),
+      page,
       versionId,
       versionNumber,
       runtimeAssets: snapshot.runtimeAssets ?? null,
@@ -233,6 +231,8 @@ async function publishSiteDocumentLocked(
       // walk no longer repeats per page. Only `userStyles` is page-scoped.
       const assetsByPath = new Map<string, Uint8Array>()
       const encoder = new TextEncoder()
+      const guide = llmsDocumentContent(publishedSite.files)
+      if (guide !== undefined) assetsByPath.set(`/${LLMS_DOCUMENT_PATH}`, encoder.encode(guide))
       const collectCssFiles = (cssBundle: SiteCssBundle): void => {
         for (const file of [cssBundle.reset, cssBundle.framework, cssBundle.style, cssBundle.userStyles]) {
           if (file.content.length === 0) continue
@@ -353,7 +353,7 @@ export async function publishPageRowLocked(
 ): Promise<{ row: DataRow; version: DataRowVersion }> {
   const site = await getPagePublishDocument(db, row)
   const { pageWrites } = await publishSiteDocumentLocked(db, site, publisherUserId, uploadsDir, row.id)
-  const write = pageWrites.find((page) => page.pageId === row.id)
+  const write = pageWrites.find((write) => write.page.id === row.id)
   const publishedRow = await getDataRow(db, MAIN_SCOPE, row.id)
   if (!write || !publishedRow?.publishedAt) throw new Error('page could not be re-read after publish')
   return {

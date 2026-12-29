@@ -21,7 +21,8 @@ import { createDbClient } from '../../../server/db'
 import type { DbClient } from '../../../server/db/client'
 import { runMigrations } from '../../../server/db/runMigrations'
 import { listMailActivity } from '../../../server/mail/activity'
-import { __resetMailQueuePauseForTesting, drainMailQueue, queueTemplateMail } from '../../../server/mail/delivery'
+import { queueTemplateMail } from '../../../server/mail/accept'
+import { __resetMailQueuePauseForTesting, drainMailQueue } from '../../../server/mail/delivery'
 import {
   MAIL_EXTERNAL_HOURLY_LIMIT,
   MAIL_PER_RECIPIENT_HOURLY_LIMIT,

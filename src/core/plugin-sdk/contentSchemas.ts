@@ -28,19 +28,19 @@
 import { Type, type Static } from '@core/utils/typeboxHelpers'
 import { DataTableKindSchema, DataRowStatusSchema } from '@core/data/schemas'
 import {
-  TreeMutateResultSchema,
-  TreeOperationSchema,
+  TreeMutateResultSchema as PageTreeMutateResultSchema,
+  TreeOperationSchema as PageTreeOperationSchema,
   type TreeMutateResult,
   type TreeOperation,
 } from '@core/page-tree'
 import { StorageFilterValueSchema } from './storageSchemas'
 import { PluginContentFieldSchema } from './types/content'
-import type { PluginPermission } from './types/permissions'
 
 // ---------------------------------------------------------------------------
 // Tables
 // ---------------------------------------------------------------------------
 
+/** @experimental May change in any minor release. */
 export const ContentTableSummarySchema = Type.Object({
   slug: Type.String(),
   name: Type.String(),
@@ -53,6 +53,7 @@ export const ContentTableSummarySchema = Type.Object({
 })
 export type ContentTableSummary = Static<typeof ContentTableSummarySchema>
 
+/** @experimental May change in any minor release. */
 export const ContentTableSchemaSchema = Type.Composite([
   ContentTableSummarySchema,
   Type.Object({
@@ -63,6 +64,7 @@ export const ContentTableSchemaSchema = Type.Composite([
 ])
 export type ContentTableSchema = Static<typeof ContentTableSchemaSchema>
 
+/** @experimental May change in any minor release. */
 export const CreateContentTableInputSchema = Type.Object({
   // Kebab-case only, matching the manifest slug rules. The leading-letter
   // requirement also reserves the `@`-prefixed namespace for contentAccess
@@ -82,6 +84,7 @@ export type CreateContentTableInput = Static<typeof CreateContentTableInputSchem
 // Entries
 // ---------------------------------------------------------------------------
 
+/** @experimental May change in any minor release. */
 export const ContentEntrySchema = Type.Object({
   id: Type.String(),
   tableSlug: Type.String(),
@@ -97,12 +100,14 @@ export const ContentEntrySchema = Type.Object({
 })
 export type ContentEntry = Static<typeof ContentEntrySchema>
 
+/** @experimental May change in any minor release. */
 export const CreateContentEntryInputSchema = Type.Object({
   slug: Type.Optional(Type.String()),
   cells: Type.Record(Type.String(), Type.Unknown()),
 }, { additionalProperties: false })
 export type CreateContentEntryInput = Static<typeof CreateContentEntryInputSchema>
 
+/** @experimental May change in any minor release. */
 export const UpdateContentEntryInputSchema = Type.Object({
   slug: Type.Optional(Type.String()),
   cells: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
@@ -113,6 +118,7 @@ export type UpdateContentEntryInput = Static<typeof UpdateContentEntryInputSchem
 // List options / result
 // ---------------------------------------------------------------------------
 
+/** @experimental May change in any minor release. */
 export const ContentListOptionsSchema = Type.Object({
   filter: Type.Optional(Type.Record(Type.String(), StorageFilterValueSchema)),
   orderBy: Type.Optional(Type.Record(
@@ -130,6 +136,7 @@ export const ContentListOptionsSchema = Type.Object({
 }, { additionalProperties: false })
 export type ContentListOptions = Static<typeof ContentListOptionsSchema>
 
+/** @experimental May change in any minor release. */
 export const ContentListResultSchema = Type.Object({
   entries: Type.Array(ContentEntrySchema),
   totalCount: Type.Integer({ minimum: 0 }),
@@ -142,7 +149,10 @@ export type ContentListResult = Static<typeof ContentListResultSchema>
 //
 // The canonical runtime schemas live with the mutation engine in
 // `@core/page-tree` so the TypeScript union and TypeBox validation cannot drift.
-export { TreeOperationSchema, TreeMutateResultSchema }
+/** @experimental May change in any minor release. */
+export const TreeOperationSchema = PageTreeOperationSchema
+/** @experimental May change in any minor release. */
+export const TreeMutateResultSchema = PageTreeMutateResultSchema
 export type ContentTreeOperation = TreeOperation
 export type { TreeMutateResult }
 
@@ -150,6 +160,7 @@ export type { TreeMutateResult }
 // Search / published snapshot
 // ---------------------------------------------------------------------------
 
+/** @experimental May change in any minor release. */
 export const ContentSearchResultSchema = Type.Object({
   id: Type.String(),
   tableSlug: Type.String(),
@@ -160,6 +171,7 @@ export const ContentSearchResultSchema = Type.Object({
 })
 export type ContentSearchResult = Static<typeof ContentSearchResultSchema>
 
+/** @experimental May change in any minor release. */
 export const PublishedSnapshotSchema = Type.Object({
   entryId: Type.String(),
   tableSlug: Type.String(),
@@ -169,47 +181,3 @@ export const PublishedSnapshotSchema = Type.Object({
   publishedAt: Type.String(),
 })
 export type PublishedSnapshot = Static<typeof PublishedSnapshotSchema>
-
-// ---------------------------------------------------------------------------
-// Content access manifest entries
-// ---------------------------------------------------------------------------
-
-export const ContentAccessModeSchema = Type.Union([
-  Type.Literal('read'),
-  Type.Literal('write'),
-  Type.Literal('publish'),
-  Type.Literal('delete'),
-])
-export type ContentAccessMode = Static<typeof ContentAccessModeSchema>
-
-/**
- * The permission each `contentAccess` mode consumes. `parsePluginManifest`
- * requires the permission for every declared mode and `instatic-plugin lint`
- * warns about a permission no entry's mode consumes — both read this one
- * table, so the two checks cannot drift apart.
- */
-export const CONTENT_ACCESS_MODE_PERMISSIONS: Readonly<Record<ContentAccessMode, PluginPermission>> = {
-  read: 'cms.content.read',
-  write: 'cms.content.write',
-  publish: 'cms.content.publish',
-  delete: 'cms.content.delete',
-}
-
-/**
- * `contentAccess[].table` marker granting access to every table THIS plugin
- * created at runtime via `cms.content.tables.create` (matched against the
- * table's `createdByPluginId`, never by slug). Importer/migration plugins
- * whose table names are chosen by the operator at runtime declare this
- * instead of a slug they cannot know at packaging time.
- *
- * Orthogonal to the mode table above: that decides WHICH PERMISSION a mode
- * needs, this decides WHICH TABLES an entry addresses.
- */
-export const OWN_CREATED_TABLES_MARKER = '@own-created'
-
-export const ContentAccessEntrySchema = Type.Object({
-  /** A table slug, or `OWN_CREATED_TABLES_MARKER` for self-created tables. */
-  table: Type.String(),
-  modes: Type.Array(ContentAccessModeSchema, { minItems: 1 }),
-}, { additionalProperties: false })
-export type ContentAccessEntry = Static<typeof ContentAccessEntrySchema>

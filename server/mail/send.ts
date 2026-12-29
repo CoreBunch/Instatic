@@ -19,10 +19,14 @@ import type { DbClient } from '../db/client'
 import {
   MAIL_ADDRESS_PATTERN,
   getMailTemplateDefinition,
+  renderMailContent,
   renderMailTemplate,
+  resolveMailSender,
   type MailActivityStatus,
   type MailDefaults,
   type MailDeliveryMode,
+  type MailSender,
+  type RenderedMail,
 } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { recordMail } from './activity'
@@ -32,6 +36,7 @@ import { sendViaBrevo, sendViaMailgun, sendViaPostmark, sendViaResend } from './
 import { sendViaSes } from './sesDriver'
 import { formatFromHeader, MailDeliveryError, sendViaSmtp, type MailRetry, type OutgoingMail } from './smtpDriver'
 import { describeWordingProblem, getMailTemplate, siteMailVariables } from './templates'
+import { loadMailPictures } from './pictures'
 
 export class MailNotConfiguredError extends Error {
   constructor() {
@@ -43,6 +48,8 @@ export class MailNotConfiguredError extends Error {
 export interface SiteMail extends OutgoingMail {
   /** What the message is, for the activity log: a template key, or `test`. */
   kind: string
+  /** Who it is from, where that differs from the site's own sender. */
+  sender?: MailSender
   /** Something the owner should know about how this email was made, shown with it in Activity. */
   note?: string
 }
@@ -135,6 +142,8 @@ export type CarryOutcome =
       retry: Exclude<MailRetry, 'suspect'>
       /** The provider's refusal was ambiguous: the recipient's fault or the account's. */
       suspect?: true
+      /** The account refused an email that has a sender address of its own, which may be all that is wrong. */
+      ownSender?: true
       durationMs?: number
     }
 
@@ -189,7 +198,7 @@ export async function carryThroughConnector(
   db: DbClient,
   connectorId: string,
   defaults: MailDefaults,
-  mail: OutgoingMail,
+  mail: SiteMail,
   carrier: MailCarrier = carryMail,
   now: number = Date.now(),
   /**
@@ -213,12 +222,14 @@ export async function carryThroughConnector(
     return { ok: false, error, message: error.message, retry: 'connector' }
   }
 
+  const from = mail.sender ? resolveMailSender(defaults, mail.sender) : defaults
   const sender = {
-    fromAddress: defaults.fromAddress,
-    fromName: defaults.fromName,
-    fromHeader: formatFromHeader(defaults.fromName, defaults.fromAddress),
-    replyTo: defaults.replyTo,
+    fromAddress: from.fromAddress,
+    fromName: from.fromName,
+    fromHeader: formatFromHeader(from.fromName, from.fromAddress),
+    replyTo: from.replyTo,
   }
+  const ownSender = from.fromAddress.toLowerCase() !== defaults.fromAddress.toLowerCase()
   const used = { id: connector.id, label: connector.label }
   const startedAt = Date.now()
   try {
@@ -238,7 +249,8 @@ export async function carryThroughConnector(
       ok: false,
       connector: used,
       error: err,
-      message,
+      message: retry === 'connector' && ownSender ? `Refused with the sender ${from.fromAddress}. ${message}` : message,
+      ...(retry === 'connector' && ownSender ? { ownSender: true as const } : {}),
       retry,
       ...(raw === 'suspect' ? { suspect: true as const } : {}),
       durationMs: Date.now() - startedAt,
@@ -331,11 +343,17 @@ export async function buildTemplateMail(
   if (!template) throw new Error(`unknown mail template "${input.key}"`)
   if (!template.sendingEnabled) throw new MailTemplateDisabledError()
   const values = { ...(await siteMailVariables(db)), ...input.variables }
-  let rendered = renderMailTemplate(template, values)
+  let rendered: RenderedMail = renderMailContent(template, {
+    key: input.key,
+    variables: template.variables,
+    values,
+    pictures: await loadMailPictures(db, template),
+    marketing: false,
+  })
   // The owner's wording cannot be sent as written: a link that does not
   // stand alone, a name in braces that is not a variable, or (for an email
   // already queued) a variable the email was queued without.
-  const wording = describeWordingProblem(rendered)
+  const wording = template.wordingProblem ?? describeWordingProblem(rendered)
   const lacks = when === 'deliver' && rendered.missing.length > 0
   let note: string | undefined
   if ((wording !== null || lacks) && template.customised) {
@@ -361,6 +379,7 @@ export async function buildTemplateMail(
     subject: rendered.subject,
     text: rendered.text,
     html: rendered.html,
+    sender: { fromAddress: template.fromAddress, fromName: template.fromName, replyTo: template.replyTo },
     ...(note ? { note } : {}),
   }
 }

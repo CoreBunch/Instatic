@@ -1,13 +1,14 @@
 /**
- * `@instatic/host-ui` — the named-export host UI surface plugins import.
+ * `@instatic-cms/plugin-sdk/host-ui` — the named-export host UI surface plugins import.
  *
- *   import { Button, Stack, Card, Text } from '@instatic/host-ui'
+ *   import { Button, Stack, Card, Text } from '@instatic-cms/plugin-sdk/host-ui'
  *
  *   export default function MyPanel() {
  *     return <Stack gap={12}><Button variant="primary">Hi</Button></Stack>
  *   }
  *
- * Plugins compile against these named exports as a stable contract. The
+ * Plugins compile against these named exports. Which of them are Stable and
+ * which Experimental is recorded in `PLUGIN_SURFACE.hostUi`. The
  * runtime resolution at editor mount time is handled by the host's import
  * map (see `public/runtime/host-ui.js`) — the plugin's bundle treats this
  * package as an external. That means:
@@ -23,6 +24,16 @@
  * them here under stable names is the migration path from the curated
  * `ui` namespace to a proper React component package.
  */
+import { Sparkline as HostSparkline, Bars as HostBars, StackedBar as HostStackedBar, StatValue as HostStatValue, Delta as HostDelta } from '@ui/components/charts'
+import { Widget as HostWidget } from '@ui/components/Widget'
+import { RangeTabs as HostRangeTabs } from '@ui/components/RangeTabs'
+import { Tabs as HostTabs, TabList as HostTabList, Tab as HostTab, TabPanel as HostTabPanel } from '@ui/components/Tabs'
+import { WidgetList as HostWidgetList, WidgetListRow as HostWidgetListRow } from '@ui/components/WidgetList'
+import { SkeletonBlock as HostSkeletonBlock, SkeletonCards as HostSkeletonCards, SkeletonRows as HostSkeletonRows } from '@ui/components/Skeleton'
+import { SegmentedControl as HostSegmentedControl } from '@ui/components/SegmentedControl'
+import { TagPill as HostTagPill } from '@ui/components/TagPill'
+import { Kbd as HostKbd, ShortcutKeys as HostShortcutKeys } from '@ui/components/Kbd'
+
 export {
   PluginAlert as Alert,
   PluginButton as Button,
@@ -42,55 +53,66 @@ export {
 } from '@plugins/components/PluginAdminUi/PluginAdminUiComponents'
 
 /**
- * Chart primitives — Sparkline, Bars, StackedBar, StatValue, Delta.
- *
- * Re-exported here so plugins building dashboard widgets can render the
- * same chart shapes as first-party widgets without bundling their own
- * chart code. Stay achromatic by default; tint colors come from the
- * widget chrome via the standard `--accent-*` tokens.
+ * Everything below this line is Experimental (`PLUGIN_SURFACE.hostUi`): these
+ * are the editor's own components, with the editor's own prop types, and
+ * both can change in any minor release. Each is bound to a local name so the
+ * `@experimental` tag is what a plugin author's editor shows.
  */
-export {
-  Sparkline,
-  Bars,
-  StackedBar,
-  StatValue,
-  Delta,
-} from '@ui/components/charts'
 
 /**
- * Dashboard widget chrome — Widget, RangeTabs.
+ * Chart primitive. The same chart shapes as first-party dashboard widgets,
+ * achromatic by default; tint colors come from the widget chrome via the
+ * standard `--accent-*` tokens.
  *
- * Re-exported here so plugins that register dashboard widgets via
- * `api.dashboard.widgets.register(...)` get the EXACT same chrome the
- * first-party widgets use: achromatic card surface, tint-dot title row,
- * drag-handle / kebab-menu, customize-mode outline. The widget body owns
- * the content; the chrome handles consistency.
- *
- * `RangeTabs` is the small inline segmented control used in dashboard
- * headers and widget action slots. Strongly typed on its option value
- * union — pass a string literal type and the tab callbacks are narrowed
- * for you.
+ * @experimental May change in any minor release.
  */
-export { Widget } from '@ui/components/Widget'
-export { RangeTabs } from '@ui/components/RangeTabs'
-export { Tabs, TabList, Tab, TabPanel } from '@ui/components/Tabs'
-export { WidgetList, WidgetListRow } from '@ui/components/WidgetList'
-export {
-  SkeletonBlock,
-  SkeletonCards,
-  SkeletonRows,
-} from '@ui/components/Skeleton'
+export const Sparkline = HostSparkline
+/** Chart primitive. @experimental May change in any minor release. */
+export const Bars = HostBars
+/** Chart primitive. @experimental May change in any minor release. */
+export const StackedBar = HostStackedBar
+/** Chart primitive. */
+export const StatValue = HostStatValue
+/** Chart primitive. */
+export const Delta = HostDelta
 
 /**
- * Small editor controls — SegmentedControl, TagPill, Kbd, ShortcutKeys.
- *
- * The same toggles, chips and key caps the editor's own panels and dialogs
- * use, so a plugin's view switches, filter chips and shortcut hints match
- * the rest of the admin instead of being restyled by hand.
+ * Dashboard widget chrome: the same card surface, tint-dot title row,
+ * drag handle and customize-mode outline as first-party widgets. The widget
+ * body owns the content.
  */
-export { SegmentedControl } from '@ui/components/SegmentedControl'
-export { TagPill } from '@ui/components/TagPill'
-export { Kbd, ShortcutKeys } from '@ui/components/Kbd'
+export const Widget = HostWidget
+/**
+ * The small inline segmented control used in dashboard headers and widget
+ * action slots. Typed on its option value union.
+ */
+export const RangeTabs = HostRangeTabs
+export const Tabs = HostTabs
+export const TabList = HostTabList
+export const Tab = HostTab
+export const TabPanel = HostTabPanel
+export const WidgetList = HostWidgetList
+export const WidgetListRow = HostWidgetListRow
+/** @experimental May change in any minor release. */
+export const SkeletonBlock = HostSkeletonBlock
+/** @experimental May change in any minor release. */
+export const SkeletonCards = HostSkeletonCards
+export const SkeletonRows = HostSkeletonRows
+
+/**
+ * Small editor controls: the same toggles, chips and key caps the editor's
+ * own panels and dialogs use.
+ *
+ * @experimental May change in any minor release.
+ */
+export const SegmentedControl = HostSegmentedControl
+/** @experimental May change in any minor release. */
+export const TagPill = HostTagPill
+/** @experimental May change in any minor release. */
+export const Kbd = HostKbd
+/** @experimental May change in any minor release. */
+export const ShortcutKeys = HostShortcutKeys
+
 export type { SegmentedControlOption, SegmentedControlProps } from '@ui/components/SegmentedControl'
 export type { TagPillProps, TagPillTone } from '@ui/components/TagPill'
 export type { KbdProps, ShortcutKeysProps } from '@ui/components/Kbd'

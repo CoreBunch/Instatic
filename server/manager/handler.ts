@@ -21,10 +21,10 @@ import { sessionCookie } from '../handlers/cms/session'
 import { requestAuditContext } from '../handlers/cms/shared'
 import { getSetupStatus } from '../repositories/setup'
 import { getMasterKeyFingerprint } from '../secrets/masterKey'
-import { SERVER_VERSION } from '../version'
+import { INSTATIC_VERSION } from '@core/version'
 import { safeParseValue, type Static, type TSchema } from '@core/utils/typeboxHelpers'
 import { MANAGER_API_PREFIX, MANAGER_API_VERSION, MANAGER_NAMESPACE, managerLayoutProblem } from './config'
-import { inspectStagedDatabase, revokeStagedSessions, sqlitePathOf, vacuumInto } from './database'
+import { holdStagedCampaigns, inspectStagedDatabase, revokeStagedSessions, sqlitePathOf, vacuumInto } from './database'
 import { exportPostgresToSqlite, postgresDatabaseSize } from './postgresBridge'
 import {
   FileHashCache,
@@ -36,6 +36,7 @@ import {
   walkFiles,
 } from './fsUtil'
 import { exclusive, serialized } from './lock'
+import { appliedCopy, claimedSource, emptyTarget } from './firstCopy'
 import { createLoginLink, findOwnerUserId, redeemLoginLink } from './loginLinks'
 import { hashCachePath, restoreStagingPath, stagedDatabasePath, stagedFilesDir } from './paths'
 import { discardPendingRestore, hasPendingRestore, readRestoreError, writePendingRestore } from './pending'
@@ -318,7 +319,7 @@ async function databaseSize(ctx: Context): Promise<number> {
 }
 
 function transferSummary(state: TransferState): Record<string, unknown> {
-  return { id: state.id, committed: state.committed, expiresAt: transferExpiresAt(state) }
+  return { id: state.id, committed: state.committed, expiresAt: transferExpiresAt(state), firstCopyOperation: state.firstCopyOperation }
 }
 
 async function handleInfo(ctx: Context): Promise<Response> {
@@ -326,9 +327,10 @@ async function handleInfo(ctx: Context): Promise<Response> {
   const migrations = await db<{ id: string }>`select id from schema_migrations order by id`
   const files = await walkFiles(ctx.uploadsDir, ctx.managerDir)
   const transfer = await loadTransfer(ctx.managerDir)
+  const { needsSetup } = await getSetupStatus(db)
   return jsonResponse({
     apiVersion: MANAGER_API_VERSION,
-    version: SERVER_VERSION,
+    version: INSTATIC_VERSION,
     database: { kind: ctx.dbPath ? 'sqlite' : 'postgres', sizeBytes: await databaseSize(ctx) },
     migrations: migrations.rows.map((row) => row.id),
     uploads: {
@@ -336,7 +338,9 @@ async function handleInfo(ctx: Context): Promise<Response> {
       fileCount: files.length,
     },
     secretKeyFingerprint: await getMasterKeyFingerprint().catch(() => null),
-    needsSetup: (await getSetupStatus(db)).needsSetup,
+    needsSetup,
+    empty: needsSetup && await emptyTarget(db, ctx.uploadsDir),
+    firstCopy: await appliedCopy(ctx.managerDir),
     pendingRestore: hasPendingRestore(ctx.managerDir),
     restoreError: await readRestoreError(ctx.managerDir),
     transfer: transfer ? transferSummary(transfer) : null,
@@ -358,7 +362,7 @@ function schemaNewer(sourceVersion: string | null, unknownMigrations: string[]):
   return managerError(
     409,
     'schema-newer',
-    `That database${source} is newer than this server (${SERVER_VERSION}). Upgrade this server first.`,
+    `That database${source} is newer than this server (${INSTATIC_VERSION}). Upgrade this server first.`,
     { unknownMigrations },
   )
 }
@@ -370,11 +374,16 @@ async function handleCreateSnapshot(ctx: Context): Promise<Response> {
       if (!(await hasSpaceFor(ctx.managerDir, await databaseSize(ctx)))) return noSpace()
       // A snapshot is a SQLite file on either engine: SQLite copies its own
       // file, Postgres writes its data out as one.
-      const writeCopy = dbPath
+      const copyDatabase = dbPath
         ? (dest: string) => vacuumInto(dbPath, dest)
         : async (dest: string) => {
             await exportPostgresToSqlite(ctx.databaseUrl, dest)
           }
+      // Held in the snapshot itself: one that is pulled is started elsewhere as it is.
+      const writeCopy = async (dest: string) => {
+        await copyDatabase(dest)
+        holdStagedCampaigns(dest)
+      }
       const snapshot = await createSnapshot(ctx.managerDir, writeCopy, hashes)
       await hashes.save(hashCachePath(ctx.managerDir))
       return jsonResponse(snapshot, { status: 201 })
@@ -500,6 +509,13 @@ async function handleOpenTransfer(ctx: Context): Promise<Response> {
       if (unknownMigrations.length > 0) return schemaNewer(body.source.version, unknownMigrations)
       const fingerprint = await getMasterKeyFingerprint().catch(() => null)
       const sourceFingerprint = body.source.secretKeyFingerprint ?? null
+      if (body.firstCopyOperation) {
+        if (existing && existing.firstCopyOperation !== body.firstCopyOperation) return busy()
+        if (!fingerprint || fingerprint !== sourceFingerprint || body.allowSecretKeyMismatch)
+          return managerError(409, 'secret-key-mismatch', 'A first copy requires matching encryption keys.')
+        if (await appliedCopy(ctx.managerDir) || !(await emptyTarget(ctx.runtime.db, ctx.uploadsDir)))
+          return managerError(409, 'not-empty', 'A first copy requires an empty destination.')
+      }
       if (!body.allowSecretKeyMismatch && sourceFingerprint && fingerprint && sourceFingerprint !== fingerprint) {
         return managerError(
           409,
@@ -536,7 +552,8 @@ async function readChunk(req: Request): Promise<Uint8Array | null> {
     if (done) break
     total += value.byteLength
     if (total > TRANSFER_CHUNK_BYTES) {
-      await reader.cancel()
+      // Released, not cancelled: the refusal waits for the rest to arrive.
+      reader.releaseLock()
       return null
     }
     parts.push(value)
@@ -614,7 +631,14 @@ async function handleCommit(ctx: Context, id: string): Promise<Response> {
       const staged = stagedDatabasePath(ctx.managerDir)
       const refusal = inspectForRestore(staged, ctx.manager.knownMigrationIds, null)
       if (refusal) return refusal
-      if (revokeSessions) revokeStagedSessions(staged)
+      if (state.firstCopyOperation) {
+        if (!claimedSource(staged))
+          return managerError(422, 'needs-setup', 'The source site needs an active owner.')
+        if (!(await emptyTarget(ctx.runtime.db, ctx.uploadsDir)))
+          return managerError(409, 'not-empty', 'The destination changed during the first copy.')
+      }
+      if (revokeSessions || state.firstCopyOperation) revokeStagedSessions(staged)
+      holdStagedCampaigns(staged)
 
       // The uploaded files were just read in full to verify them. Remember
       // their hashes under the paths they are about to be moved to, so the
@@ -629,6 +653,7 @@ async function handleCommit(ctx: Context, id: string): Promise<Response> {
 
       await writePendingRestore(ctx.managerDir, {
         kind: 'transfer',
+        firstCopy: state.firstCopyOperation ? { operation: state.firstCopyOperation, id: state.id } : undefined,
         createdAt: new Date().toISOString(),
         databaseApplied: false,
         keep: state.files.map((file) => file.path),

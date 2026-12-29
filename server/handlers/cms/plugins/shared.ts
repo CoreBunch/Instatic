@@ -52,6 +52,7 @@ import {
 } from '../../../repositories/pluginSecrets'
 import { collectEnabledAdminPages } from '@core/plugins/manifest'
 import { assertPathWithin } from '../../../util/pathWithin'
+import { assetContentVersion } from '../../../publish/assetVersion'
 import { badRequest, jsonResponse } from '../../../http'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { requestAuditContext } from '../shared'
@@ -330,9 +331,19 @@ export async function writePluginPackageFiles(
     }
   }
 
+  // The content version of each file a published page links, so its URL can
+  // name its body (see `server/publish/assetVersion.ts`).
+  const assetVersions: Record<string, string> = {}
+  for (const asset of manifest.frontend?.assets ?? []) {
+    const path = asset.kind === 'script' ? asset.src : asset.kind === 'style' ? asset.href : null
+    const content = path === null ? undefined : files[path.replace(/^\/+/g, '')]
+    if (path !== null && content !== undefined) assetVersions[path.replace(/^\/+/g, '')] = assetContentVersion(content)
+  }
+
   return {
     ...manifest,
     assetBasePath: `/uploads/${relativeBasePath}`,
+    assetVersions,
   }
 }
 

@@ -42,17 +42,28 @@ type MediaAssetMap = Map<string, MediaAsset>
 interface MediaPrefetchOptions {
   templateContext?: TemplateRenderDataContext
   loopData?: ReadonlyMap<string, ResolvedLoopRenderData>
+  /**
+   * Limit the tree walk to a subtree — the hole and loop fragment endpoints
+   * pass their fragment root so only assets that fragment can reference are
+   * fetched. Defaults to the page root (mirrors `prefetchLoopData`).
+   */
+  rootNodeId?: string
 }
 
 /**
  * Collect every `/uploads/...` path referenced by an image/media-typed prop
  * across the page tree.
  */
-function collectMediaPaths(page: Page, site: SiteDocument, registry: IModuleRegistry): Set<string> {
+function collectMediaPaths(
+  page: Page,
+  site: SiteDocument,
+  registry: IModuleRegistry,
+  rootNodeId: string,
+): Set<string> {
   const paths = new Set<string>()
   // Descend into referenced VC definition trees so an image/media prop inside a
   // VC body is resolved too (ISS-022).
-  walkRenderTree(page.nodes, page.rootNodeId, site, (node) => {
+  walkRenderTree(page.nodes, rootNodeId, site, (node) => {
     if (node.moduleId === 'base.visual-component-ref' && typeof node.props?.componentId === 'string') {
       const overrides = safePropOverrides(node.props)
       const vc = selectVisualComponentById(site, node.props.componentId.trim())
@@ -113,7 +124,8 @@ export async function prefetchMediaAssets(
   options: MediaPrefetchOptions = {},
 ): Promise<MediaAssetMap> {
   const map = new Map<string, MediaAsset>()
-  const paths = collectMediaPaths(page, site, registry)
+  const rootNodeId = options.rootNodeId ?? page.rootNodeId
+  const paths = collectMediaPaths(page, site, registry, rootNodeId)
   const entryReferences = collectEntryMediaReferences(options)
   if (paths.size === 0 && entryReferences.size === 0) return map
 

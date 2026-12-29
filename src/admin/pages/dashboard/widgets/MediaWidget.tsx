@@ -25,13 +25,11 @@ import { listCmsMediaAssets, type CmsMediaAsset } from '@core/persistence/cmsMed
 import { MediaViewerWindow } from '@admin/pages/media/components/MediaViewerWindow/MediaViewerWindow'
 import { useStandaloneMediaEditor } from '@admin/pages/media/hooks/useStandaloneMediaEditor'
 import { useMediaStats } from '../hooks/useDashboardStats'
+import { WidgetLoadError, WidgetRetry } from './WidgetLoadError'
 import styles from './widgets.module.css'
 
 // Indexes that get the accent tint vs. the muted surface in the
 // decorative empty state. Matches the original static design.
-const ACCENT_INDEXES = new Set([0, 5, 10, 15])
-const EMPTY_INDEXES = new Set([4, 8, 12])
-
 function formatSize(bytes: number): string {
   // Human-readable size — drops decimals for KB/MB but keeps one
   // significant decimal for GB/TB so "1.4 GB" reads naturally.
@@ -42,8 +40,7 @@ function formatSize(bytes: number): string {
 }
 
 export function MediaWidget({ span, editing }: DashboardWidgetRendererProps) {
-  const stats = useMediaStats()
-  const isLoading = stats === null
+  const { data: stats, loading: isLoading, error, refresh } = useMediaStats()
   const count = stats?.count
   const totalBytes = stats?.totalBytes
   const thumbs = stats?.latestThumbs ?? []
@@ -119,8 +116,10 @@ export function MediaWidget({ span, editing }: DashboardWidgetRendererProps) {
         span={span}
         editing={editing}
         loading={isLoading}
+        action={<WidgetRetry error={error} editing={editing} onRetry={refresh} />}
       >
-        {!isLoading && (<>
+        <WidgetLoadError message={error} />
+        {stats && (<>
         <StatValue
           value={(count ?? 0).toLocaleString()}
           sub={<span>files · {formatSize(totalBytes ?? 0)}</span>}
@@ -168,17 +167,7 @@ export function MediaWidget({ span, editing }: DashboardWidgetRendererProps) {
             })}
           </div>
         ) : (
-          // No media yet — render the original decorative mosaic.
-          <div className={styles.mediaGrid} aria-hidden="true">
-            {Array.from({ length: 16 }, (_, i) => {
-              const klass = ACCENT_INDEXES.has(i)
-                ? `${styles.mediaCell} ${styles.mediaCellAccent}`
-                : EMPTY_INDEXES.has(i)
-                  ? `${styles.mediaCell} ${styles.mediaCellEmpty}`
-                  : styles.mediaCell
-              return <span key={i} className={klass} />
-            })}
-          </div>
+          <p className={styles.widgetFootHint}>Nothing uploaded yet.</p>
         )}
         </>)}
       </Widget>

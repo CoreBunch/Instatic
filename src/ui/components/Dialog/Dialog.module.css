@@ -46,7 +46,7 @@
     align-items: center;
     gap: var(--space-s);
     background: var(--bg-surface-2);
-    padding: var(--space-l) var(--space-xl);
+    padding: var(--space-l) var(--space-2xl);
     border-bottom: 1px solid var(--divider);
 }
 
@@ -85,11 +85,33 @@
     overflow-y: auto;
 }
 
+/* How text in a dialog reads. `:where()` gives way to any class of the content. */
+:where(.body) {
+    color: var(--text-muted);
+    font-size: var(--text-m);
+    font-weight: 400;
+    line-height: 1.5;
+    text-wrap: pretty;
+}
+
+:where(.body p) {
+    margin: 0;
+}
+
+:where(.body > p + p) {
+    margin-top: var(--space-m);
+}
+
+:where(.body strong) {
+    color: var(--text-bright);
+    font-weight: 600;
+}
+
 .footer {
     display: flex;
     justify-content: flex-end;
     gap: var(--space-s);
-    padding: var(--space-l) var(--space-xl);
+    padding: var(--space-l) var(--space-2xl);
     border-top: 1px solid var(--divider);
     background: var(--bg-surface-2);
 }

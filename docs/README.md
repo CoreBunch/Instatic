@@ -29,6 +29,7 @@ docs/
 │   ├── site-shell.md               ← site config (breakpoints, classes, files, deps)
 │   ├── dependencies.md             ← Dependencies panel: registry proxy, install/remove, lock
 │   ├── email.md                    ← Email workspace: connectors (one-key providers, SES, SMTP), defaults, templates, activity
+│   ├── email-campaigns.md          ← Broadcasts, automations, consent, smart timing, the canvas email builder
 │   ├── members.md                  ← Site members: accounts, sessions, public endpoints, security rules
 │   ├── modules.md                  ← module engine + first-party blocks
 │   ├── data-workspace.md           ← Data workspace: table schema + field management UI
@@ -152,6 +153,7 @@ Three categories, three voices:
 | [features/branches.md](features/branches.md)                     | Site branches: fork, edit in isolation, preview links, three-way merge, version restore |
 | [features/dependencies.md](features/dependencies.md)             | Dependencies panel: npm registry proxy, browse, install, remove, lock |
 | [features/email.md](features/email.md)                           | Email workspace: connectors, defaults, templates, delivery activity  |
+| [features/email-campaigns.md](features/email-campaigns.md)       | Broadcasts, automations, consent, and the canvas email builder       |
 | [features/members.md](features/members.md)                       | Site members: sign-up, sign-in, sessions, tags, the public endpoints |
 | [features/modules.md](features/modules.md)                       | Module engine, defining first-party blocks                          |
 | [features/dashboard.md](features/dashboard.md)                   | Dashboard workspace, widgets, grid, customize mode                  |
@@ -227,6 +229,7 @@ Quick map from "where do I look for X?" to the canonical file:
 | Migrations                       | `server/db/migrations-pg.ts`, `server/db/migrations-sqlite.ts` |
 | Plugin SDK                       | `src/core/plugin-sdk/`                                   |
 | Plugin permission catalog        | `src/core/plugin-sdk/capabilities.ts`                    |
+| Plugin manifest schema + types   | `src/core/plugin-sdk/manifest/schema.ts`                 |
 | Plugin manifest parser           | `src/core/plugins/manifest.ts`                           |
 | Plugin worker + sandbox host     | `server/plugins/pluginWorker.ts`, `server/plugins/host/workerPool.ts`, `server/plugins/quickjs/vm.ts`, `server/plugins/modulePackVm.ts` |
 | Publisher                        | `src/core/publisher/`                                    |

@@ -17,4 +17,12 @@ describe('base.outlet render', () => {
   it('falls back to div for an unknown tag', () => {
     expect(OutletModule.render({ tag: 'bogus', customTag: '', html: '' } as never).html).toBe('<div data-instatic-content-region></div>')
   })
+  it('writes authored attributes after the content-region marker', () => {
+    expect(OutletModule.render({
+      tag: 'main',
+      customTag: '',
+      html: '',
+      htmlAttributes: { id: 'content', 'aria-label': 'Article' },
+    } as never).html).toBe('<main data-instatic-content-region aria-label="Article" id="content"></main>')
+  })
 })

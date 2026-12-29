@@ -59,6 +59,7 @@ import {
   ContextMenu,
   ContextMenuItem,
 } from '@ui/components/ContextMenu'
+import { selectCanPaste } from '@site/store/slices/clipboardSlice'
 import styles from './MultiSelectionInspector.module.css'
 
 interface MultiSelectionInspectorProps {
@@ -74,9 +75,10 @@ export function MultiSelectionInspector({
   const deleteNodes = useEditorStore((s) => s.deleteNodes)
   const copyNodes = useEditorStore((s) => s.copyNodes)
   const cutNodes = useEditorStore((s) => s.cutNodes)
+  const isEmail = useEditorStore((s) => s.editorSurface === 'email')
   const wrapNodes = useEditorStore((s) => s.wrapNodes)
   const pasteNode = useEditorStore((s) => s.pasteNode)
-  const canPaste = useEditorStore((s) => s.clipboardEntry !== null)
+  const canPaste = useEditorStore(selectCanPaste)
 
   // Resolve display names / tags / class chips against the active canvas page.
   // The selectors subscribe to STABLE references (page + visualComponents +
@@ -265,7 +267,7 @@ export function MultiSelectionInspector({
             y={wrapMenu.y}
             onClose={closeWrapMenu}
             onWrapContainer={handlers.wrapContainer}
-            onWrapLoop={handlers.wrapLoop}
+            onWrapLoop={isEmail ? undefined : handlers.wrapLoop}
           />,
           document.body,
         )}
@@ -278,7 +280,8 @@ interface WrapMenuProps {
   y: number
   onClose: () => void
   onWrapContainer: () => void
-  onWrapLoop: () => void
+  /** Omitted where there are no loops. */
+  onWrapLoop?: () => void
 }
 
 function WrapMenu({ x, y, onClose, onWrapContainer, onWrapLoop }: WrapMenuProps) {
@@ -294,12 +297,12 @@ function WrapMenu({ x, y, onClose, onWrapContainer, onWrapLoop }: WrapMenuProps)
         </span>
         Container
       </ContextMenuItem>
-      <ContextMenuItem onClick={onWrapLoop}>
+      {onWrapLoop && <ContextMenuItem onClick={onWrapLoop}>
         <span aria-hidden="true">
           <BoxStackSolidIcon size={13} />
         </span>
         Loop
-      </ContextMenuItem>
+      </ContextMenuItem>}
     </ContextMenu>
   )
 }

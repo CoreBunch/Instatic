@@ -38,7 +38,7 @@ import type {
 } from '@core/page-tree'
 import { deepEqual } from '@core/utils/deepEqual'
 
-type SiteChangeKind = 'structure' | 'content' | 'style'
+type SiteChangeKind = 'structure' | 'content' | 'style' | 'dependencies'
 
 export class ForbiddenSiteChangeError extends Error {
   // The TS `erasableSyntaxOnly` lint forbids constructor-parameter properties,
@@ -60,6 +60,7 @@ const CAP_FOR_KIND: Record<SiteChangeKind, CoreCapability> = {
   structure: 'site.structure.edit',
   content: 'site.content.edit',
   style: 'site.style.edit',
+  dependencies: 'runtime.dependencies',
 }
 
 interface DiffContext {
@@ -79,9 +80,23 @@ function requireChange(ctx: DiffContext, kind: SiteChangeKind, path: string, det
 }
 
 /**
+ * What the dependency lock would have the server install and serve: per
+ * entry its key, the package name the install uses (the entry's own `name`,
+ * which is not always the key), and the version. Timestamps and the requested
+ * range are bookkeeping and are left out.
+ */
+function lockedVersions(shell: SiteShell | null): Record<string, { name: string; version: string }> {
+  const packages = shell?.runtime?.dependencyLock?.packages ?? {}
+  return Object.fromEntries(
+    Object.entries(packages).map(([key, entry]) => [key, { name: entry.name, version: entry.version }]),
+  )
+}
+
+/**
  * Validate the diff between `previous` and `next` shell against the caller's
  * capabilities. Throws `ForbiddenSiteChangeError` on the first disallowed
- * change. No-ops when the caller holds all three site-write capabilities.
+ * change. Apart from the dependency lock, no-ops when the caller holds all
+ * three site-write capabilities.
  *
  * Pages are NOT included in the diff — they are managed by the /pages endpoint.
  */
@@ -90,6 +105,13 @@ export function validateSiteWriteDiff(
   next: SiteShell,
   capabilities: readonly CoreCapability[],
 ): void {
+  // The dependency lock decides which packages the server downloads, installs
+  // and serves, so changing it takes `runtime.dependencies` whatever else the
+  // caller may edit. The resolve endpoint, which produces locks, asks the same.
+  if (!deepEqual(lockedVersions(previous), lockedVersions(next))) {
+    requireChange({ capabilities }, 'dependencies', 'runtime.dependencyLock', 'locked packages changed')
+  }
+
   // Fast path: a caller with the full set never needs the diff — they can
   // make any change. Saves cycles on the common case.
   if (

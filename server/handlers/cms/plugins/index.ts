@@ -30,7 +30,8 @@
  * context to one of the per-route handlers in the topic files (`install.ts`,
  * `state.ts`, `settings.ts`, `pack.ts`, `records.ts`, `events.ts`). The
  * opaque `runtime` pass-through is matched first, before the admin gate. The
- * lifecycle hook orchestration lives in `lifecycle.ts`; cross-cutting helpers
+ * lifecycle hook orchestration lives in `lifecycle.ts`; the transaction that
+ * writes a plugin row in `storeManifest.ts`; cross-cutting helpers
  * (`pluginsPayload`, audit envelope, permission grants, on-disk assets)
  * live in `shared.ts`.
  */

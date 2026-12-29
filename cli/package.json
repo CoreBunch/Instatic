@@ -1,5 +1,5 @@
 {
-  "name": "@instatic/cli",
+  "name": "@instatic-cms/cli",
   "version": "1.0.0",
   "description": "Scoped command-line access to an Instatic CMS installation",
   "license": "MIT",

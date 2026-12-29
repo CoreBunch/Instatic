@@ -331,7 +331,7 @@ class HookBus {
    *
    * @param contextExtras  Additional context fields forwarded to every
    *   handler alongside `{ pluginId }`. Used by `publish.html` to pass
-   *   `{ siteId, pageId, slug }`.
+   *   `{ siteId, pageId, slug, path }`.
    * Recipients, by filter (the overloads below): the entry cells filter takes
    * a recipient check, always; the HTML filter a recipient check or
    * `'everyone'`; the media URL chain has its own registration and runs for

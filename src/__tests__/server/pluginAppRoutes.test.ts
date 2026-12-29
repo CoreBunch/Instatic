@@ -20,7 +20,7 @@ import { handleCmsRequest } from '../../../server/handlers/cms'
 import { memberAppRequestFrame } from '../../../server/members/apps/approval'
 import { resetMemberAppLimits } from '../../../server/members/apps/handler'
 import { resetMemberLimits } from '../../../server/members/limits'
-import { flushMemberMail } from '../../../server/members/mail'
+import { flushBackgroundMail } from '../../../server/mail/background'
 import { createMember, grantMemberTag, saveMemberSettings } from '../../../server/members/repository'
 import { createMemberSession } from '../../../server/members/sessions'
 import { pkceChallengeForVerifier } from '../../../server/oauth/secrets'
@@ -98,7 +98,7 @@ describe('apps on plugin member routes', () => {
   })
 
   afterEach(async () => {
-    await flushMemberMail()
+    await flushBackgroundMail()
     resetPublicOrigins()
     await h.cleanup()
     await rm(uploadsDir, { recursive: true, force: true })

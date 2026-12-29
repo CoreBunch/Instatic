@@ -32,6 +32,7 @@ function resetEditorStore() {
     activePageId: null,
     activeDocument: null,
     previewClassStyles: null,
+    previewClassAssignment: null,
     activeClassId: null,
     selectedNodeId: null,
   } as Parameters<typeof useEditorStore.setState>[0])
@@ -82,5 +83,23 @@ describe('ClassStyleInjector module-emitted classes', () => {
     })
 
     await waitFor(() => expect(injectedCss()).toContain('.commerce-checkout'))
+  })
+
+  it('has the CSS of a class nothing uses while it is hovered in the picker', async () => {
+    render(<ClassStyleInjector targetDocument={document} />)
+    await act(async () => {
+      useEditorStore.setState({
+        site: makeSite({
+          breakpoints: DEFAULT_BREAKPOINTS,
+          pages: [makePage({ nodes: { root: makeNode({ id: 'root', moduleId: 'base.body' }) } })],
+          styleRules: { [CHECKOUT_RULE.id]: CHECKOUT_RULE },
+        }),
+      } as Parameters<typeof useEditorStore.setState>[0])
+    })
+    expect(injectedCss()).not.toContain('.commerce-checkout')
+    await act(async () => useEditorStore.getState().setPreviewNodeClass('root', CHECKOUT_RULE.id))
+    expect(injectedCss()).toContain('.commerce-checkout')
+    await act(async () => useEditorStore.getState().clearPreviewNodeClass('root', CHECKOUT_RULE.id))
+    expect(injectedCss()).not.toContain('.commerce-checkout')
   })
 })

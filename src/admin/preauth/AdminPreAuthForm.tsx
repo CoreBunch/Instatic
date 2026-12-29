@@ -2,7 +2,6 @@ import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Button } from '@ui/components/Button'
 import { Input } from '@ui/components/Input'
-import { DatabaseSolidIcon } from 'pixel-art-icons/icons/database-solid'
 import { LoaderIcon } from 'pixel-art-icons/icons/loader'
 import {
   getCurrentCmsUser,
@@ -14,18 +13,25 @@ import {
 } from '@core/persistence/auth'
 import panelStyles from '../AdminEntry.module.css'
 import styles from './AdminPreAuthForm.module.css'
+import { ForgotPasswordForm } from './ForgotPasswordForm'
+import { PreAuthPanel } from './PreAuthPanel'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import { isValidEmail } from '@core/utils/email'
 import { MIN_PASSWORD_LENGTH } from '@core/utils/passwordPolicy'
 
 // Phase the unauthenticated form can be in. 'mfa' is a sub-state reached
-// only after a login submit returns `mfaRequired: true` — never set by the
-// boot hook directly.
-export type PreAuthPhase = 'setup' | 'login' | 'mfa'
+// only after a login submit returns `mfaRequired: true`, and 'forgot' only
+// from the login form's "Forgot password?" — neither is set by the boot hook.
+export type PreAuthPhase = 'setup' | 'login' | 'mfa' | 'forgot'
+
+const RESET_UNAVAILABLE_REASON =
+  'Password reset needs outgoing email, which is not set up on this site.'
 
 interface AdminPreAuthFormProps {
   phase: PreAuthPhase
   publicSite: CmsPublicSite
+  /** Can the site email a reset link? Decides whether "Forgot password?" is enabled. */
+  passwordResetAvailable: boolean
   initialError: string | null
   onPhaseChange: (phase: PreAuthPhase) => void
   onAuthenticated: (user: CmsCurrentUser) => void
@@ -37,7 +43,7 @@ interface PhaseCopy {
   submitPending: string
 }
 
-const PHASE_COPY: Record<PreAuthPhase, PhaseCopy> = {
+const PHASE_COPY: Record<Exclude<PreAuthPhase, 'forgot'>, PhaseCopy> = {
   setup: { title: 'Set Up CMS', submit: 'Create Admin', submitPending: 'Setting up' },
   login: { title: 'Admin Login', submit: 'Sign In', submitPending: 'Signing in' },
   mfa: { title: 'Two-Factor Authentication', submit: 'Verify', submitPending: 'Verifying' },
@@ -64,6 +70,7 @@ async function runAuthAction(
 export function AdminPreAuthForm({
   phase,
   publicSite,
+  passwordResetAvailable,
   initialError,
   onPhaseChange,
   onAuthenticated,
@@ -126,14 +133,16 @@ export function AdminPreAuthForm({
     }, 'MFA verification failed', setSubmitting, setError)
   }
 
+  if (phase === 'forgot') {
+    return (
+      <PreAuthPanel publicSite={publicSite} title="Reset Password">
+        <ForgotPasswordForm initialEmail={email} onBack={() => onPhaseChange('login')} />
+      </PreAuthPanel>
+    )
+  }
+
   const copy = PHASE_COPY[phase]
   const submitLabel = submitting ? copy.submitPending : copy.submit
-
-  // Pre-auth brand row: when the install has picked a favicon, render it
-  // in place of the default icon AND swap the "Instatic" label for
-  // the operator-configured site name. When neither is set, keep the
-  // default mark + product name so a fresh clone still looks like itself.
-  const brandLabel = publicSite.name ?? 'Instatic'
 
   const onSubmit =
     phase === 'setup' ? handleSetup :
@@ -141,120 +150,117 @@ export function AdminPreAuthForm({
     handleLogin
 
   return (
-    <main className={panelStyles.page}>
-      <section className={panelStyles.panel} aria-labelledby="admin-entry-title">
-        <div className={styles.brandRow}>
-          {publicSite.faviconUrl ? (
-            <img
-              className={styles.brandFavicon}
-              src={publicSite.faviconUrl}
-              alt=""
-              aria-hidden="true"
-              draggable={false}
+    <PreAuthPanel publicSite={publicSite} title={copy.title}>
+      <form className={styles.form} onSubmit={onSubmit}>
+        {phase === 'mfa' ? (
+          <label className={styles.field} htmlFor={mfaCodeId}>
+            <span>Authentication code</span>
+            <Input
+              id={mfaCodeId}
+              value={mfaCode}
+              onChange={(event) => setMfaCode(event.target.value)}
+              required
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              data-testid="admin-mfa-code"
             />
-          ) : (
-            <div className={styles.brandIcon} aria-hidden="true">
-              <DatabaseSolidIcon size={16} />
-            </div>
-          )}
-          <span>{brandLabel}</span>
-        </div>
-
-        <h1 id="admin-entry-title" className={panelStyles.title}>{copy.title}</h1>
-
-        <form className={styles.form} onSubmit={onSubmit}>
-          {phase === 'mfa' ? (
-            <label className={styles.field} htmlFor={mfaCodeId}>
-              <span>Authentication code</span>
+          </label>
+        ) : phase === 'setup' && (
+          <>
+            <label className={styles.field} htmlFor={siteNameId}>
+              <span>Site name</span>
               <Input
-                id={mfaCodeId}
-                value={mfaCode}
-                onChange={(event) => setMfaCode(event.target.value)}
+                id={siteNameId}
+                value={siteName}
+                onChange={(event) => setSiteName(event.target.value)}
                 required
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                data-testid="admin-mfa-code"
+                autoComplete="organization"
               />
             </label>
-          ) : phase === 'setup' && (
-            <>
-              <label className={styles.field} htmlFor={siteNameId}>
-                <span>Site name</span>
-                <Input
-                  id={siteNameId}
-                  value={siteName}
-                  onChange={(event) => setSiteName(event.target.value)}
-                  required
-                  autoComplete="organization"
-                />
-              </label>
 
-              {/* Optional, and public: this is what author bindings render on
-                  published pages. Left blank they render nothing — which is
-                  why it is offered here rather than only on the account page. */}
-              <label className={styles.field} htmlFor={displayNameId}>
-                <span>Your name <span className={styles.hint}>optional, shown on published pages</span></span>
-                <Input
-                  id={displayNameId}
-                  value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                  autoComplete="name"
-                  data-testid="admin-setup-display-name"
-                />
-              </label>
-            </>
+            {/* Optional, and public: this is what author bindings render on
+                published pages. Left blank they render nothing — which is
+                why it is offered here rather than only on the account page. */}
+            <label className={styles.field} htmlFor={displayNameId}>
+              <span>Your name <span className={styles.hint}>optional, shown on published pages</span></span>
+              <Input
+                id={displayNameId}
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                autoComplete="name"
+                data-testid="admin-setup-display-name"
+              />
+            </label>
+          </>
+        )}
+
+        {phase !== 'mfa' && (
+          <>
+            <label className={styles.field} htmlFor={emailId}>
+              <span>Email</span>
+              <Input
+                id={emailId}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                required
+                type="email"
+                autoComplete="email"
+              />
+            </label>
+
+            <label className={styles.field} htmlFor={passwordId}>
+              <span>Password</span>
+              <Input
+                id={passwordId}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+                minLength={phase === 'setup' ? MIN_PASSWORD_LENGTH : undefined}
+                type="password"
+                autoComplete={phase === 'setup' ? 'new-password' : 'current-password'}
+              />
+            </label>
+          </>
+        )}
+
+        {error && (
+          <p role="alert" className={panelStyles.error}>
+            {error}
+          </p>
+        )}
+
+        <Button
+          variant="primary"
+          size="md"
+          type="submit"
+          fullWidth
+          disabled={submitting}
+          aria-busy={submitting}
+        >
+          {submitting && (
+            <LoaderIcon size={14} className={styles.spinIcon} aria-hidden="true" />
           )}
+          <span>{submitLabel}</span>
+        </Button>
 
-          {phase !== 'mfa' && (
-            <>
-              <label className={styles.field} htmlFor={emailId}>
-                <span>Email</span>
-                <Input
-                  id={emailId}
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                  type="email"
-                  autoComplete="email"
-                />
-              </label>
-
-              <label className={styles.field} htmlFor={passwordId}>
-                <span>Password</span>
-                <Input
-                  id={passwordId}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                  minLength={phase === 'setup' ? MIN_PASSWORD_LENGTH : undefined}
-                  type="password"
-                  autoComplete={phase === 'setup' ? 'new-password' : 'current-password'}
-                />
-              </label>
-            </>
-          )}
-
-          {error && (
-            <p role="alert" className={panelStyles.error}>
-              {error}
-            </p>
-          )}
-
+        {phase === 'login' && (
           <Button
-            variant="primary"
+            variant="ghost"
             size="md"
-            type="submit"
             fullWidth
-            disabled={submitting}
-            aria-busy={submitting}
+            disabled={!passwordResetAvailable}
+            tooltip={passwordResetAvailable ? undefined : RESET_UNAVAILABLE_REASON}
+            tooltipOpenOnFocus
+            onClick={() => {
+              setError(null)
+              onPhaseChange('forgot')
+            }}
+            data-testid="admin-forgot-password"
           >
-            {submitting && (
-              <LoaderIcon size={14} className={styles.spinIcon} aria-hidden="true" />
-            )}
-            <span>{submitLabel}</span>
+            Forgot password?
           </Button>
-        </form>
-      </section>
-    </main>
+        )}
+      </form>
+    </PreAuthPanel>
   )
 }

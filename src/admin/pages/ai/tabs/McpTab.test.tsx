@@ -31,9 +31,14 @@ describe('McpTab', () => {
     expect(screen.getByText(/Hosted clients connect from the cloud/i)).toBeTruthy()
     expect(screen.getByText(/Leave OAuth Client ID and Secret empty/i)).toBeTruthy()
 
+    expect(screen.getByText(/Tools that edit pages or content run in your Site editor or Content workspace/)).toBeTruthy()
+
     fireEvent.click(screen.getByRole('button', { name: /Personal token Local and CLI clients/i }))
 
     expect(screen.getByRole('heading', { name: /create a personal token/i })).toBeTruthy()
     expect(screen.getByRole('button', { name: /create access token/i })).toBeTruthy()
+    // Both setup paths say that editing tools need the owner's workspace open.
+    expect(screen.getByText('Editing needs your workspace open')).toBeTruthy()
+    expect(screen.getByText(/Keep it open in a browser, signed in as you/)).toBeTruthy()
   })
 })

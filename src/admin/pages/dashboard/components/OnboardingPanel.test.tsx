@@ -40,11 +40,12 @@ function fakeSite(): SiteDocument {
 }
 
 const FACTS: OnboardingFacts = {
-  identity: 'active',
-  framework: 'active',
-  homePage: 'active',
-  plugin: 'active',
-  team: 'active',
+  loading: false,
+  framework: false,
+  homePage: false,
+  email: false,
+  team: false,
+  plugin: false,
 }
 
 describe('OnboardingPanel framework import', () => {
@@ -70,9 +71,9 @@ describe('OnboardingPanel framework import', () => {
         </MemoryRouter>,
       )
 
-      // Open the framework-import dialog from the "Choose Core Framework import" step.
+      // Open the framework-import dialog from the "Choose your styling base" step.
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /^import$/i }))
+        fireEvent.click(screen.getByRole('button', { name: /^choose$/i }))
       })
 
       // Apply the default (full) import.
@@ -88,5 +89,37 @@ describe('OnboardingPanel framework import', () => {
       loadSpy.mockRestore()
       saveSpy.mockRestore()
     }
+  })
+})
+
+describe('OnboardingPanel links', () => {
+  function renderPanel(facts: OnboardingFacts) {
+    render(
+      <MemoryRouter initialEntries={['/admin/dashboard']}>
+        <OnboardingPanel facts={facts} onDismiss={() => {}} onFrameworkImported={() => {}} />
+      </MemoryRouter>,
+    )
+  }
+
+  it('opens GitHub and the Pro page in a new tab without counting them as steps', () => {
+    const openSpy = spyOn(window, 'open').mockImplementation(() => null)
+    try {
+      renderPanel(FACTS)
+      fireEvent.click(screen.getByRole('button', { name: 'Star on GitHub' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Explore Instatic Pro' }))
+      expect(openSpy.mock.calls.map((call) => call[0])).toEqual([
+        'https://github.com/CoreBunch/Instatic',
+        'https://instatic.com/pro',
+      ])
+      expect(screen.getByText(/0 of 5 steps complete/)).toBeTruthy()
+    } finally {
+      openSpy.mockRestore()
+    }
+  })
+
+  it('says the site is all set once every step is done', () => {
+    renderPanel({ loading: false, framework: true, homePage: true, email: true, team: true, plugin: true })
+    expect(screen.getByRole('heading', { name: 'You’re all set' })).toBeTruthy()
+    expect(screen.getByText(/5 of 5 steps complete/)).toBeTruthy()
   })
 })

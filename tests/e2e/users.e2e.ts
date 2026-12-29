@@ -34,6 +34,37 @@ test.describe('users and roles', () => {
     await expect(page.getByText(email)).toBeVisible()
   })
 
+  test('invited admin user chooses a password and signs in (USERS-004)', async ({ page, browser }) => {
+    await login(page)
+    const email = `invite-${Date.now()}@example.com`
+    const password = 'invitation-test-password'
+    await page.goto('/admin/users')
+    await page.getByRole('button', { name: 'Invite user', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Invite user' })
+    await dialog.getByLabel('Email address').fill(email)
+    await dialog.getByRole('combobox', { name: 'Role' }).click()
+    await page.getByRole('option', { name: 'Client', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Create invitation link' }).click()
+    await completeStepUp(page)
+    const link = await page.getByLabel(`Link for ${email}`).inputValue()
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(userRow(page, email)).toContainText('Pending')
+
+    const context = await browser.newContext()
+    try {
+      const recipient = await context.newPage()
+      await recipient.goto(link)
+      await recipient.getByLabel('Choose a password').fill(password)
+      await recipient.getByLabel('Repeat the password').fill(password)
+      await recipient.getByRole('button', { name: 'Accept invitation' }).click()
+      await expect(recipient.getByTestId('admin-invitation-done')).toBeVisible()
+      await loginAs(recipient, email, password)
+    } finally { await context.close() }
+    await page.reload()
+    await expect(userRow(page, email)).toContainText('Active')
+    await expect(userRow(page, email)).toContainText('Client')
+  })
+
   test('owner edits, suspends, resets, activates, and deletes a non-owner user (USERS-001)', async ({
     page,
     browser,
@@ -78,17 +109,17 @@ test.describe('users and roles', () => {
       await expect(ownerRow).not.toHaveAttribute('aria-current', 'true')
       await expect(row).toHaveAttribute('aria-current', 'true')
       const selectedCell = row.getByRole('cell').first()
-      const panelStyle = await panel.evaluate((element) => {
-        const { backgroundColor, borderTopLeftRadius } = getComputedStyle(element)
-        return { backgroundColor, radius: borderTopLeftRadius }
-      })
+      const panelRadius = await panel.evaluate((element) => getComputedStyle(element).borderTopLeftRadius)
+      const plainCell = ownerRow.getByRole('cell').first()
+      const plainColor = await plainCell.evaluate((element) => getComputedStyle(element).backgroundColor)
       await row.hover()
-      await expect(selectedCell).toHaveCSS('background-color', panelStyle.backgroundColor)
+      // The selected row stands out from the filled rows around it, hovered or not.
+      await expect(selectedCell).not.toHaveCSS('background-color', plainColor)
       await expect(selectedCell).toHaveCSS('box-shadow', 'none')
-      await expect(selectedCell).toHaveCSS('border-top-left-radius', panelStyle.radius)
-      await expect(row.getByRole('cell').last()).toHaveCSS('border-top-right-radius', panelStyle.radius)
+      await expect(selectedCell).toHaveCSS('border-top-left-radius', panelRadius)
+      await expect(row.getByRole('cell').last()).toHaveCSS('border-top-right-radius', panelRadius)
       await panel.hover()
-      await expect(selectedCell).toHaveCSS('background-color', panelStyle.backgroundColor)
+      await expect(selectedCell).not.toHaveCSS('background-color', plainColor)
       await page.screenshot({ path: '.tmp/evidence/admin-user-inspector.png' })
       await panel.getByRole('button', { name: 'Close details' }).click()
       await expect(row).not.toHaveAttribute('aria-current', 'true')

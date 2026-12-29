@@ -14,8 +14,11 @@
  *
  * Plugins SHOULD declare `apiVersion` explicitly; `definePlugin` defaults to
  * the current host version when omitted.
+ *
+ * @experimental May change in any minor release.
  */
 export const PLUGIN_API_VERSION = 1
+/** @experimental May change in any minor release. */
 export const MIN_SUPPORTED_PLUGIN_API_VERSION = 1
 export type PluginApiVersion = number
 
@@ -23,6 +26,8 @@ export type PluginApiVersion = number
  * Decide whether a manifest's `apiVersion` is compatible with this host. The
  * manifest validator wires this in so the rejection happens at the ingress
  * boundary (zip read / JSON install) before any side effect.
+ *
+ * @experimental May change in any minor release.
  */
 export function isCompatiblePluginApiVersion(version: number): boolean {
   return (

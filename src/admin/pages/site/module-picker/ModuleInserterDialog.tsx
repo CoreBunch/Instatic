@@ -92,12 +92,14 @@ type InserterZone = 'search' | 'grid' | 'rail'
 
 const EMPTY_COMPONENTS: VisualComponent[] = []
 const EMPTY_LAYOUTS: SavedLayout[] = []
-const SECTIONS: readonly SectionDefinition[] = [
+const SITE_SECTIONS: readonly SectionDefinition[] = [
   { id: 'modules', name: 'Modules', accent: 'lilac', icon: AppGridPlusGlyphIcon },
   { id: 'layouts', name: 'Layouts', accent: 'sky', icon: LayoutSolidIcon },
   { id: 'components', name: 'Components', accent: 'mint', icon: BoxStackSolidIcon },
   { id: 'recent', name: 'Recent', accent: 'rose', icon: CalendarSolidIcon },
 ]
+/** An email has no components. */
+const EMAIL_SECTIONS = SITE_SECTIONS.filter(({ id }) => id !== 'components')
 
 export function ModuleInserterDialog({
   triggerRef,
@@ -124,6 +126,8 @@ export function ModuleInserterDialog({
   const setActiveBreakpoint = useEditorStore((s) => s.setActiveBreakpoint)
   const canvasPage = useEditorStore(selectActiveCanvasPage)
   const insertionContext = useModuleInsertionContext()
+  const isEmail = insertionContext.surface === 'email'
+  const SECTIONS = isEmail ? EMAIL_SECTIONS : SITE_SECTIONS
   const {
     isFavorite,
     toggleFavorite,
@@ -352,7 +356,7 @@ export function ModuleInserterDialog({
 
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [backdropRef, items, onClose, phone, pickItem, section, selectedItem, selectedKey, view, zone])
+  }, [backdropRef, items, onClose, phone, pickItem, section, SECTIONS, selectedItem, selectedKey, view, zone])
 
   function updateView(next: InserterView) {
     setPrefs(writeModuleInserterView(next, phone))
@@ -545,7 +549,7 @@ export function ModuleInserterDialog({
               value={query}
               onValueChange={setQuery}
               onFocus={() => setZone('search')}
-              placeholder={phone ? `Search ${selectedSection.name.toLowerCase()}…` : 'Search every module, layout & component...'}
+              placeholder={phone ? `Search ${selectedSection.name.toLowerCase()}…` : isEmail ? 'Search every module & layout...' : 'Search every module, layout & component...'}
               aria-label={phone ? `Search ${selectedSection.name.toLowerCase()}` : 'Search modules'}
               className={styles.searchField}
             />
@@ -615,7 +619,7 @@ export function ModuleInserterDialog({
                         toggleFavorite(recentRefForItem(item))
                       }}
                       onPointerDown={handlePointerDown}
-                      onContextMenu={handleItemContextMenu}
+                      onContextMenu={isEmail ? undefined : handleItemContextMenu}
                     />
                   </Fragment>
                 ))}

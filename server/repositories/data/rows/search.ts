@@ -59,7 +59,7 @@ interface SearchDataRowsVisibility {
  * `visibility.ownerUserId` restricts the result set to rows owned by the
  * caller — required for `content.edit.own`-only roles so a slug fragment
  * typed in spotlight can't surface other authors' row metadata. Callers
- * with broad visibility (`canSeeAllDataRows`) should omit the filter.
+ * who is not limited to its own rows (`seesOnlyOwnRows`) should omit the filter.
  *
  * Both `lower()` and `LIKE` are ANSI SQL — safe for Postgres and SQLite.
  */

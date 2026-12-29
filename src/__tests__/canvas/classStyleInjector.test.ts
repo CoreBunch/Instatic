@@ -5,9 +5,34 @@ import {
   generateCanvasClassCSS,
   generateForcedStateCSS,
 } from '@site/canvas/canvasClassCss'
-import { generateFrameworkColorUtilityClasses } from '@core/framework'
+import {
+  buildCoreFrameworkSettings,
+  generateFrameworkColorUtilityClasses,
+  generateFrameworkUtilityClasses,
+} from '@core/framework'
 import { classKindSelector, type StyleRule } from '@core/page-tree'
-import type { RenderResolvedMedia } from '@core/publisher'
+import { PUBLISHER_LAYERED_RESET_CSS, treeShakeStyleRulesBySignature, type RenderResolvedMedia } from '@core/publisher'
+import { generateFrameworkColorUtilityClasses } from '@core/framework'
+
+const layerColors = {
+  tokens: [
+    {
+      id: 'primary-token',
+      category: 'Brand',
+      slug: 'primary',
+      lightValue: 'hsla(238, 100%, 62%, 1)',
+      darkValue: 'hsla(238, 100%, 42%, 1)',
+      darkModeEnabled: false,
+      generateUtilities: { text: true, background: false, border: false, fill: false },
+      generateTransparent: false,
+      generateShades: { enabled: false, count: 0 },
+      generateTints: { enabled: false, count: 0 },
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ],
+}
 
 function makeClass(
   id: string,
@@ -89,6 +114,56 @@ describe('generateCanvasClassCSS', () => {
     expect(css).toContain(':where(body)')
     // Body color isn't pinned — UA default applies until user CSS overrides.
     expect(css).not.toMatch(/\[data-breakpoint-id\][^{]*\{[^}]*color:\s*#000/)
+  })
+
+  /**
+   * Cascade layers. Everything this builder returns is wrapped in
+   * `@layer user-authored` by ClassStyleInjector, and imported stylesheets land
+   * in that same layer via UserStylesheetInjector. Rules sitting DIRECTLY in
+   * `user-authored` outrank rules in its nested sublayers, so an unlayered
+   * reset here beat every rule of an imported Tailwind sheet (whose output is
+   * entirely layered, nested one level deeper once wrapped). The canvas then
+   * previewed CMS defaults — `:where(body) { font-family: system-ui }` winning
+   * over the site's own font — while the published page rendered correctly.
+   */
+  it('declares the baseline layer order before populating either layer', () => {
+    const css = generateCanvasClassCSS({}, [])
+    const order = css.indexOf('@layer instatic-reset, instatic-framework;')
+    expect(order).toBe(0)
+    expect(order).toBeLessThan(css.indexOf('@layer instatic-reset {'))
+  })
+
+  it('wraps the publisher reset inside the reset layer', () => {
+    const css = generateCanvasClassCSS({}, [])
+    const layerStart = css.indexOf('@layer instatic-reset {')
+    expect(layerStart).toBeGreaterThan(-1)
+    // The reset's rules must sit inside the layer block, not beside it.
+    expect(css.indexOf(':where(body)')).toBeGreaterThan(layerStart)
+  })
+
+  it('leaves author class CSS unlayered so it still wins', () => {
+    const css = generateCanvasClassCSS({ hero: makeClass('hero', { color: 'red' }) }, [])
+    const ruleAt = css.search(/\.hero\b/)
+    expect(ruleAt).toBeGreaterThan(-1)
+    // Nothing re-opens a baseline layer after the class rules begin.
+    expect(css.slice(ruleAt)).not.toContain('@layer instatic-')
+  })
+
+  it('starts with the same layered reset a published page ships', () => {
+    // One definition for both surfaces: if they drift, the preview lies.
+    expect(generateCanvasClassCSS({}, []).startsWith(PUBLISHER_LAYERED_RESET_CSS)).toBe(true)
+  })
+
+  it('layers framework tokens but not the utility classes an author applies', () => {
+    const utilities = generateFrameworkColorUtilityClasses(layerColors)
+    const css = generateCanvasClassCSS(utilities, [], [], layerColors)
+    const layerStart = css.indexOf('@layer instatic-framework {')
+    const layerEnd = css.indexOf('\n}\n', layerStart)
+    expect(layerStart).toBeGreaterThan(-1)
+    expect(css.slice(layerStart, layerEnd)).toContain('--primary:')
+    const utilityAt = css.indexOf('.text-primary')
+    expect(utilityAt).toBeGreaterThan(layerEnd)
+    expect(css.slice(layerEnd)).not.toContain('@layer')
   })
 
   it('uses the viewport context media query for canvas breakpoint styles', () => {
@@ -218,6 +293,54 @@ describe('generateCanvasClassCSS', () => {
     expect(css).toContain('--primary: hsla(238, 100%, 62%, 1);')
     expect(css).toContain('.text-primary')
     expect(css).toContain('color: var(--primary);')
+  })
+})
+
+// The canvas has no framework.css, so the framework utilities a page uses must
+// reach the canvas stylesheet through the class registry (#807, #564).
+describe('framework utility classes on the canvas', () => {
+  const framework = buildCoreFrameworkSettings({ includeUtilities: true })
+  const frameworkClasses = generateFrameworkUtilityClasses(framework)
+  const utility = (name: string): StyleRule => {
+    const rule = Object.values(frameworkClasses).find((candidate) => candidate.name === name)
+    if (!rule) throw new Error(`Core Framework has no ${name} utility`)
+    return rule
+  }
+  /** The canvas path: the injector's tree-shake, then the canvas generator. */
+  const canvasCss = (styleRules: Record<string, StyleRule>, usedIds: string[]) =>
+    generateCanvasClassCSS(
+      treeShakeStyleRulesBySignature(styleRules, [...usedIds].sort().join('\0')),
+      [],
+      [],
+      framework.colors,
+      framework.typography,
+      framework.spacing,
+      framework.preferences,
+    )
+
+  it('draws a framework utility class assigned on the page', () => {
+    const css = canvasCss(frameworkClasses, [utility('gap-m').id])
+
+    expect(css).toContain('--space-m:')
+    expect(css).toMatch(/\.gap-m \{\s*gap: var\(--space-m\);/)
+  })
+
+  it('leaves out the framework utilities nothing uses', () => {
+    const css = canvasCss(frameworkClasses, [utility('gap-m').id])
+
+    expect(css).not.toContain('.gap-l ')
+    expect(css).not.toContain('.padding-m ')
+  })
+
+  it('emits framework utilities before authored classes, as framework.css comes before style.css', () => {
+    // Same `order` as the utility and first in the registry: only the block
+    // order can put the utility first.
+    const card = makeClass('card', { gap: '0' })
+    const gapM = utility('gap-m')
+    const css = canvasCss({ card, [gapM.id]: gapM }, [card.id, gapM.id])
+
+    expect(css.indexOf('.gap-m ')).toBeGreaterThan(-1)
+    expect(css.indexOf('.gap-m ')).toBeLessThan(css.indexOf('.card '))
   })
 })
 

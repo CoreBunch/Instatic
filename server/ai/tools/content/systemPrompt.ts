@@ -37,7 +37,7 @@ Writing:
     relation (multi) → { rowId: string }[]
     body → markdown string
 - content_set_document_fields(documentId, fields) — batch write; prefer this when generating a whole post.
-- content_set_document_status(documentId, status, scheduledAt?) — draft / unpublished / published / scheduled.
+- content_set_document_status(documentId, status, scheduledAt?, publishedAt?) — draft / unpublished / published / scheduled. publishedAt (with 'published' only, now or past) publishes under that date, e.g. to backdate migrated posts; without it a re-publish keeps the existing date.
 - content_delete_document(documentId) — soft delete; user can restore via the Trash UI.
 - content_set_document_author(documentId, userId) — requires content.edit.any.
 

@@ -72,7 +72,7 @@ import { radiusCorners } from '@site/property-controls/cornerRadii'
 
 import { use, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useEditorStore } from '@site/store/store'
+import { selectActiveCanvasPage, useEditorStore } from '@site/store/store'
 import { styleRuleSelector } from '@core/page-tree'
 import { useEditorPermissions } from '@site/editorPermissionsContext'
 import { useShallow } from 'zustand/react/shallow'
@@ -221,6 +221,12 @@ export function BreakpointSelectionOverlay({
     permissions.canEditStructure || permissions.canEditContent || permissions.canEditStyle
   const showRings = anyEditCap
   const showSelectorHighlight = showRings && Boolean(highlightedSelector)
+  // Locked layers cannot be deleted, so with nothing deletable in the
+  // selection the trash button is disabled and says why.
+  const nothingDeletable = useEditorStore((s) => {
+    const page = selectActiveCanvasPage(s)
+    return s.selectedNodeIds.every((id) => page?.nodes[id]?.locked === true)
+  })
   const showToolbar =
     permissions.canEditStructure &&
     selectedNodeIds.length > 0 &&
@@ -425,7 +431,8 @@ export function BreakpointSelectionOverlay({
         iconOnly
         tone="danger"
         aria-label="Delete selected layers"
-        tooltip="Delete selected layers"
+        tooltip={nothingDeletable ? 'Locked layers cannot be deleted. Unlock first.' : 'Delete selected layers'}
+        disabled={nothingDeletable}
         className={styles.selectionToolbarButton}
         onClick={deleteSelectedLayers}
       >

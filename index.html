@@ -10,12 +10,16 @@
       Plugin-runtime import map.
 
       Plugin bundles externalize the names below (`react`, `react-dom`,
-      `react/jsx-runtime`, `@instatic/host-ui`, `@instatic/host-hooks`,
-      `@instatic/plugin-sdk`) so they don't ship their own React or design
+      `react/jsx-runtime`, `@instatic-cms/plugin-sdk` and its `/host-ui` and
+      `/host-hooks` subpaths) so they don't ship their own React or design
       system. At runtime, the browser resolves those bare specifiers through
       this import map to the static shim files in `public/runtime/*.js`,
       which re-export from `globalThis.__instatic` — the live host
       instances populated by `src/admin/pluginRuntimeBootstrap.ts`.
+
+      The three `@instatic/*` keys are the names the SDK used before 1.0.
+      Plugin zips installed on live sites carry them in their editor
+      bundles, so they stay: removing one breaks an installed plugin.
 
       Note: import maps must appear BEFORE the first ES module script that
       depends on them. They're parsed eagerly; any later module-script
@@ -28,9 +32,12 @@
         "react/jsx-runtime": "/runtime/react-jsx-runtime.js",
         "react/jsx-dev-runtime": "/runtime/react-jsx-dev-runtime.js",
         "react-dom": "/runtime/react-dom.js",
+        "@instatic-cms/plugin-sdk": "/runtime/plugin-sdk.js",
+        "@instatic-cms/plugin-sdk/host-ui": "/runtime/host-ui.js",
+        "@instatic-cms/plugin-sdk/host-hooks": "/runtime/host-hooks.js",
+        "@instatic/plugin-sdk": "/runtime/plugin-sdk.js",
         "@instatic/host-ui": "/runtime/host-ui.js",
-        "@instatic/host-hooks": "/runtime/host-hooks.js",
-        "@instatic/plugin-sdk": "/runtime/plugin-sdk.js"
+        "@instatic/host-hooks": "/runtime/host-hooks.js"
       }
     }
     </script>

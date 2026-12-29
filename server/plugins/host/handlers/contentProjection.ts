@@ -215,9 +215,11 @@ export async function resolveTableBySlug(
 }
 
 /**
- * Compute the denormalized slug for a row. Mirrors what the host's CMS
- * handlers do at the boundary: prefer `cells.slug` when the table has a
- * slug field; fall back to an empty string for tables without one.
+ * The slug a plugin's cells carry: `cells.slug` when the table has a slug
+ * field, an empty string otherwise. A plugin's slug is stored as given (it
+ * may hold characters the admin's own normaliser would drop); the caller
+ * writes the same value to the `slug` cell with `cellsWithSlug`, so the
+ * column and the cell never part.
  */
 export function denormalizeSlug(table: DataTable, cells: Record<string, unknown>): string {
   const hasSlugField = table.fields.some((f) => f.id === 'slug')

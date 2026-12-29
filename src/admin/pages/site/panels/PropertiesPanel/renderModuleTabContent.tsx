@@ -40,10 +40,13 @@ import { isFormSettingsModule } from './formSettingsAnalysis'
 
 const FORM_DIALOG_KEYS = new Set(['action', 'method', 'successBehavior', 'successMessage', 'redirectUrl', 'honeypotName', 'minSubmitSeconds'])
 const FORM_SETUP_KEYS = new Set(['mode', 'formId', 'targetTableId', 'memberAction'])
+// A file input stores private attachments, never a table field or a text value.
+const FILE_INPUT_HIDDEN_KEYS = new Set(['fieldId', 'value', 'pattern', 'min', 'max', 'minLength', 'maxLength', 'placeholder', 'readOnly', 'autocomplete'])
 
 interface ModuleTabContentArgs {
   selectedNode: PageNode | null
   selectedNodeId: string | null
+  isEmail: boolean
   definition: AnyModuleDefinition | null | undefined
   resolvedPropsForBreakpoint: Record<string, unknown> | null
   overrideKeys: Set<string>
@@ -58,10 +61,14 @@ interface ModuleTabContentArgs {
   onClearDynamicBinding: (propKey: string) => void
 }
 
+/** Settings of a page's browser: how a link opens, when a picture loads. */
+const WITHOUT_EFFECT_IN_EMAIL = new Set(['target', 'disabled', 'buttonType', 'loading', 'fetchPriority', 'decoding'])
+
 export function renderModuleTabContent(args: ModuleTabContentArgs): React.ReactNode {
   const {
     selectedNode,
     selectedNodeId,
+    isEmail,
     definition,
     resolvedPropsForBreakpoint,
     overrideKeys,
@@ -99,6 +106,7 @@ export function renderModuleTabContent(args: ModuleTabContentArgs): React.ReactN
     isFormSettingsModule(selectedNode.moduleId)
 
   const formSelected = showFormSettings && selectedNode.moduleId === 'base.form'
+  const fileInputSelected = selectedNode.moduleId === 'base.input' && selectedNode.props.inputType === 'file'
   const renderControl = (key: string, control: PropertyControl) => {
     if (control.condition && !evaluateCondition(control.condition, resolvedPropsForBreakpoint)) {
       return null
@@ -142,7 +150,7 @@ export function renderModuleTabContent(args: ModuleTabContentArgs): React.ReactN
   const dialogControls: Record<string, React.ReactNode> = {}
   const sidebarControls: React.ReactNode[] = []
   for (const [key, control] of Object.entries(definition.schema)) {
-    if (control.hidden || (formSelected && FORM_SETUP_KEYS.has(key))) continue
+    if (control.hidden || (formSelected && FORM_SETUP_KEYS.has(key)) || (fileInputSelected && FILE_INPUT_HIDDEN_KEYS.has(key)) || (isEmail && WITHOUT_EFFECT_IN_EMAIL.has(key))) continue
     if (formSelected && FORM_DIALOG_KEYS.has(key)) {
       dialogControls[key] = renderControl(key, { ...control, layout: 'stacked' })
     } else {

@@ -5,7 +5,7 @@
  */
 import { getErrorMessage } from '@core/utils/errorMessage'
 import type { DbClient } from '../db/client'
-import { CORE_MAIL_SOURCE } from './activity'
+import { isPluginMailSource } from './activity'
 import type { QueuedMail } from './queue'
 
 /**
@@ -50,15 +50,14 @@ export interface QueuedMailOutcome {
 let outcomeHandler: ((db: DbClient, outcome: QueuedMailOutcome) => void) | null = null
 
 /**
- * Hear what becomes of every queued email that has a `source` other than
- * the core. The plugin host uses this to tell a plugin about its own mail.
+ * Hear what becomes of every queued email a plugin asked for. The plugin host uses this to tell a plugin about its own mail.
  */
 export function setQueuedMailOutcomeHandler(handler: ((db: DbClient, outcome: QueuedMailOutcome) => void) | null): void {
   outcomeHandler = handler
 }
 
 export function announceOutcome(db: DbClient, mail: QueuedMail, status: 'sent' | 'failed', reason: MailFailureReason | null): void {
-  if (mail.source === CORE_MAIL_SOURCE || !outcomeHandler) return
+  if (!isPluginMailSource(mail.source) || !outcomeHandler) return
   try {
     outcomeHandler(db, {
       source: mail.source,

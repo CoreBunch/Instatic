@@ -21,7 +21,7 @@
     list-style: none;
     min-height: 0;
     overflow-y: auto;
-    margin: auto 0 0;
+    margin: 0;
     padding: 0;
 }
 
@@ -84,7 +84,6 @@
 .feed {
     display: grid;
     gap: 0;
-    margin-top: auto;
 }
 
 .feedRow {
@@ -147,9 +146,6 @@
     letter-spacing: 0.04em;
 }
 
-.feedEmpty {
-    padding: var(--space-l) 0;
-}
 
 /* ── Plugin list row ───────────────────────────────────────────────── */
 .pluginRow {
@@ -294,6 +290,12 @@
     color: var(--text-muted);
 }
 
+.widgetFootHint {
+    margin: auto 0 0;
+    font-size: var(--text-s);
+    color: var(--text-muted);
+}
+
 .widgetHint + .widgetHint {
     margin-top: var(--space-xs);
 }
@@ -313,10 +315,6 @@
     background: var(--bg-surface-3);
 }
 
-.mediaCellAccent {
-    background: var(--accent-4);
-    opacity: 0.6;
-}
 
 .mediaCellEmpty {
     background: var(--bg-surface);

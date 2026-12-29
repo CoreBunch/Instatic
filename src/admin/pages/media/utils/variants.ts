@@ -15,29 +15,32 @@ import { decode as decodeBlurHash } from 'blurhash'
 import type { CmsMediaAsset, CmsMediaVariant } from '@core/persistence/cmsMedia'
 
 /**
- * Choose the smallest variant ≥ targetWidth (in CSS pixels, scaled by DPR).
- * Returns the original `publicPath` when no variant is suitable — guarantees
- * the caller always has SOME url to display.
+ * Choose the smallest variant ≥ targetWidth (in CSS pixels, scaled by DPR),
+ * or the largest one when none is big enough: new ladders top at the
+ * intrinsic-width WebP (same pixels, a fraction of the bytes), and even
+ * legacy 2048-capped ladders trade a marginal resolution shortfall for not
+ * downloading a multi-MB PNG. Null when the asset has no variants.
+ */
+export function pickVariant(
+  asset: Pick<CmsMediaAsset, 'variants'>,
+  targetCssWidth: number,
+): CmsMediaVariant | null {
+  if (!asset.variants.length) return null
+  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio ?? 1 : 1
+  const targetPx = Math.ceil(targetCssWidth * dpr)
+  const sorted: CmsMediaVariant[] = [...asset.variants].sort((a, b) => a.width - b.width)
+  return sorted.find((v) => v.width >= targetPx) ?? sorted[sorted.length - 1]
+}
+
+/**
+ * The url of `pickVariant`'s choice. Returns the original `publicPath` when
+ * the asset has no variants, so the caller always has SOME url to display.
  */
 export function pickVariantUrl(
   asset: Pick<CmsMediaAsset, 'publicPath' | 'variants'>,
   targetCssWidth: number,
 ): string {
-  if (!asset.variants.length) return asset.publicPath
-  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio ?? 1 : 1
-  const targetPx = Math.ceil(targetCssWidth * dpr)
-  const sorted: CmsMediaVariant[] = [...asset.variants].sort((a, b) => a.width - b.width)
-  // First variant ≥ target wins. Falls back to the largest variant (or the
-  // original) when nothing's big enough — handles the "browser wants 4K,
-  // we only have 1024" case gracefully.
-  for (const v of sorted) {
-    if (v.width >= targetPx) return v.path
-  }
-  // No variant is large enough → the largest variant still beats the
-  // original: new ladders top at the intrinsic-width WebP (same pixels,
-  // fraction of the bytes), and even legacy 2048-capped ladders trade a
-  // marginal resolution shortfall for not downloading a multi-MB PNG.
-  return sorted[sorted.length - 1].path
+  return pickVariant(asset, targetCssWidth)?.path ?? asset.publicPath
 }
 
 /**

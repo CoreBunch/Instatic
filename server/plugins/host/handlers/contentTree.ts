@@ -9,7 +9,7 @@
 
 import { parsePageNodeTree } from '@core/page-tree'
 import type { DataRow, DataTable } from '@core/data/schemas'
-import type { ContentAccessMode } from '@core/plugin-sdk/contentSchemas'
+import type { ContentAccessMode } from '@core/plugin-sdk'
 import type { DbClient } from '../../../db/client'
 import { MAIN_SCOPE } from '../../../branches/scope'
 import { mutatePageTree, readPageTree } from '../../../ai/content/treeService'

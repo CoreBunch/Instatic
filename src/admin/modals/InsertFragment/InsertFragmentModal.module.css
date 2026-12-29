@@ -7,13 +7,6 @@
   gap: var(--space-m);
 }
 
-.body {
-  margin: 0;
-  font-size: var(--text-m);
-  color: var(--text);
-  line-height: 1.4;
-}
-
 .fileRow {
   display: flex;
   align-items: center;

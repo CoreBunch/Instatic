@@ -30,9 +30,20 @@ async function submit(page: Page, action: string, email?: string, password?: str
   for (const field of await form.locator('input[type=text][required],input:not([type])[required],textarea[required]').all()) {
     if (await field.isVisible() && !(await field.inputValue())) await field.fill('Demo member')
   }
-  const response = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/_instatic/members/' + action)
-  await Promise.all([response, form.locator('button[type=submit],input[type=submit],button:not([type])').first().click()])
+  // The form script reads the response and only then either shows its result
+  // or sends the page on with location.assign. Waiting for the response alone
+  // lets the next goto race that redirect and abort, so wait for the outcome.
+  const loaded = page.waitForEvent('load')
+  const shown = form.and(page.locator('[data-instatic-form-state=success],[data-instatic-form-state=error]')).waitFor()
+  // The losing wait would reject on its own later; it is not an error.
+  loaded.catch(() => {})
+  shown.catch(() => {})
+  await form.locator('button[type=submit],input[type=submit],button:not([type])').first().click()
+  await Promise.race([loaded, shown])
   await page.waitForLoadState('networkidle')
+  if (await form.count() && await form.getAttribute('data-instatic-form-state') === 'error') {
+    throw new Error('The ' + action + ' form reported an error at ' + new URL(page.url()).pathname)
+  }
 }
 
 export async function checkMembership(origin: string, raw: unknown, live: boolean, output?: string) {

@@ -8,6 +8,7 @@
  *
  * Exposed via the plugin SDK as `Bars`.
  */
+import { Tooltip } from '../Tooltip'
 import styles from './charts.module.css'
 
 export interface BarsProps {
@@ -37,6 +38,8 @@ export interface BarsProps {
    * muted historical baseline. Defaults to none (every bar muted).
    */
   accentIndexes?: readonly number[]
+  /** What each bar says when it is pointed at, in the order of `data`. */
+  labels?: readonly string[]
   /** Pixel gap between bars. Default: 3. */
   gap?: number
 }
@@ -46,6 +49,7 @@ export function Bars({
   tint,
   height = 76,
   accentIndexes,
+  labels,
   gap = 3,
 }: BarsProps) {
   const max = Math.max(1, ...data)
@@ -71,13 +75,10 @@ export function Bars({
       {data.map((v, i) => {
         const px = Math.max(2, Math.round((v / max) * height))
         const active = accentSet?.has(i) ?? false
-        return (
-          <span
-            key={i}
-            className={active ? styles.barActive : undefined}
-            style={{ height: px }}
-          />
-        )
+        const bar = <span key={i} className={active ? styles.barActive : undefined} style={{ height: px }} />
+        const label = labels?.[i]
+        // The whole height answers, not only a bar two pixels tall.
+        return label ? <Tooltip key={i} content={label}><div className={styles.barCell}>{bar}</div></Tooltip> : bar
       })}
     </div>
   )

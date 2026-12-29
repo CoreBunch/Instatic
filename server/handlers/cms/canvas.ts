@@ -1,6 +1,6 @@
 import type { AuthUser } from '../../repositories/users'
 import { canvasModules, canvasCollections } from '../../canvas/catalog'
-import { canReadTable, hasContentRowAccess } from '../../auth/dataAccess'
+import { canSeeTableSchema } from '../../auth/dataAccess'
 import { getBranch } from '../../repositories/branches'
 import { renderBranchPreview } from '../../publish/branchPreview'
 import { Type } from '@sinclair/typebox'
@@ -44,7 +44,7 @@ async function visitBranch(db: DbClient, scope: BranchScope, user: AuthUser, url
   } catch { return badRequest('Invalid public site path') }
   if (target.origin !== url.origin || /^\/(admin|_instatic)(\/|$)/.test(target.pathname)) return badRequest('Expected a public site path')
   await runPublishFlush()
-  const page = await renderBranchPreview(db, scope.branchId, target, 'signed-out')
+  const page = await renderBranchPreview(db, scope.branchId, target, 'signed-out', user)
   if (page && !page.ok) return page
   return page ? jsonResponse({ html: await page.text() }, { headers: { 'Cache-Control': 'private, no-store' } }) : jsonResponse({ error: 'Branch route not found' }, { status: 404 })
 }
@@ -52,7 +52,7 @@ async function visitBranch(db: DbClient, scope: BranchScope, user: AuthUser, url
 async function readCatalog(db: DbClient, scope: BranchScope, user: AuthUser, params: URLSearchParams) {
   if (params.has('table') || params.has('collections') || params.has('search')) {
     const tables = await listDataTablesWithCounts(db, scope)
-    const visible = tables.filter(table => hasContentRowAccess(user) || canReadTable(user, table))
+    const visible = tables.filter(table => canSeeTableSchema(user, table))
     const result = canvasCollections(visible, params.get('table'), params.get('search') ?? '')
     return result ? jsonResponse(result) : jsonResponse({ error: 'Collection not found' }, { status: 404 })
   }
@@ -136,7 +136,7 @@ export async function handleCanvas(req: Request, db: DbClient, scope: BranchScop
     styles: rule.styles, priorities: rule.stylePriorities, contexts: rule.contextStyles,
     contextPriorities: rule.contextStylePriorities, ...references.get(rule.id),
   }))
-  const html = await renderReviewDocument(db, scope, site, page, composed, { width, height })
+  const html = await renderReviewDocument(db, scope, site, page, composed, { width, height }, user)
   if (revision !== await inspectRevision(db, scope, id)) {
     return jsonResponse({ error: 'Page or site styles changed during inspection. Inspect again.' }, { status: 409 })
   }

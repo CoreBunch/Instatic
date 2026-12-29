@@ -162,7 +162,7 @@ The `Related` section is mandatory. It tells the reader what to read next and wh
 
 6. **Forbidden patterns are listed explicitly.** Every feature doc has a "Forbidden patterns" or "Gotchas" section that names the wrong way to do the thing, in addition to the right way. Agents that only see the happy path will reinvent the wrong pattern.
 
-7. **No history. No "we used to ..." No comparisons to previous designs.** The repo is pre-release. There is one current design. Document that. Git remembers the rest.
+7. **No history. No "we used to ..." No comparisons to previous designs.** There is one current design. Document that. Git remembers the rest.
 
 8. **No aspiration. No "we plan to ..."** If it's planned but not built, it goes in `docs/plans/`, not in a feature or reference doc.
 
@@ -218,7 +218,7 @@ Do not add a feature doc for an internal refactor, a one-off utility, or a bug f
 - The feature it described was removed.
 - The doc was a plan and the plan shipped (move the lasting parts into `features/` or `reference/`, delete the rest).
 
-Pre-release rule applies: **no deprecation notes, no "this is being replaced", no archives of old docs.** Delete is delete.
+The same rule applies here: **no deprecation notes, no "this is being replaced", no archives of old docs.** Delete is delete.
 
 ---
 

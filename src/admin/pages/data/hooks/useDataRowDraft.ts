@@ -16,6 +16,9 @@ export function useDataRowDraft(
   const [saveError, setSaveError] = useState<string | null>(null)
   const latest = useRef(row.cells)
   const persisted = useRef(row.cells)
+  // What the server last stored. It can differ from what was sent: a slug is
+  // normalised on the way in, and a plugin filter may rewrite any cell.
+  const stored = useRef(row.cells)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const inFlight = useRef<Promise<DataRow | null> | null>(null)
 
@@ -36,6 +39,7 @@ export function useDataRowDraft(
       while (latest.current !== persisted.current) {
         const snapshot = latest.current
         savedRow = await onSave(row.id, snapshot)
+        stored.current = savedRow.cells
         persisted.current = snapshot
         setSavedCells(snapshot)
         setHasSavedChanges(true)
@@ -51,7 +55,7 @@ export function useDataRowDraft(
     }
   }
 
-  function flush(): Promise<DataRow | null> {
+  function save(): Promise<DataRow | null> {
     clearTimer()
     if (inFlight.current) return inFlight.current
     if (latest.current === persisted.current) return Promise.resolve(row)
@@ -59,12 +63,28 @@ export function useDataRowDraft(
     return inFlight.current
   }
 
+  /**
+   * Save, then show what the server stored. Called when the user leaves a
+   * field or the row, never by the pause timer: replacing the text while
+   * someone is still typing in it would move it under their caret.
+   */
+  async function flush(): Promise<DataRow | null> {
+    const savedRow = await save()
+    if (savedRow && latest.current === persisted.current && latest.current !== stored.current) {
+      latest.current = stored.current
+      persisted.current = stored.current
+      setCells(stored.current)
+      setSavedCells(stored.current)
+    }
+    return savedRow
+  }
+
   function setCell(fieldId: string, value: unknown) {
     const next = { ...latest.current, [fieldId]: value }
     latest.current = next
     setCells(next)
     clearTimer()
-    timer.current = setTimeout(() => void flush(), DEBOUNCE_MS)
+    timer.current = setTimeout(() => void save(), DEBOUNCE_MS)
   }
 
   return { cells, isDirty: cells !== savedCells, isSaving, hasSavedChanges, saveError, setCell, flush }

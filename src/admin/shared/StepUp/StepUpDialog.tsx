@@ -17,6 +17,7 @@
  * consistent behaviour across the admin.
  */
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { Button } from '@ui/components/Button'
 import { Input } from '@ui/components/Input'
 import styles from './StepUpDialog.module.css'
@@ -81,7 +82,8 @@ export function StepUpDialog({
 
   const confirmDisabled = submitting || password.length === 0 || (mfaRequired && mfaCode.trim().length === 0)
 
-  return (
+  // On the body, like every dialog: the page under it may be inert.
+  return createPortal(
     <div
       className={styles.backdrop}
       role="presentation"
@@ -159,6 +161,7 @@ export function StepUpDialog({
           </div>
         </form>
       </section>
-    </div>
+    </div>,
+    document.body,
   )
 }

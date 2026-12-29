@@ -7,7 +7,7 @@
  * a sensible default when the cell is missing or malformed.
  */
 
-import { NodeTreeSchema, type NodeTree } from '@core/page-tree'
+import { NodeTreeSchema, normalizePageSlug, pageSlugError, type NodeTree } from '@core/page-tree'
 import type { BaseNode } from '@core/page-tree'
 import {
   DataFieldSchema,
@@ -135,15 +135,58 @@ export function readSlugCell(cells: DataRowCells): string {
 }
 
 /**
- * Derive the denormalized, routable slug for a row in a given table.
- * Returns an empty string when the table has no slug field — the unique
- * index on `data_rows` excludes empty strings, so non-routable tables can
- * hold many rows without slug conflicts.
+ * Derive the routable slug for a row from its `slug` cell. Returns an empty
+ * string when the table has no slug field: the unique index on `data_rows`
+ * excludes empty strings, so non-routable tables can hold many rows without
+ * slug conflicts.
+ *
+ * A page slug is a path (`docs/getting-started`), so the pages table keeps
+ * its slashes; every other table gets one kebab-case segment.
  */
-export function slugForTable(table: Pick<DataTable, 'fields'>, cells: DataRowCells): string {
+export function slugForTable(table: Pick<DataTable, 'kind' | 'fields'>, cells: DataRowCells): string {
   if (!dataTableHasField(table, 'slug')) return ''
   const rawSlug = readSlugCell(cells)
+  if (table.kind === 'page') return normalizePageSlug(rawSlug)
   return rawSlug ? slugFromTitle(rawSlug) : ''
+}
+
+/**
+ * Why `slug` cannot be stored on a row of this table, or null when it can.
+ * Only a page has rules a slug can break after normalising: it must not be
+ * empty and must not start with a reserved public route.
+ */
+export function rowSlugError(table: Pick<DataTable, 'kind' | 'fields'>, slug: string): string | null {
+  if (table.kind !== 'page' || !dataTableHasField(table, 'slug')) return null
+  return pageSlugError(slug)
+}
+
+/**
+ * The cells to store beside `slug` in the `slug` column. A row's slug lives
+ * in both places, and every reader is entitled to find the same value in
+ * each: the router and the unique index read the column, the admin shows the
+ * cell. A table without a slug field has no cell to keep in step.
+ */
+export function cellsWithSlug(
+  table: Pick<DataTable, 'fields'>,
+  cells: DataRowCells,
+  slug: string,
+): DataRowCells {
+  if (!dataTableHasField(table, 'slug')) return cells
+  if (cells.slug === slug || (slug === '' && cells.slug === undefined)) return cells
+  return { ...cells, slug }
+}
+
+/**
+ * Settle a row's slug before a write: the normalised slug for the column and
+ * the cells carrying that same value. The one step every writer that takes a
+ * slug from cells goes through.
+ */
+export function settleRowSlug(
+  table: Pick<DataTable, 'kind' | 'fields'>,
+  cells: DataRowCells,
+): { cells: DataRowCells; slug: string } {
+  const slug = slugForTable(table, cells)
+  return { cells: cellsWithSlug(table, cells, slug), slug }
 }
 
 export function readBodyCell(cells: DataRowCells): string {

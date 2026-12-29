@@ -2,6 +2,7 @@ import { extname, resolve, sep } from 'node:path'
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib'
 import { readdirSync } from 'node:fs'
 import { SESSION_COOKIE_NAME } from './auth/tokens'
+import { uploadedAssetCacheControl } from './publish/assetVersion'
 
 const MIME_TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
@@ -639,4 +640,33 @@ export function hardenUploadResponse(response: Response): Response {
     statusText: response.statusText,
     headers,
   })
+}
+
+/**
+ * Headers for a hardened response under `/uploads/plugins/<id>/<version>/...`.
+ *
+ * The editor's preview iframe loads plugin bundles with
+ * `sandbox="allow-scripts"` (no `allow-same-origin`), which puts the iframe in
+ * an opaque origin — module fetches across that boundary need CORS. Plugin
+ * assets are distribution code (frontend bundles, plugin-shipped images), so
+ * allow-all is correct here. Non-plugin uploads stay default-deny.
+ *
+ * A published page links a plugin file as `...?v=<content version>`. While
+ * `v` names the file on disk the browser may keep it; any other request (the
+ * editor, an older page, a reinstall of different bytes) revalidates.
+ */
+export async function openPluginUploadResponse(
+  hardened: Response,
+  uploadsDir: string,
+  pathname: string,
+  url: URL,
+): Promise<Response> {
+  const headers = new Headers(hardened.headers)
+  headers.set('access-control-allow-origin', '*')
+  headers.set('cross-origin-resource-policy', 'cross-origin')
+  const urlVersion = url.searchParams.get('v')
+  const filePath = urlVersion ? resolveStaticPath(uploadsDir, pathname.slice('/uploads'.length)) : null
+  const cacheControl = urlVersion && filePath ? await uploadedAssetCacheControl(filePath, urlVersion) : null
+  if (cacheControl) headers.set('cache-control', cacheControl)
+  return new Response(hardened.body, { status: hardened.status, statusText: hardened.statusText, headers })
 }

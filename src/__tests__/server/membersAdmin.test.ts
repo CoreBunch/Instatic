@@ -12,7 +12,7 @@ import { DEFAULT_MEMBER_SETTINGS } from '@core/members'
 import { nowIso } from '@core/utils/isoDate'
 import { resetPublicOrigins } from '../../../server/auth/security'
 import { createMemberApp } from '../../../server/members/apps/store'
-import { flushMemberMail } from '../../../server/members/mail'
+import { flushBackgroundMail } from '../../../server/mail/background'
 import { resetMemberLimits } from '../../../server/members/limits'
 import {
   createMember,
@@ -46,7 +46,7 @@ describe('members admin API', () => {
   })
 
   afterEach(async () => {
-    await flushMemberMail()
+    await flushBackgroundMail()
     resetPublicOrigins()
     await h.cleanup()
   })
@@ -326,7 +326,7 @@ describe('members admin API', () => {
 
     const invite = (json: unknown) => h.cms(`${BASE}/invite`, { method: 'POST', cookie: owner, json })
     const inviteMails = async () => {
-      await flushMemberMail()
+      await flushBackgroundMail()
       const { rows } = await h.db<{ to_address: string; body_text: string | null }>`
         select to_address, body_text from mail_outbox where kind = 'member.invite' order by id
       `

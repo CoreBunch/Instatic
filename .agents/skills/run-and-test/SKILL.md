@@ -9,7 +9,7 @@ Instatic is a Bun server plus a Vite admin app, backed by SQLite in development.
 
 | Stack | Command | Ports | Database | Use for |
 |---|---|---|---|---|
-| Dev | `bun run dev` | 3000 / 5173 | `.tmp/dev.db`, persistent | Manual testing in a browser |
+| Dev | `bun run dev` | 3001 / 5173, or the next free pair (read the printed URL) | `.tmp/dev.db`, persistent; one stack per database | Manual testing in a browser |
 | E2E | `bun run e2e:serve` | 3002 | `.tmp/e2e-agent.db`, **wiped each start** | Automated testing |
 
 The E2E stack builds the admin (`bun run build`) and serves it from the Bun server on one origin, so the suite exercises the bundle users get and has no Vite dev server in it. Every run starts with that build (about 10 to 30 s). It deliberately runs without `--watch`: publishing writes baked HTML and churns SQLite, which under watch reloads the server mid-test and tears the run down.

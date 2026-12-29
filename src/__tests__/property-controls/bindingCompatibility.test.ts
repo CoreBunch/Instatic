@@ -3,6 +3,9 @@ import {
   BINDING_COMPATIBILITY,
   getDynamicBindingMode,
   isFieldBindable,
+  loopFieldEligibility,
+  metaFieldEligibility,
+  RICH_TEXT_IN_PLAIN_TEXT_REASON,
   type PropertyControlKind,
 } from '@admin/shared/DataBindingPicker/bindingCompatibility'
 import type { DataMetaField } from '@core/data/schemas'
@@ -112,6 +115,39 @@ describe('isFieldBindable', () => {
 
   it('group + text → false (group has no bindings)', () => {
     expect(isFieldBindable('group', metaField('f', 'text'))).toBe(false)
+  })
+})
+
+describe('picker eligibility of rich text fields (issue 687 part A)', () => {
+  const unavailable = { status: 'unavailable', reason: RICH_TEXT_IN_PLAIN_TEXT_REASON }
+
+  it('a rich text table field is unavailable, with a reason, for plain-text controls', () => {
+    expect(metaFieldEligibility('text', metaField('body', 'richText'))).toEqual(unavailable)
+    expect(metaFieldEligibility('textarea', metaField('body', 'richText'))).toEqual(unavailable)
+  })
+
+  it('a rich text loop field is unavailable, with a reason, for plain-text controls', () => {
+    const body = { id: 'body', label: 'Body', format: 'html' as const }
+    expect(loopFieldEligibility('text', body)).toEqual(unavailable)
+    expect(loopFieldEligibility('textarea', body)).toEqual(unavailable)
+  })
+
+  it('a rich text field is offered to a rich text control', () => {
+    expect(metaFieldEligibility('richtext', metaField('body', 'richText'))).toEqual({ status: 'offered' })
+    expect(loopFieldEligibility('richtext', { id: 'body', label: 'Body', format: 'html' })).toEqual({ status: 'offered' })
+  })
+
+  it('plain fields stay offered to plain-text controls', () => {
+    expect(metaFieldEligibility('text', metaField('title', 'text'))).toEqual({ status: 'offered' })
+    expect(metaFieldEligibility('textarea', metaField('summary', 'longText'))).toEqual({ status: 'offered' })
+    expect(loopFieldEligibility('text', { id: 'slug', label: 'Slug' })).toEqual({ status: 'offered' })
+  })
+
+  it('unrelated fields are hidden rather than explained', () => {
+    expect(metaFieldEligibility('text', metaField('cover', 'media'))).toEqual({ status: 'hidden' })
+    expect(metaFieldEligibility('number', metaField('body', 'richText'))).toEqual({ status: 'hidden' })
+    expect(loopFieldEligibility('text', { id: 'cover', label: 'Cover', format: 'media' })).toEqual({ status: 'hidden' })
+    expect(loopFieldEligibility('image', { id: 'body', label: 'Body', format: 'html' })).toEqual({ status: 'hidden' })
   })
 })
 

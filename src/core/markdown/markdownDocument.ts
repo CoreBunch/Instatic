@@ -131,6 +131,9 @@ function tokenToBlockNode(token: Token): JSONNode | JSONNode[] | null {
       // lose content. Sanitisation happens at publish time.
       const raw = (token as Tokens.HTML).raw.trim()
       if (!raw) return null
+      // A paragraph holding only a line break is saved as a lone `<br>`,
+      // which markdown reads as an HTML block.
+      if (htmlTokenIs(token, '<br>')) return { type: 'paragraph', content: [{ type: 'hardBreak' }] }
       return { type: 'paragraph', content: [{ type: 'text', text: raw }] }
     }
     default:
@@ -379,7 +382,12 @@ function pushInline(out: JSONNode[], token: Token, marks: JSONMark[]): void {
     }
     case 'link': {
       const link = token as Tokens.Link
-      const linkMark: JSONMark = { type: 'link', attrs: { href: link.href } }
+      // The title is only set when the markdown has one, so a link without
+      // a title keeps the same attrs it always had.
+      const linkMark: JSONMark = {
+        type: 'link',
+        attrs: link.title ? { href: link.href, title: link.title } : { href: link.href },
+      }
       pushInlineGroup(out, link.tokens ?? [], addMark(marks, linkMark))
       return
     }
@@ -397,6 +405,11 @@ function pushInline(out: JSONNode[], token: Token, marks: JSONMark[]): void {
       out.push({ type: 'hardBreak' })
       return
     case 'html': {
+      // The serialiser writes a hard break as inline `<br>`.
+      if (htmlTokenIs(token, '<br>')) {
+        out.push({ type: 'hardBreak' })
+        return
+      }
       const raw = (token as Tokens.HTML).text
       if (raw) out.push(textNode(raw, marks))
       return
@@ -463,15 +476,6 @@ function blockNodesToMarkdown(nodes: JSONNode[]): string {
 
 function blockNodeToMarkdown(node: JSONNode): string {
   switch (node.type) {
-    // Note: paragraph / heading nodes may carry a `textAlign` attribute
-    // (set by the TextAlign extension in the editor). Markdown has no
-    // native alignment syntax, so the attribute is intentionally NOT
-    // serialised here in v1 — alignment is an editor-session only
-    // affordance. Persisting it would require wrapping the block in
-    // inline HTML (`<div class="text-align-…">…</div>`), which adds a
-    // round-trip parser + a publisher CSS rule, both of which are a
-    // separate follow-up. Authors using alignment today will see it
-    // visually while editing; it resets after save+reload.
     case 'paragraph': {
       const content = node.content ?? []
       const raw = content.every((child) => child.type === 'text' && !child.marks?.length)

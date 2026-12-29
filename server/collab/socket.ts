@@ -380,6 +380,10 @@ export function createCollabSocketLayer(relay: CollabRelay, db: DbClient) {
       const user = await authorize(ws)
       if (!user) return
       const fullSiteWriter = SITE_WRITE_CAPABILITIES.every((cap) => userHasCapability(user, cap))
+      // The site doc carries the dependency lock, which takes its own
+      // capability; a full writer without it still goes through the guard there.
+      const skipsGuard = fullSiteWriter
+        && (userHasCapability(user, 'runtime.dependencies') || parseCollabDocId(frame.docId)?.kind !== 'site')
       const { doc, generation } = bound
 
       // LINEAGE CHECK — before readSyncMessage, before the guard, before any
@@ -416,7 +420,7 @@ export function createCollabSocketLayer(relay: CollabRelay, db: DbClient) {
       // nothing and passes as a no-op. Both non-step1 message types (step2
       // replies and updates) carry `varUint8Array update` after the type
       // varUint, so one extraction covers whatever a client might send.
-      if (messageType !== SYNC_STEP_1 && !fullSiteWriter) {
+      if (messageType !== SYNC_STEP_1 && !skipsGuard) {
         const guardDecoder = decoding.createDecoder(frame.payload)
         decoding.readVarUint(guardDecoder)
         const update = decoding.readVarUint8Array(guardDecoder)

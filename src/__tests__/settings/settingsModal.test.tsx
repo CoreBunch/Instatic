@@ -33,6 +33,7 @@ import React from 'react'
 import { render, screen, cleanup, fireEvent, act, within } from '@testing-library/react'
 import { readFileSync } from 'fs'
 import { SettingsModal } from '@admin/modals/Settings/SettingsModal'
+import { INSTATIC_VERSION } from '@core/version'
 import { useEditorStore } from '@site/store/store'
 import { cmsAdapter } from '@core/persistence/cms'
 import { makeSite, makePage } from '../fixtures'
@@ -103,6 +104,13 @@ describe('SettingsModal — render gating', () => {
     openModal()
     render(<SettingsModal />)
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+  })
+
+  it('shows the running Instatic version in the sidebar footer', () => {
+    openModal()
+    render(<SettingsModal />)
+    expect(INSTATIC_VERSION).toMatch(/^\d+\.\d+\.\d+/)
+    expect(screen.getByText(`Instatic v${INSTATIC_VERSION}`)).not.toBeNull()
   })
 
   it('unmounts cleanly when modal transitions from open to closed', () => {

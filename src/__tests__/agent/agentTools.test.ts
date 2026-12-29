@@ -128,6 +128,8 @@ describe('site read tools', () => {
         ],
       }),
       branch: MAIN_SCOPE,
+      userId: 'owner',
+      capabilities: ['site.read', 'data.system.tables.read', 'data.custom.tables.read'],
     } as unknown as ToolContext
 
     const result = (await tool.handler!({}, ctx)) as {

@@ -1,55 +1,18 @@
 /**
- * The manifest's `mail` block: the email templates a plugin declares
- * (`mail.templates[]`). A declared template is listed in Email → Templates,
- * where the owner can reword it, and is the only thing the plugin can send:
- * there is no free-form subject or body.
+ * The host's rules for the manifest's `mail` block: the email templates a
+ * plugin declares (`mail.templates[]`). A declared template is listed in
+ * Email → Templates, where the owner can reword it, and is the only thing the
+ * plugin can send: there is no free-form subject or body.
  *
- * Shared by the manifest parser, the host (which registers the templates
+ * The block's shape is the SDK's (`src/core/plugin-sdk/manifest/schema.ts`).
+ * This module holds the cross-field rules and the catalogue-key helpers,
+ * shared by the manifest parser, the host (which registers the templates
  * while the plugin is loaded) and the lint CLI.
  */
 
 import { mailValueProblem, MailRendererUnavailableError, renderMailTemplate } from '@core/mail'
-import { Type, type Static } from '@core/utils/typeboxHelpers'
-import type { PluginManifest, PluginPermission } from '@core/plugin-sdk'
 import type { MailTemplateDefinition } from '@core/mail'
-
-/** A template's name within its plugin. */
-const MAIL_TEMPLATE_KEY_PATTERN = '^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$'
-/** A variable name: what goes between the braces. `site.*` is the host's. */
-const MAIL_VARIABLE_NAME_PATTERN = '^[a-z][a-zA-Z0-9]*(?:\\.[a-zA-Z0-9]+)*$'
-const SINGLE_LINE = '^[^\\r\\n]*$'
-const MAX_TEMPLATES = 40
-const MAX_VARIABLES = 30
-
-const mailTemplateVariableSchema = Type.Object(
-  {
-    name: Type.String({ minLength: 1, maxLength: 60, pattern: MAIL_VARIABLE_NAME_PATTERN }),
-    label: Type.String({ minLength: 1, maxLength: 80, pattern: SINGLE_LINE }),
-    sample: Type.String({ maxLength: 500, pattern: SINGLE_LINE }),
-    kind: Type.Optional(Type.Union([Type.Literal('text'), Type.Literal('link')])),
-  },
-  { additionalProperties: false },
-)
-
-const mailTemplateSchema = Type.Object(
-  {
-    key: Type.String({ minLength: 1, maxLength: 60, pattern: MAIL_TEMPLATE_KEY_PATTERN }),
-    label: Type.String({ minLength: 1, maxLength: 80, pattern: SINGLE_LINE }),
-    description: Type.String({ minLength: 1, maxLength: 300, pattern: SINGLE_LINE }),
-    variables: Type.Array(mailTemplateVariableSchema, { maxItems: MAX_VARIABLES }),
-    // The same limits an owner's edit has (`MailTemplateInputSchema`).
-    subject: Type.String({ minLength: 1, maxLength: 200, pattern: SINGLE_LINE }),
-    body: Type.String({ minLength: 1, maxLength: 20000 }),
-  },
-  { additionalProperties: false },
-)
-
-export const mailSchema = Type.Object(
-  { templates: Type.Array(mailTemplateSchema, { minItems: 1, maxItems: MAX_TEMPLATES }) },
-  { additionalProperties: false },
-)
-
-type MailRaw = Static<typeof mailSchema>
+import type { PluginMailDeclarations, PluginManifest, PluginPermission } from '@core/plugin-sdk'
 
 const MAIL_PERMISSIONS: readonly PluginPermission[] = ['mail.send', 'mail.send.external']
 
@@ -80,7 +43,7 @@ export function undeclaredMailVariables(template: {
  * send them, keys and variable names are unique, and no template claims the
  * host's `site.*` variables.
  */
-export function assertMailCoherent(mail: MailRaw, permissions: readonly PluginPermission[]): void {
+export function assertMailCoherent(mail: PluginMailDeclarations, permissions: readonly PluginPermission[]): void {
   if (!MAIL_PERMISSIONS.some((permission) => permissions.includes(permission))) {
     throw new Error(
       'Invalid plugin manifest: `mail.templates` is declared but neither the `mail.send` nor the `mail.send.external` permission is requested.',
@@ -147,20 +110,6 @@ export function gluedMailVariables(template: {
   } catch (err) {
     if (err instanceof MailRendererUnavailableError) return []
     throw err
-  }
-}
-
-/**
- * The parsed `mail` block as the manifest type declares it. There is no cast:
- * this compiles only while the schema's static type is assignable to the SDK
- * type, which keeps the two from drifting.
- */
-export function mailDeclarations(mail: MailRaw): PluginManifest['mail'] {
-  return {
-    templates: mail.templates.map((template) => ({
-      ...template,
-      variables: template.variables.map((variable) => ({ ...variable })),
-    })),
   }
 }
 

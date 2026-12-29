@@ -54,8 +54,9 @@ async function publishWithLock(
   lock: SiteDependencyLock,
   versionNumber = 1,
 ): Promise<void> {
+  const page = makePage({ id: pageId, slug: pageId })
   const site = makeSite({
-    pages: [makePage({ id: pageId })],
+    pages: [page],
     runtime: { ...normalizeSiteRuntimeConfig(undefined), dependencyLock: lock },
   })
   await persistSitePublish(testDb.db, {
@@ -66,9 +67,7 @@ async function publishWithLock(
       sha256: 'unused',
     },
     pages: [{
-      pageId,
-      title: pageId,
-      slug: pageId,
+      page,
       versionId: `${pageId}-${runtimeDependencyLockHash(lock)}`,
       versionNumber,
       runtimeAssets: null,

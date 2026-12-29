@@ -1,12 +1,5 @@
-.body {
-  margin: 0 0 var(--space-l) 0;
-  font-size: var(--text-m);
-  color: var(--text);
-  line-height: 1.4;
-}
-
 .current {
-  margin: 0 0 var(--space-l) 0;
+  margin: var(--space-l) 0 var(--space-l) 0;
   padding: var(--space-s) var(--space-l);
   background: var(--bg-surface-2);
   border-radius: var(--radius);

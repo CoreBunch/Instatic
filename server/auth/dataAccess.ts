@@ -54,13 +54,13 @@ export const DATA_ACCESS_CAPABILITIES = [
   'content.manage',
 ] satisfies CoreCapability[]
 
-const DATA_ANY_VISIBILITY_CAPABILITIES = [
+const DATA_ANY_ROW_CAPABILITIES = [
   'content.edit.any',
   'content.publish.any',
   'content.manage',
 ] satisfies CoreCapability[]
 
-const DATA_OWN_READ_CAPABILITIES = [
+const DATA_OWN_ROW_CAPABILITIES = [
   'content.edit.own',
   'content.publish.own',
 ] satisfies CoreCapability[]
@@ -95,35 +95,92 @@ export function canManageTable(principal: DataPrincipal, table: Pick<DataTable, 
  * caller sees the full table list even without data-table read caps, because
  * picking a loop source needs to know what tables exist.
  */
-export function hasContentRowAccess(principal: DataPrincipal): boolean {
+function hasContentRowAccess(principal: DataPrincipal): boolean {
   return userHasAnyCapability(principal, DATA_ACCESS_CAPABILITIES)
 }
 
-export function canSeeAllDataRows(principal: DataPrincipal): boolean {
-  return userHasAnyCapability(principal, DATA_ANY_VISIBILITY_CAPABILITIES)
+/**
+ * Whether the principal may see that a table exists and what its fields are,
+ * without reading its rows. Wider than `canReadTable` for content-row callers
+ * only. Every listing of tables or schemas (HTTP, canvas catalog, AI tools)
+ * decides with this.
+ */
+export function canSeeTableSchema(principal: DataPrincipal, table: Pick<DataTable, 'system'>): boolean {
+  return canReadTable(principal, table) || hasContentRowAccess(principal)
 }
 
 /**
- * The repository visibility filter for list and search reads: everything for
- * a principal with any-row visibility, otherwise only the rows it owns.
+ * Load a table the principal is about to read rows from or write rows into,
+ * or null when it does not exist or is in a family the principal cannot see.
+ * Callers answer "not found" either way, so the id leaks nothing.
+ */
+export async function loadReadableTable(
+  db: DbClient,
+  scope: BranchScope,
+  tableId: string,
+  principal: DataPrincipal,
+): Promise<DataTable | null> {
+  const table = await getDataTable(db, scope, tableId)
+  return table && canReadTable(principal, table) ? table : null
+}
+
+/**
+ * Whether the principal reads only the rows it owns. Reading a table's rows
+ * comes with the right to open the table (`canReadTable`); an "own" content
+ * right without an any-row one narrows that to the principal's own rows.
+ * Every caller decides the table first, so this never opens a row by itself.
+ */
+export function seesOnlyOwnRows(principal: DataPrincipal): boolean {
+  return userHasAnyCapability(principal, DATA_OWN_ROW_CAPABILITIES) &&
+    !userHasAnyCapability(principal, DATA_ANY_ROW_CAPABILITIES)
+}
+
+const TABLE_CAPABILITIES = [
+  'data.custom.tables.read',
+  'data.custom.tables.manage',
+  'data.system.tables.read',
+  'data.system.tables.manage',
+] satisfies CoreCapability[]
+
+/**
+ * The capabilities a token acts with: what it was granted, cut down to what
+ * its owner holds today. An "own" content right narrows what its holder
+ * reads, so a grant that leaves it out would read more than the owner does.
+ * Such a token gets no table capability, and with it no rows.
+ */
+export function delegatedCapabilities(
+  granted: readonly CoreCapability[],
+  owner: Pick<DataPrincipal, 'capabilities'>,
+): CoreCapability[] {
+  const held = granted.filter((capability) => owner.capabilities.includes(capability))
+  const widens = seesOnlyOwnRows({ id: '', capabilities: owner.capabilities }) && !seesOnlyOwnRows({ id: '', capabilities: held })
+  return widens ? held.filter((capability) => !(TABLE_CAPABILITIES as readonly CoreCapability[]).includes(capability)) : held
+}
+
+/**
+ * Whether the principal may read every row of every table, drafts included.
+ * A render that feeds draft rows of whatever tables a page's loops bind
+ * (branch review, canvas inspection) shows drafts only to such a principal.
+ */
+export function canSeeEveryDraftRow(principal: DataPrincipal): boolean {
+  return canReadTable(principal, { system: true }) && canReadTable(principal, { system: false }) && !seesOnlyOwnRows(principal)
+}
+
+/**
+ * The repository visibility filter for list and search reads of tables the
+ * principal can open: every row, or only the rows it owns.
  */
 export function rowVisibilityFor(principal: DataPrincipal): { ownerUserId?: string } {
-  return canSeeAllDataRows(principal) ? {} : { ownerUserId: principal.id }
+  return seesOnlyOwnRows(principal) ? { ownerUserId: principal.id } : {}
 }
 
 function ownsDataRow(principal: DataPrincipal, row: OwnedDataRow): boolean {
   return row.authorUserId === principal.id || (!row.authorUserId && row.createdByUserId === principal.id)
 }
 
-/** Read scope shared by row checks and SQL readers that aggregate before returning rows. */
-export function dataRowReadScope(principal: DataPrincipal): 'all' | 'own' | 'none' {
-  if (canSeeAllDataRows(principal)) return 'all'
-  return userHasAnyCapability(principal, DATA_OWN_READ_CAPABILITIES) ? 'own' : 'none'
-}
-
+/** Row check for a read, for a row whose table the principal can open. */
 export function canReadDataRow(principal: DataPrincipal, row: OwnedDataRow): boolean {
-  const scope = dataRowReadScope(principal)
-  return scope === 'all' || (scope === 'own' && ownsDataRow(principal, row))
+  return !seesOnlyOwnRows(principal) || ownsDataRow(principal, row)
 }
 
 export function canEditDataRow(principal: DataPrincipal, row: OwnedDataRow): boolean {

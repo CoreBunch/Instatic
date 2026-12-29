@@ -1,6 +1,5 @@
-import type { PluginAdminPage } from './adminPages'
+import type { PluginAdminPage, PluginManifest } from '../manifest'
 import type { PluginLifecycleStatus } from './lifecycle'
-import type { PluginManifest } from './manifest'
 import type { PluginPermission } from './permissions'
 
 // ---------------------------------------------------------------------------

@@ -96,22 +96,19 @@ function getCurrentPointerPath(uploadsDir: string): string {
 /**
  * URL path → relative disk path inside a slot directory.
  *
- * Mapping rules (per spec):
- *   - empty path or trailing slash → `index.html` (or `<dir>/index.html`)
- *   - all other paths              → `<path>.html`
+ * A page has ONE artefact whatever form its URL takes: `/foo` and `/foo/`
+ * are the same route to the public router, so both map to `foo.html`. The
+ * only `index.html` in a slot is the site root.
  *
  * Examples:
  *   /          → index.html
- *   /foo/      → foo/index.html
+ *   /foo       → foo.html
+ *   /foo/      → foo.html
  *   /foo/bar   → foo/bar.html
  */
 function urlToDiskRelPath(urlPath: string): string {
-  // Remove leading slash for relative path construction
-  const stripped = urlPath.startsWith('/') ? urlPath.slice(1) : urlPath
-  if (stripped === '' || stripped.endsWith('/')) {
-    return stripped + 'index.html'
-  }
-  return stripped + '.html'
+  const stripped = urlPath.replace(/^\/+|\/+$/g, '')
+  return stripped === '' ? 'index.html' : `${stripped}.html`
 }
 
 /**

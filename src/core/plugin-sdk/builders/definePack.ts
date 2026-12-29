@@ -1,7 +1,7 @@
 /**
  * `definePack` — type-checked Visual Component / template / class pack.
  *
- *   import { definePack } from '@instatic/plugin-sdk'
+ *   import { definePack } from '@instatic-cms/plugin-sdk'
  *   import hero from './pack/hero'
  *   import featureRow from './pack/featureRow'
  *
@@ -100,6 +100,7 @@ function isExpandedEntry(value: ClassPackEntry): value is {
   return Boolean(value) && typeof value === 'object' && 'styles' in (value as Record<string, unknown>)
 }
 
+/** @experimental May change in any minor release. */
 export function definePack(config: DefinePackConfig): PluginPackContents {
   const classes: StyleRule[] = []
   for (const [className, entry] of Object.entries(config.classes ?? {})) {

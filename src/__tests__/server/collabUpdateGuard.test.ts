@@ -57,6 +57,34 @@ function expectForbidden(
 }
 
 describe('collab update capability guard', () => {
+  it('asks for runtime.dependencies to change the dependency lock, whatever else the writer may edit', () => {
+    const site = makeSite({ pages: [makePage({ id: 'page-1' })] })
+    const doc = new Y.Doc()
+    seedSiteDoc(doc, site)
+    const FULL: CoreCapability[] = ['site.structure.edit', 'site.content.edit', 'site.style.edit']
+
+    const lockUpdate = updateFrom(doc, (fork) => {
+      const current = (shellMap(fork).toJSON().runtime ?? {}) as Record<string, unknown>
+      shellMap(fork).set('runtime', {
+        scripts: {},
+        styles: {},
+        ...current,
+        dependencyLock: {
+          version: 1,
+          updatedAt: 2,
+          packages: { nanoid: { name: 'nanoid', requested: '5.0.7', version: '5.0.7', resolvedAt: 2 } },
+        },
+      })
+    })
+    expectForbidden(MAIN_SITE_DOC_ID, doc, lockUpdate, FULL, 'forbidden dependencies change')
+    expectAllowed(MAIN_SITE_DOC_ID, doc, lockUpdate, [...FULL, 'runtime.dependencies'])
+
+    const renameUpdate = updateFrom(doc, (fork) => {
+      shellMap(fork).set('name', 'Renamed site')
+    })
+    expectAllowed(MAIN_SITE_DOC_ID, doc, renameUpdate, FULL)
+  })
+
   it('separates page content, style, and structure updates', () => {
     const page = makePage({
       id: 'page-1',

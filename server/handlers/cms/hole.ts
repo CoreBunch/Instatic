@@ -52,6 +52,7 @@ import {
 } from '@core/publisher'
 import { buildPageFrame, buildRouteFrame, buildSiteFrame, type MemberFrame } from '@core/templates/contextFrames'
 import { prefetchLoopData } from '../../publish/loopPrefetch'
+import { prefetchMediaAssets } from '../../publish/mediaPrefetch'
 import {
   sourceRequestFor,
   subtreeHasPerVisitorSource,
@@ -135,12 +136,22 @@ async function renderHoleFragment(
     rootNodeId: nodeId,
     closed,
   })
+  // Media assets for the fragment subtree. Image modules read this map for
+  // srcset, alt text and intrinsic size. The references come from the
+  // subtree's own props, from the entry the route is rendering, and from the
+  // items of its request-time loops.
+  const mediaAssets = await prefetchMediaAssets(page, site, registry, db, {
+    templateContext: { entryStack },
+    loopData,
+    rootNodeId: nodeId,
+  })
   const config: RenderConfig = {
     page,
     site,
     registry,
     breakpointId: undefined,
     loopData,
+    mediaAssets,
     templateContext: {
       entryStack,
       page: buildPageFrame(page),

@@ -13,6 +13,7 @@ import {
   resetPublicOrigins,
   resetTrustedProxyCidrs,
   stampSocketIp,
+  stampUnixSocketIp,
 } from '../../../server/auth/security'
 
 /**
@@ -365,6 +366,47 @@ describe('clientIp with entries a proxy writes as host:port', () => {
     })
     stampSocketIp(req, '198.51.100.9')
     expect(clientIp(req)).toBe('198.51.100.9')
+  })
+})
+
+describe('stampUnixSocketIp', () => {
+  function proxyRequest(forwardedFor?: string): Request {
+    const req = makeReq('http://localhost/admin/api/cms/login', {
+      method: 'POST',
+      headers: { 'x-bun-socket-ip': '192.0.2.1', 'x-real-ip': '192.0.2.2' },
+    })
+    if (forwardedFor !== undefined) req.headers.set('x-forwarded-for', forwardedFor)
+    return req
+  }
+
+  it('ignores forwarding headers and TCP proxy ranges by default', () => {
+    configureTrustedProxyCidrs(['0.0.0.0/0'])
+    const req = proxyRequest('198.51.100.27')
+    stampUnixSocketIp(req, false)
+    expect(clientIp(req)).toBeNull()
+    expect(req.headers.has('x-forwarded-for')).toBe(false)
+  })
+
+  it.each([
+    ['198.51.100.27', '198.51.100.27'],
+    ['::ffff:198.51.100.27', '198.51.100.27'],
+    ['2001:0DB8:0::7', '2001:db8::7'],
+  ] as const)('records only the trusted proxy client %s', (raw, expected) => {
+    const req = proxyRequest(raw)
+    stampUnixSocketIp(req, true)
+    expect(clientIp(req)).toBe(expected)
+    expect(req.headers.has('x-forwarded-for')).toBe(false)
+  })
+
+  it('rejects missing, malformed, scoped or multiple IPs even on a trusted socket', () => {
+    for (const invalid of [
+      undefined, '', 'unknown', '198.51.100.27:8080', '198.51.100.27, 192.0.2.1',
+      '192.0.2.1,', '198.51.100.256', '[2001:db8::7]', '[2001:db8::7]:443', 'fe80::1%eth0',
+    ]) {
+      const req = proxyRequest(invalid)
+      stampUnixSocketIp(req, true)
+      expect(clientIp(req)).toBeNull()
+    }
   })
 })
 

@@ -7,6 +7,23 @@ const baseRow = (cells: Record<string, unknown>): DataRow => ({
   authorUserId: null, createdByUserId: null, updatedByUserId: null,
 } as unknown as DataRow)
 
+it('derives parent links from the page tree even when stored links are missing or stale', () => {
+  const page = pageFromRow(baseRow({
+    body: {
+      rootNodeId: 'root',
+      nodes: {
+        root: { moduleId: 'base.body', children: ['grid'] },
+        grid: { moduleId: 'base.container', children: ['image'] },
+        image: { moduleId: 'base.image', parentId: 'root' },
+      },
+    },
+  }))
+
+  expect(page.nodes.root.parentId).toBeNull()
+  expect(page.nodes.grid.parentId).toBe('root')
+  expect(page.nodes.image.parentId).toBe('grid')
+})
+
 describe('pageFromRow template target', () => {
   it('reads a postTypes target round-trip', () => {
     const page = pageFromRow(baseRow({

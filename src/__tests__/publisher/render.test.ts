@@ -743,6 +743,17 @@ describe('publishPage', () => {
     expect(html).not.toContain('--color-on-surface')
   })
 
+  it('puts the reset in its cascade layer when CSS is inlined, with module CSS outside it', () => {
+    // The inline path (preview, export) must rank CSS the way the bundle does.
+    const page = makePage({ root: { moduleId: 'base.text', props: { text: 'Hi' } } })
+    const { html } = publishPage(page, site, registry)
+    const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>'))
+    expect(css.trimStart().slice('<style>'.length).trimStart().startsWith('@layer instatic-reset, instatic-framework;')).toBe(true)
+    const resetEnd = css.indexOf('\n}\n', css.indexOf('@layer instatic-reset {'))
+    expect(css.indexOf(':where(table)')).toBeLessThan(resetEnd)
+    expect(css.indexOf('h1 { color: black; }')).toBeGreaterThan(resetEnd)
+  })
+
   it('ships the publisher reset before module CSS so canvas and front end agree', () => {
     const page = makePage({ root: { moduleId: 'base.text', props: { text: 'Hi' } } })
     const { html } = publishPage(page, site, registry)

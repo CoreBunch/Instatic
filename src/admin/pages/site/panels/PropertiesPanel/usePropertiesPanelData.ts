@@ -186,7 +186,7 @@ export function usePropertiesPanelData(): PropertiesPanelData {
   // only when inside a loop or template page; page / site / route
   // are always offered). Phase 3 of the binding system refactor —
   // see docs/superpowers/plans/2026-05-… for the broader plan.
-  const dynamicBindingsEnabled = true
+  const dynamicBindingsEnabled = useEditorStore((s) => s.editorSurface === 'site')
 
   // ─── Prop change handler ────────────────────────────────────────────────
   //

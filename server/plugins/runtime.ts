@@ -54,6 +54,7 @@ import { syncPluginMailTemplates } from '../mail/pluginTemplates'
 import { announcePluginMailOutcome } from './host/handlers/mail'
 import { requireAuthenticatedUser, requireCapability } from '../auth/authz'
 import { clearPluginCrashCounter, setCrashRecoveryHandler } from './host/crashRecovery'
+import { assertPluginRunsOnThisHost, pluginHostIncompatibility } from './hostCompatibility'
 import { setPluginHostContext } from './host/registry'
 import {
   findPluginRouteAccess,
@@ -119,11 +120,16 @@ function resolvePluginServerEntrypoint(
  * the plugin has no server entrypoint (declarative-only plugins are
  * skipped). Throws if the worker reports a load error so callers can
  * propagate the message into the lifecycle status row.
+ *
+ * Together with `loadPluginModulePack` this is the only way plugin code
+ * reaches a sandbox, so both refuse a plugin whose `minHostVersion` is newer
+ * than this Instatic (`PluginHostIncompatibleError`), whichever path asked.
  */
 export async function loadPluginServerEntrypoint(
   manifest: PluginManifest,
   uploadsDir?: string,
 ): Promise<boolean> {
+  assertPluginRunsOnThisHost(manifest)
   if (!uploadsDir) return false
   const resolved = resolvePluginServerEntrypoint(manifest, uploadsDir)
   if (!resolved) return false
@@ -202,6 +208,7 @@ export async function loadPluginModulePack(
   manifest: PluginManifest,
   uploadsDir?: string,
 ): Promise<ModulePackVm | null> {
+  assertPluginRunsOnThisHost(manifest)
   if (!uploadsDir || !manifest.assetBasePath || !manifest.entrypoints?.modules) return null
   const relativeBase = manifest.assetBasePath.replace(/^\/uploads\/?/, '')
   const entryPath = join(uploadsDir, relativeBase, manifest.entrypoints.modules)
@@ -277,6 +284,10 @@ export async function handleServerPluginRuntimeRequest(
  * Re-load + re-activate a single plugin from disk. Used by the crash
  * recovery handler (after a worker auto-respawn) and by the manual
  * "Restart Plugin" admin endpoint.
+ *
+ * Throws `PluginHostIncompatibleError` for a plugin that needs a newer
+ * Instatic, also when it has no code to load, so a restart never reports a
+ * plugin as running that this release must not run.
  */
 export async function reloadAndActivatePlugin(
   db: DbClient,
@@ -294,6 +305,7 @@ export async function reloadAndActivatePlugin(
     ...plugin.manifest,
     grantedPermissions: plugin.grantedPermissions,
   }
+  assertPluginRunsOnThisHost(manifest)
   if (!manifest.assetBasePath) return
   // Refresh the in-memory settings cache from the canonical rows (including
   // decrypted secrets) before the worker mirror gets seeded — keeps the
@@ -474,6 +486,25 @@ export async function activateInstalledServerPlugins(
     const manifest: PluginManifest = {
       ...plugin.manifest,
       grantedPermissions: plugin.grantedPermissions,
+    }
+
+    // Phase: host-version — the plugin states a `minHostVersion` newer than
+    // this Instatic. Its manifest is fine, so it is not "broken": nothing is
+    // loaded and nothing is removed, and the row says what to update. Every
+    // boot asks again, so once Instatic is updated the plugin loads and the
+    // error clears below like any other boot error.
+    const incompatibility = pluginHostIncompatibility(manifest)
+    if (incompatibility) {
+      console.warn(`[plugin:${manifest.id}] not loaded: ${incompatibility}`)
+      // The worker reset above leaves the host's record of a plugin that was
+      // loaded earlier in this process (its routes and hooks). Drop it.
+      await unloadPlugin(manifest.id)
+      try {
+        await setPluginLifecycleStatus(db, manifest.id, 'error', incompatibility)
+      } catch (dbErr) {
+        console.error(`[plugin:${manifest.id}] failed to persist boot host-version error:`, dbErr)
+      }
+      continue
     }
     if (!manifest.assetBasePath) continue
 

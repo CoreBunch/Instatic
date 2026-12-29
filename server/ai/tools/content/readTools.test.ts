@@ -155,4 +155,47 @@ describe('content read tools honour the row-access boundary (GHSA-x5cc)', () => 
     const search = await toolNamed('content_search_documents')({ query: 'draft' }, ctxFor(ownerId, noSystem)) as { results: unknown[] }
     expect(search.results).toEqual([])
   })
+  it('hides system collections and their schemas from a custom-tables-only caller', async () => {
+    await createDataTable(harness.db, MAIN_SCOPE, {
+      id: 'projects',
+      name: 'Projects',
+      slug: 'projects',
+      kind: 'postType',
+      routeBase: '/work',
+      singularLabel: 'Project',
+      pluralLabel: 'Projects',
+    })
+    const run = async (name: string, input: unknown, capabilities: CoreCapability[]) => {
+      const tool = contentReadTools.find((candidate) => candidate.name === name)
+      if (!tool?.handler) throw new Error(`${name} handler is missing`)
+      return tool.handler(input, {
+        db: harness.db,
+        userId: 'someone',
+        capabilities,
+        scope: 'content',
+        branch: MAIN_SCOPE,
+        conversationId: 'test',
+        snapshot: null,
+      }) as Promise<{ collections?: Array<{ id: string }>; collection?: { id: string }; ok?: boolean; error?: string }>
+    }
+    const customOnly: CoreCapability[] = ['data.custom.tables.read']
+
+    const listed = await run('content_list_collections', {}, customOnly)
+    expect(listed.collections?.map((collection) => collection.id)).toEqual(['projects'])
+    for (const tableId of ['posts', 'pages', 'components', 'layouts']) {
+      expect(await run('content_get_collection_schema', { tableId }, customOnly))
+        .toEqual({ ok: false, error: `Collection ${tableId} not found.` })
+    }
+    expect((await run('content_get_collection_schema', { tableId: 'projects' }, customOnly)).collection?.id).toBe('projects')
+
+    // A content capability alone does not show a table the caller cannot open.
+    const contentOnly: CoreCapability[] = ['data.custom.tables.read', 'content.create', 'content.edit.any']
+    expect((await run('content_list_collections', {}, contentOnly)).collections?.map((collection) => collection.id)).toEqual(['projects'])
+    expect(await run('content_get_collection_schema', { tableId: 'posts' }, contentOnly))
+      .toEqual({ ok: false, error: 'Collection posts not found.' })
+
+    const systemReader: CoreCapability[] = ['data.system.tables.read']
+    expect((await run('content_list_collections', {}, systemReader)).collections?.map((collection) => collection.id)).toContain('posts')
+    expect((await run('content_get_collection_schema', { tableId: 'posts' }, systemReader)).collection?.id).toBe('posts')
+  })
 })

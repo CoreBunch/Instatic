@@ -14,7 +14,10 @@ Release image tags:
 ghcr.io/corebunch/instatic:latest
 ghcr.io/corebunch/instatic:<semver>
 ghcr.io/corebunch/instatic:<major>.<minor>
+ghcr.io/corebunch/instatic:<major>      (from 1.0.0 on)
 ```
+
+Every tag is a multi-architecture manifest covering `linux/amd64` and `linux/arm64`.
 
 Release flow:
 
@@ -22,8 +25,8 @@ Release flow:
 2. Update deployment docs that intentionally pin the semver image tag.
 3. Tag a version, e.g. `v0.0.1`.
 4. GitHub Actions runs `bun run build`, `bun test`, and `bun run lint`.
-5. GitHub Actions builds `Dockerfile`.
-6. GitHub Actions pushes the semver image, minor image, and `latest` to GHCR.
+5. GitHub Actions builds `Dockerfile` once per architecture, each on a native runner, and pushes each build to GHCR by digest (untagged).
+6. GitHub Actions merges the two digests into one manifest and tags it with the semver tag, the minor tag, the major tag (from `1.0.0` on), and `latest`. If either architecture fails, no tag moves and no release page is created.
 7. GitHub Actions creates the release page from the matching dated section in the tagged `CHANGELOG.md`, appends GitHub’s new contributor credits and comparison link when available, then uploads the release bundle and server downloads.
 
 ## Pre-Tag Template Updates
@@ -62,16 +65,61 @@ ghcr.io/corebunch/instatic:0.0
 ghcr.io/corebunch/instatic:latest
 ```
 
+From `1.0.0` on it also moves the major tag, so `v1.2.3` publishes `:1.2.3`, `:1.2`, `:1`, and `:latest`. Pre-1.0 tags never publish `:0`.
+
+A prerelease tag such as `v1.0.0-rc.1` publishes `:1.0.0-rc.1` only. It does not move `:latest`, the minor tag or the major tag, and its GitHub release is marked as a pre-release, so new installs and anything that follows the latest release stay on the last stable version. It still needs its own dated `CHANGELOG.md` section (`## 1.0.0-rc.1 - <date>`) and the matching `version` in `package.json`.
+
 It also uploads:
 
 ```txt
 instatic-0.0.1-release-bundle.tar.gz
 instatic-server-0.0.1-darwin-arm64.tar.gz
 instatic-server-0.0.1-darwin-x64.tar.gz
+instatic-server-0.0.1-linux-arm64.tar.gz
 instatic-server-0.0.1-linux-x64.tar.gz
 instatic-server-0.0.1-windows-x64.tar.gz
 instatic-server-0.0.1-checksums.txt
+instatic-cms-plugin-sdk-0.0.1.tgz
 ```
+
+`instatic-cms-plugin-sdk-<version>.tgz` is the `@instatic-cms/plugin-sdk` package:
+the plugin SDK and the `instatic-plugin` CLI for plugin projects outside this
+repo, built by `bun run sdk:pack`. See
+[plugin-system.md](../features/plugin-system.md) → "Working outside the
+Instatic checkout".
+
+The `Stage Plugin SDK on npm` job sends that same file to npm as a staged
+version. A staged version is not installable: a maintainer approves it on
+npmjs.com (the package's staged versions, or `npm stage approve <stage-id>`),
+which asks for their second factor, and only then does it reach the registry.
+The job is off until the repository variable `PUBLISH_PLUGIN_SDK_TO_NPM` is
+`true`, and skipped (not failed) while it is off. It uses
+[trusted publishing](https://docs.npmjs.com/trusted-publishers): npm accepts
+the workflow's OIDC token, so the repository holds no npm token. One-time
+setup, in this order:
+
+1. Create the `instatic-cms` organisation on npm (the `instatic` scope
+   belongs to someone else), with a second owner.
+2. Publish the package once by hand so it exists: download the tarball from a
+   release and run `npm publish instatic-cms-plugin-sdk-<version>.tgz --access public`.
+   For a prerelease add `--tag next`, so it does not become `latest`.
+3. In the package's settings on npm, add a trusted publisher: GitHub Actions,
+   repository `CoreBunch/Instatic`, workflow file `release.yml`. Leave
+   "Allow npm publish" and "Allow npm dist-tag" off, so the workflow can
+   stage a version and nothing more.
+4. Set the repository variable `PUBLISH_PLUGIN_SDK_TO_NPM` to `true`.
+
+Once it is on, the job skips a version that is already on npm, stages a
+prerelease (`1.2.3-rc.1`) under the `next` dist-tag instead of `latest`, and
+fails on anything else that goes wrong: a registry or network error, or a
+trusted publisher that is not set up. A failure there does not undo the
+release; fix the cause and re-run the job. A version that is staged but not
+yet approved does not count as "already on npm", so approve or reject it
+before re-running the job.
+
+It uses the npm CLI rather than Bun because trusted and staged publishing are npm
+CLI features (`npm stage` needs npm 12). Scaffolded plugins depend on the release asset,
+not on npm, until a later change switches them.
 
 The `instatic-server-*` assets are per-platform **runnable server artifacts**: a
 `bun build --compile` single-file server binary (Bun runtime, sharp/libvips,
@@ -79,7 +127,23 @@ and the QuickJS plugin-sandbox WASM all embedded) plus the built admin `dist/`.
 They are built by `bun run release:server-artifacts` (`scripts/build-server-artifact.ts`)
 on a macOS arm64 runner, which cross-compiles every target. Tooling that
 installs releases should treat a release as artifact-enabled only when these
-assets are present, and verify the sha256 checksums file after download. The Windows artifact
+assets are present, and verify the sha256 checksums file after download.
+
+Both Linux smoke jobs and signing must succeed before publishing images or
+the GitHub release. Before tagging, create the `native-release` GitHub
+environment, allow only release tags matching `v*.*.*`, and require a release
+reviewer. Store `SERVER_RELEASE_ED25519_PEM` as an environment secret only.
+Verify that the tag points at the reviewed release commit and inspect any
+changes to the workflow and signer before approving the signing job.
+The job reconstructs the full list from the staged archives and signs only
+an exact match. The release includes the detached
+signature `instatic-server-<version>-checksums.txt.sig`. Distribute the verification key independently through a trusted
+installer or administrator-managed configuration. Never trust a key supplied
+by the archive being verified. Provision the next trusted key before rotating
+the signer. If the key is compromised, remove trust, pause installs, investigate
+affected releases and distribute a replacement via a separate trusted channel.
+
+The Windows artifact
 self-extracts its libvips DLLs on boot into a per-version temp directory
 (Bun embeds files under hashed names, which breaks by-name DLL resolution)
 and preloads them bottom-up — `libvips-42.dll`, then `libvips-cpp-*.dll`,
@@ -105,6 +169,25 @@ binary, extracts it at boot to a per-version temp directory
 (`scripts/lib/serverArtifactRuntime.ts`), and points `ESBUILD_BINARY_PATH` at
 it. The compile itself fails if the finished binary still contains the build
 machine's `node_modules` path.
+
+The build embeds both the plugin worker and the image variant worker. The
+release workflow stages the downloads, then boots the Linux x64 and ARM64
+archives on separate native Ubuntu 24.04 runners before uploading the server
+downloads to the release. Each smoke test uses fresh temporary storage. On
+Linux, HTTP requests go through the CMS Unix socket and a loopback bridge
+forwards WebSocket connections to that socket. The test verifies the manifest
+and running version, creates an owner, checks WebP generation and a plugin
+route, publishes pages and opens the admin app. It submits a published form
+and reads the stored row, verifies a member through locally captured email,
+checks restricted page access before and after logout, and confirms that a
+page edit reaches a second editor over WebSockets.
+
+To repeat the smoke test locally on a supported host after building the admin:
+
+```sh
+bun run release:server-artifacts
+bun scripts/smoke-server-artifact.ts "$(bun -p 'require("./package.json").version')"
+```
 
 Release notes should link to:
 
@@ -155,14 +238,17 @@ The release workflow should:
 
 - run tests and build checks
 - log in to GitHub Container Registry with `GITHUB_TOKEN`
-- build `Dockerfile` for `linux/amd64`
-- push a semver tag for `v*` tags
-- push `latest` for tagged releases
+- build `Dockerfile` for `linux/amd64` and `linux/arm64` on separate native GitHub-hosted runners
+- merge the two per-architecture digests into one manifest
+- tag that manifest with the semver tag and the minor tag for `v*` tags, plus the major tag from `1.0.0` on
+- tag `latest` for tagged releases
 - create a release bundle with the Compose files and deployment docs
 - include the Render Blueprint templates in the release bundle
-- build and upload the per-platform runnable server artifacts + checksums (macOS arm64 runner, cross-compiled)
+- cross-compile the runnable server artifacts on macOS ARM64, verify both Linux archives natively, then upload the artifacts and checksums
 
-The first release targets `linux/amd64` because QEMU-based arm64 publishing made the tagged workflow too slow to use as a release gate. Add arm64 as a separate native-runner build before advertising multi-arch images.
+The `image-build` job runs once per architecture on a native GitHub-hosted runner (`ubuntu-latest` and `ubuntu-24.04-arm`) and pushes its image by digest. The `image` job then merges the digests into the published manifest with `docker buildx imagetools create`. Nothing is built under QEMU, which made the original arm64 release gate too slow.
+
+The per-architecture images stay in GHCR as untagged package versions that the tagged manifests point at. Do not delete untagged versions of the `instatic` package: a cleanup of them breaks every multi-architecture tag.
 
 ## Image Registry
 

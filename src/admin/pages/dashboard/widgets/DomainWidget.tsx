@@ -1,8 +1,8 @@
 import { GlobeSolidIcon } from 'pixel-art-icons/icons/globe-solid'
 import type { DashboardWidgetRendererProps } from '@core/dashboard'
-import { Button } from '@ui/components/Button'
 import { Widget } from '@ui/components/Widget'
 import { useDomainStats } from '../hooks/useDashboardStats'
+import { WidgetLoadError, WidgetRetry } from './WidgetLoadError'
 import styles from './widgets.module.css'
 
 export function DomainWidget({ span, editing }: DashboardWidgetRendererProps) {
@@ -18,11 +18,9 @@ export function DomainWidget({ span, editing }: DashboardWidgetRendererProps) {
       span={span}
       editing={editing}
       loading={loading}
-      action={error && !editing && (
-        <Button variant="ghost" size="sm" onClick={refresh}>Retry</Button>
-      )}
+      action={<WidgetRetry error={error} editing={editing} onRetry={refresh} />}
     >
-      {error && <p className={styles.widgetHint} role="status">Couldn’t load the public URL.</p>}
+      <WidgetLoadError message={error} />
       {publicOrigin && (
         <>
           <p className={styles.domainName}>{publicOrigin.replace(/^https?:\/\//, '')}</p>

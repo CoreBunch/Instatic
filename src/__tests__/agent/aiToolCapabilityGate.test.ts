@@ -74,13 +74,16 @@ describe('selectToolsForScope capability filtering', () => {
     expect(names).toContain('content_list_users')
   })
 
-  it('drops document read tools for a caller with only data.custom.tables.read', () => {
+  it('offers document read tools to a caller who can open a table family, and to nobody without one', () => {
     const names = selectToolsForScope('content', ['ai.chat', 'data.custom.tables.read']).map((t) => t.name)
-    expect(names).not.toContain('content_get_document')
-    expect(names).not.toContain('list_documents')
-    expect(names).not.toContain('content_search_documents')
-    // schema tools stay — they only need a data-table read cap
+    expect(names).toContain('content_get_document')
+    expect(names).toContain('content_list_documents')
+    expect(names).toContain('content_search_documents')
     expect(names).toContain('content_list_collections')
+    const none = selectToolsForScope('content', ['ai.chat', 'site.read']).map((t) => t.name)
+    expect(none).not.toContain('content_get_document')
+    expect(none).not.toContain('content_list_documents')
+    expect(none).not.toContain('content_search_documents')
   })
 
   it('drops list_media for a caller without media.read', () => {

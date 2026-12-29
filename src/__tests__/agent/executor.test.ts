@@ -906,6 +906,51 @@ describe('executeAgentTool — updateNodeProps', () => {
     expect(page.nodes[nodeId].props.text).toBe('New')
   })
 
+  it('rejects a prop key the module does not have instead of reporting success (#466)', async () => {
+    const { rootId } = freshStore()
+    const insertResult = await executeAgentTool('site_insert_html', {
+      parentId: rootId,
+      html: '<p>Old</p>',
+    })
+    const nodeId = expectNodeIds(insertResult)[0]
+
+    const result = await executeAgentTool('site_update_node_props', {
+      nodeId,
+      patch: { text: 'New', caption: 'not a text prop' },
+    })
+
+    expectToolError(result)
+    expect(result.error ?? '').toContain('caption')
+    expect(result.error ?? '').toContain('text')
+    // Nothing is written when any key is refused: no half-applied patch.
+    const node = useEditorStore.getState().site!.pages[0].nodes[nodeId]
+    expect(node.props.text).toBe('Old')
+    expect('caption' in node.props).toBe(false)
+  })
+
+  it('accepts any key on a module whose props schema is open', async () => {
+    const { rootId } = freshStore()
+    const page = () => useEditorStore.getState().site!.pages[0]
+    expect(page().nodes[rootId].moduleId).toBe('base.body')
+
+    const result = await executeAgentTool('site_update_node_props', {
+      nodeId: rootId,
+      patch: { anything: 'kept' },
+    })
+
+    expect(result.ok).toBe(true)
+    expect(page().nodes[rootId].props.anything).toBe('kept')
+  })
+
+  it('reports an error for a node that does not exist', async () => {
+    freshStore()
+    const result = await executeAgentTool('site_update_node_props', {
+      nodeId: 'no-such-node',
+      patch: { text: 'New' },
+    })
+    expectToolError(result)
+  })
+
   it('rejects updateNodeProps with breakpointId for content props', async () => {
     // Module props are content (single value across all breakpoints) because
     // the published page is one HTML document. Per-breakpoint visual
@@ -1703,59 +1748,57 @@ describe('executeAgentTool — duplicateNode', () => {
 // ---------------------------------------------------------------------------
 
 describe('executeAgentTool — updateNodeProps richtext sanitization (Constraint #299)', () => {
-  it('strips <script> from a richtext prop updated via the agent', async () => {
+  // `base.outlet` is the base module with a rich-text prop (`html`).
+  function insertRichtextNode(): string {
     const { rootId } = freshStore()
-    const insertResult = await executeAgentTool('site_insert_html', { parentId: rootId, html: '<p></p>' })
-    const nodeId = expectNodeIds(insertResult)[0]
+    return useEditorStore.getState().insertNode('base.outlet', {}, rootId)!
+  }
+
+  it('strips <script> from a richtext prop updated via the agent', async () => {
+    const nodeId = insertRichtextNode()
     await executeAgentTool('site_update_node_props', {
       nodeId,
-      patch: { richtext: '<p>Hello</p><script>alert(1)</script>' },
+      patch: { html: '<p>Hello</p><script>alert(1)</script>' },
     })
     const page = useEditorStore.getState().site!.pages[0]
-    const stored = page.nodes[nodeId].props.richtext as string
+    const stored = page.nodes[nodeId].props.html as string
     expect(stored).not.toContain('<script>')
     expect(stored).not.toContain('alert(1)')
     expect(stored).toContain('Hello')
   })
 
   it('strips onerror attribute from richtext prop via agent updateNodeProps', async () => {
-    const { rootId } = freshStore()
-    const insertResult = await executeAgentTool('site_insert_html', { parentId: rootId, html: '<p></p>' })
-    const nodeId = expectNodeIds(insertResult)[0]
+    const nodeId = insertRichtextNode()
     await executeAgentTool('site_update_node_props', {
       nodeId,
-      patch: { richtext: '<img src=x onerror=alert(1)>' },
+      patch: { html: '<img src=x onerror=alert(1)>' },
     })
     const page = useEditorStore.getState().site!.pages[0]
-    const stored = page.nodes[nodeId].props.richtext as string
+    const stored = page.nodes[nodeId].props.html as string
     expect(stored).not.toContain('onerror')
     expect(stored).not.toContain('alert(1)')
   })
 
   it('strips javascript: href from richtext prop via agent updateNodeProps', async () => {
-    const { rootId } = freshStore()
-    const insertResult = await executeAgentTool('site_insert_html', { parentId: rootId, html: '<p></p>' })
-    const nodeId = expectNodeIds(insertResult)[0]
+    const nodeId = insertRichtextNode()
     await executeAgentTool('site_update_node_props', {
       nodeId,
-      patch: { bodyHtml: '<a href="javascript:alert(1)">click</a>' },
+      patch: { html: '<a href="javascript:alert(1)">click</a>' },
     })
     const page = useEditorStore.getState().site!.pages[0]
-    const stored = page.nodes[nodeId].props.bodyHtml as string
+    const stored = page.nodes[nodeId].props.html as string
     expect(stored).not.toContain('javascript:')
   })
 
   it('preserves safe HTML in richtext prop via agent updateNodeProps', async () => {
-    const { rootId } = freshStore()
-    const insertResult = await executeAgentTool('site_insert_html', { parentId: rootId, html: '<p></p>' })
-    const nodeId = expectNodeIds(insertResult)[0]
+    const nodeId = insertRichtextNode()
     const safeHtml = '<p><strong>Bold</strong> and <em>italic</em></p>'
     await executeAgentTool('site_update_node_props', {
       nodeId,
-      patch: { richtext: safeHtml },
+      patch: { html: safeHtml },
     })
     const page = useEditorStore.getState().site!.pages[0]
-    const stored = page.nodes[nodeId].props.richtext as string
+    const stored = page.nodes[nodeId].props.html as string
     expect(stored).toContain('Bold')
     expect(stored).toContain('italic')
   })

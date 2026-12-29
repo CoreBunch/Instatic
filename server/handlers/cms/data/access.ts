@@ -34,8 +34,13 @@ export function forbidden(): Response {
   return jsonResponse({ error: 'Forbidden' }, { status: 403 })
 }
 
+/**
+ * Floor for reading rows: a content right or the right to open a table
+ * family. Which tables and rows are then visible is decided per call by
+ * `canReadTable` and the row rules in `server/auth/dataAccess.ts`.
+ */
 export async function requireDataAccess(req: Request, db: DbClient): Promise<AuthUser | Response> {
-  return requireAnyCapability(req, db, DATA_ACCESS_CAPABILITIES)
+  return requireAnyCapability(req, db, [...DATA_ACCESS_CAPABILITIES, ...TABLE_READ_CAPABILITIES])
 }
 
 // Any data-table read/manage cap is enough to OPEN the Data workspace; the

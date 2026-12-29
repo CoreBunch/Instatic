@@ -16,6 +16,7 @@
  *
  * data-testid="settings-modal" for Playwright (Guideline #221)
  */
+import { INSTATIC_VERSION } from '@core/version'
 import { useEffect, useEffectEvent, useRef } from 'react'
 import { cn } from '@ui/cn'
 import { useEditorStore } from '@site/store/store'
@@ -248,6 +249,9 @@ export function SettingsModal() {
                 <Kbd>Esc</Kbd>
                 <span>close</span>
               </Button>
+              <p className={s.versionLabel} title="The Instatic release this site is running">
+                Instatic v{INSTATIC_VERSION}
+              </p>
             </div>
           </div>
 

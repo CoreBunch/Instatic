@@ -36,7 +36,8 @@
 
 import { PluginRouteDocumentationSchema } from '@core/plugins/routeDocumentation'
 import { Type } from '@sinclair/typebox'
-import { MEMBER_TAG_PATTERN, PLUGIN_APP_SCOPE_NAME_PATTERN } from '@core/members'
+import { MEMBER_TAG_PATTERN } from '@core/members'
+import { PLUGIN_APP_SCOPE_NAME_PATTERN } from '@core/plugin-sdk/manifest/patterns'
 
 const RouteMethodSchema = Type.Union([
   Type.Literal('GET'),

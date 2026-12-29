@@ -8,7 +8,8 @@
  * email is sent or given up on.
  *
  * `lane` orders the queue: the core's own mail (0) always goes before a
- * plugin's (1), so a plugin's backlog can never hold up a sign-in link.
+ * plugin's (1), and both before a broadcast's (2), so neither a plugin's
+ * backlog nor a newsletter can ever hold up a sign-in link.
  * Within a lane, an email that has not been tried yet goes before one that is
  * waiting for a retry: a fresh sign-in link is never behind a stack of
  * retries.
@@ -24,7 +25,7 @@ import { safeParseJson } from '@core/utils/jsonValidate'
 import { isoDate, nowIso } from '@core/utils/isoDate'
 import { decryptSecret, encryptSecret, type EncryptedSecret } from '../secrets/encryption'
 import { loadMasterKey } from '../secrets/masterKey'
-import { CORE_MAIL_SOURCE } from './activity'
+import { CAMPAIGN_MAIL_SOURCE, CORE_MAIL_SOURCE, isPluginMailSource } from './activity'
 import { releaseBacklogSlot } from './limits'
 
 const QueuedPayloadSchema = Type.Object({
@@ -76,7 +77,7 @@ export interface QueuedMail {
   /** The template key. */
   kind: string
   to: string
-  /** `core`, or the id of the plugin that asked for the email. */
+  /** `core`, `campaign`, or the id of the plugin that asked for the email. */
   source: string
   /** The sender's own name for this email, handed back with the outcome. */
   reference: string | null
@@ -123,6 +124,34 @@ export async function encryptQueuedVariables(variables: Record<string, string>):
   return encryptSecret(await loadMasterKey(), JSON.stringify(payload))
 }
 
+export interface QueueTemplateMailInput {
+  key: string
+  to: string
+  variables: Record<string, string>
+  /**
+   * After this moment (milliseconds since the epoch) the email is not sent
+   * any more. Pass the expiry of the link it carries. Without one the email
+   * has a day.
+   */
+  deliverBefore?: number
+  /** Who asks: omitted for the core's own mail, a plugin's id otherwise. */
+  source?: string
+  /** The asking plugin's name, kept in the activity log. */
+  sourceLabel?: string
+  /** The sender's own name for this email, handed back with the outcome. */
+  reference?: string
+  /**
+   * The site member the email is for, when the sender named a member and
+   * the host looked the address up. The outcome then names the member, never
+   * the address: a sender that was not given the address does not learn it.
+   */
+  memberId?: string
+  /** The sending plugin's install; its outcome is told to that install only. */
+  installId?: string
+  /** Commit the action that produced this email with its queue entry. False means it was already accepted. */
+  acceptOnce?: (tx: DbClient) => Promise<boolean>
+}
+
 export interface EnqueueMailInput {
   outboxId: string
   kind: string
@@ -138,6 +167,12 @@ export interface EnqueueMailInput {
   installId?: string
 }
 
+/** The core's own mail goes first, then a plugin's, then broadcasts: see the head of this file. */
+function laneOf(source: string): number {
+  if (source === CORE_MAIL_SOURCE) return 0
+  return source === CAMPAIGN_MAIL_SOURCE ? 2 : 1
+}
+
 export async function enqueueMail(db: DbClient, input: EnqueueMailInput): Promise<void> {
   const source = input.source ?? CORE_MAIL_SOURCE
   const now = nowIso()
@@ -147,7 +182,7 @@ export async function enqueueMail(db: DbClient, input: EnqueueMailInput): Promis
       payload_ciphertext, payload_iv, attempts, next_attempt_at, deliver_before, created_at
     ) values (
       ${nanoid()}, ${input.outboxId}, ${input.kind}, ${input.to}, ${source}, ${input.reference ?? null},
-      ${input.memberId ?? null}, ${input.installId ?? null}, ${source === CORE_MAIL_SOURCE ? 0 : 1},
+      ${input.memberId ?? null}, ${input.installId ?? null}, ${laneOf(source)},
       ${input.payload.ciphertext}, ${input.payload.iv}, 0, ${now},
       ${new Date(input.deliverBefore).toISOString()}, ${now}
     )
@@ -319,11 +354,12 @@ export async function markQueuedMailAccepted(db: DbClient, id: string): Promise<
 
 /**
  * Rows whose email was accepted but whose bookkeeping did not finish (the
- * log update or the delete failed, or the worker died in between).
+ * log update or the delete failed, or the worker died in between). One still
+ * claimed is left to the worker that is finishing it.
  */
 export async function listAcceptedMail(db: DbClient): Promise<QueuedMail[]> {
   const { rows } = await db.unsafe<QueueRow>(
-    `select ${QUEUE_COLUMNS} from mail_queue where accepted_at is not null`,
+    `select ${QUEUE_COLUMNS} from mail_queue where accepted_at is not null and claimed_at is null`,
   )
   return rows.map(toQueuedMail)
 }
@@ -331,16 +367,17 @@ export async function listAcceptedMail(db: DbClient): Promise<QueuedMail[]> {
 /**
  * The email left, or was given up on: nothing of it stays in the queue. A
  * plugin's email also gives its place in that plugin's backlog back, in the
- * same transaction, so the count never drifts from the rows.
+ * same transaction, so the count never drifts from the rows. False when it
+ * was gone already: whoever took it out tells its sender.
  */
-export async function removeQueuedMail(db: DbClient, mail: Pick<QueuedMail, 'id' | 'source'>): Promise<void> {
-  if (mail.source === CORE_MAIL_SOURCE) {
-    await db`delete from mail_queue where id = ${mail.id}`
-    return
+export async function removeQueuedMail(db: DbClient, mail: Pick<QueuedMail, 'id' | 'source'>): Promise<boolean> {
+  if (!isPluginMailSource(mail.source)) {
+    return (await db`delete from mail_queue where id = ${mail.id}`).rowCount > 0
   }
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const removed = await tx`delete from mail_queue where id = ${mail.id}`
     if (removed.rowCount > 0) await releaseBacklogSlot(tx, mail.source)
+    return removed.rowCount > 0
   })
 }
 
@@ -352,7 +389,7 @@ export async function removeQueuedMail(db: DbClient, mail: Pick<QueuedMail, 'id'
 export async function rescheduleQueuedMail(
   db: DbClient,
   id: string,
-  retry: { attempts: number; nextAttemptAt: string; error: string },
+  retry: { attempts: number; nextAttemptAt: string; error: string | null },
 ): Promise<boolean> {
   const put = await db`
     update mail_queue

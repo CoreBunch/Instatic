@@ -24,6 +24,7 @@ if (!G) {
   )
 }
 
+export const Activity = G.Activity
 export const Children = G.Children
 export const Component = G.Component
 export const Fragment = G.Fragment
@@ -31,6 +32,10 @@ export const Profiler = G.Profiler
 export const PureComponent = G.PureComponent
 export const StrictMode = G.StrictMode
 export const Suspense = G.Suspense
+export const act = G.act
+export const cache = G.cache
+export const cacheSignal = G.cacheSignal
+export const captureOwnerStack = G.captureOwnerStack
 export const cloneElement = G.cloneElement
 export const createContext = G.createContext
 export const createElement = G.createElement
@@ -40,16 +45,21 @@ export const isValidElement = G.isValidElement
 export const lazy = G.lazy
 export const memo = G.memo
 export const startTransition = G.startTransition
+export const unstable_useCacheRefresh = G.unstable_useCacheRefresh
+export const use = G.use
+export const useActionState = G.useActionState
 export const useCallback = G.useCallback
 export const useContext = G.useContext
 export const useDebugValue = G.useDebugValue
 export const useDeferredValue = G.useDeferredValue
 export const useEffect = G.useEffect
+export const useEffectEvent = G.useEffectEvent
 export const useId = G.useId
 export const useImperativeHandle = G.useImperativeHandle
 export const useInsertionEffect = G.useInsertionEffect
 export const useLayoutEffect = G.useLayoutEffect
 export const useMemo = G.useMemo
+export const useOptimistic = G.useOptimistic
 export const useReducer = G.useReducer
 export const useRef = G.useRef
 export const useState = G.useState

@@ -164,31 +164,37 @@ const SAVE_DEBOUNCE_MS = 600
 // ---------------------------------------------------------------------------
 
 /**
- * Default layout uses ONLY first-party widget ids that the host ships
- * unconditionally. Plugin-owned widgets are NOT in the default
- * grid — installing the plugin adds the widget to the registry, but the
- * user has to drop it onto the grid via the "Add block" picker (or the
- * plugin can persist a layout update via the layout API after install).
+ * The default grid, as horizontal bands of first-party widgets. Each band is
+ * one row of tiles that together span all 12 columns.
  *
- * Rationale: a default layout that references plugin ids would leave
- * visual holes on a fresh install where the plugin isn't yet present —
- * bad first impression. Plugins surface via the block picker, the
- * grid only seeds with widgets the host definitely has.
+ * Only widgets the host ships unconditionally appear here. Plugin-owned
+ * widgets are added by the user from the block library, so a fresh install
+ * never shows a slot for a plugin that isn't there.
  */
-const DEFAULT_LAYOUT: DashboardLayout = {
-  items: [
-    { id: 'storage',   col: 1,  row: 1,  size: 12, rows: 4 },
-    { id: 'pages',     col: 1,  row: 5,  size: 3,  rows: 3 },
-    { id: 'posts',     col: 4,  row: 5,  size: 3,  rows: 3 },
-    { id: 'media',     col: 7,  row: 5,  size: 3,  rows: 3 },
-    { id: 'status',    col: 10, row: 5,  size: 3,  rows: 3 },
-    { id: 'activity',  col: 1,  row: 8,  size: 6,  rows: 5 },
-    { id: 'publish',   col: 7,  row: 8,  size: 6,  rows: 5 },
-    { id: 'plugins',   col: 1,  row: 13, size: 6,  rows: 5 },
-    { id: 'domain',    col: 7,  row: 13, size: 6,  rows: 3 },
-  ],
-  onboardingDismissed: false,
-  libraryHeight: LIBRARY_DEFAULT_HEIGHT,
+const DEFAULT_BANDS: readonly { rows: number; ids: readonly string[] }[] = [
+  { rows: 3, ids: ['pages', 'posts', 'media', 'status'] },
+  { rows: 4, ids: ['publish', 'activity'] },
+  { rows: 3, ids: ['storage', 'plugins', 'domain'] },
+]
+
+/**
+ * Build the default layout for one viewer. Widgets the viewer cannot see are
+ * left out, the rest of their band widens to fill the 12 columns, and an
+ * emptied band closes up, so a restricted role gets a full grid, not holes.
+ */
+export function buildDefaultItems(canShow: (widgetId: string) => boolean): DashboardItem[] {
+  const items: DashboardItem[] = []
+  let row = 1
+  for (const band of DEFAULT_BANDS) {
+    const ids = band.ids.filter(canShow)
+    if (ids.length === 0) continue
+    const size = MAX_COLS / ids.length
+    ids.forEach((id, index) => {
+      items.push({ id, col: 1 + index * size, row, size, rows: band.rows })
+    })
+    row += band.rows
+  }
+  return items
 }
 
 // ---------------------------------------------------------------------------
@@ -330,16 +336,15 @@ interface DashboardLayoutApi {
   addWidget: (id: string, size: number, rows?: number, col?: number, row?: number) => void
   /** Drop a widget from the grid. */
   removeWidget: (id: string) => void
-  /** Replace the items array wholesale. Used by the page-level visibility
-   *  filter that drops items whose definition is no longer registered. */
-  setItems: (next: readonly DashboardItem[]) => void
   /** Move a widget to a new grid position. */
   moveWidget: (id: string, col: number, row: number) => void
   /** Update a widget's column span. */
   resize: (id: string, size: number) => void
   /** Update a widget's row span (vertical height). */
   resizeRows: (id: string, rows: number) => void
-  /** Permanently dismiss the onboarding panel for this user. */
+  /** Put the grid back to the default arrangement for this viewer. */
+  resetLayout: () => void
+  /** Hide the onboarding panel for this user until they bring it back. */
   dismissOnboarding: () => void
   /** Bring the onboarding panel back after dismissal. */
   restoreOnboarding: () => void
@@ -351,19 +356,25 @@ interface DashboardLayoutApi {
   setLibraryHeight: (next: number) => void
 }
 
-export function useDashboardLayout(): DashboardLayoutApi {
-  // Optimistic render: start with the default layout so the dashboard
-  // paints immediately. The server fetch (in the effect below) swaps in
-  // the user's saved layout once it returns.
-  const [layout, setLayout] = useState<DashboardLayout>(DEFAULT_LAYOUT)
+/**
+ * @param canShow whether the viewer may see a widget; shapes the default
+ *   arrangement so a restricted role starts with a full grid.
+ */
+export function useDashboardLayout(canShow: (widgetId: string) => boolean): DashboardLayoutApi {
+  // Start with the default arrangement so the grid's footprint is on screen
+  // at once. The server fetch (in the effect below) swaps in the user's saved
+  // layout once it returns.
+  const [layout, setLayout] = useState<DashboardLayout>(() => ({
+    items: buildDefaultItems(canShow),
+    onboardingDismissed: false,
+    libraryHeight: LIBRARY_DEFAULT_HEIGHT,
+  }))
   const [isLoading, setIsLoading] = useState(true)
 
   // `hasLoadedRef` gates the save effect so the initial render doesn't
   // immediately write the default back to the server, clobbering whatever
   // the user had stored.
   const hasLoadedRef = useRef(false)
-  // Pending debounce timer so successive mutations coalesce into one PUT.
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // 1. Initial load.
   useEffect(() => {
@@ -383,54 +394,42 @@ export function useDashboardLayout(): DashboardLayoutApi {
       }
     })()
 
-    // One-time cleanup of the pre-server-backed localStorage layout key.
-    // The hook no longer reads from localStorage; an orphan entry just
-    // wastes a few KB per browser. Pre-release, no migration code needed —
-    // just nuke it on mount.
-    if (typeof window !== 'undefined') {
-      try { window.localStorage.removeItem('instatic-admin-dashboard-layout-v3') } catch { /* private browsing */ }
-    }
-
     return () => { cancelled = true }
   }, [])
+
+  // The newest layout and whether it still waits to be saved, for the
+  // unmount flush below.
+  const latestLayoutRef = useRef(layout)
+  const unsavedRef = useRef(false)
 
   // 2. Debounced save on every layout change AFTER initial load.
   //    We don't save during loading because (a) the value is just the
   //    default placeholder, and (b) it would race the initial GET.
   useEffect(() => {
     if (!hasLoadedRef.current) return
-    if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current)
-    saveTimerRef.current = setTimeout(() => {
-      saveTimerRef.current = null
+    latestLayoutRef.current = layout
+    unsavedRef.current = true
+    const timer = setTimeout(() => {
+      unsavedRef.current = false
       void setUserPreference('dashboard-layout', layout).catch((err) => {
         console.error('[dashboard] failed to save layout to server:', err)
       })
     }, SAVE_DEBOUNCE_MS)
-    return () => {
-      if (saveTimerRef.current !== null) {
-        clearTimeout(saveTimerRef.current)
-        saveTimerRef.current = null
-      }
-    }
+    return () => clearTimeout(timer)
   }, [layout])
 
-  // 3. Flush any pending save on unmount so a quick mutate-then-navigate
-  //    doesn't lose the last change. Fire-and-forget — the request is
-  //    same-origin and the browser will complete it after the React tree
-  //    tears down. (For mobile-network reliability we could switch to
-  //    `navigator.sendBeacon`, but that requires a different payload
-  //    shape; punt until needed.)
+  // 3. Save a still-pending change on unmount, so a quick mutate-then-navigate
+  //    doesn't lose it. Fire-and-forget: the request is same-origin and the
+  //    browser completes it after the React tree tears down.
   useEffect(() => {
     return () => {
-      if (saveTimerRef.current === null) return
-      clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
-      if (!hasLoadedRef.current) return
-      void setUserPreference('dashboard-layout', layout).catch((err) => {
+      if (!unsavedRef.current) return
+      unsavedRef.current = false
+      void setUserPreference('dashboard-layout', latestLayoutRef.current).catch((err) => {
         console.error('[dashboard] failed to flush layout on unmount:', err)
       })
     }
-  }, [layout])
+  }, [])
 
   const addWidget = (id: string, size: number, rows: number = 3, col?: number, row?: number) => {
     setLayout((curr) => {
@@ -464,10 +463,6 @@ export function useDashboardLayout(): DashboardLayoutApi {
 
   const removeWidget = (id: string) => {
     setLayout((curr) => ({ ...curr, items: curr.items.filter((i) => i.id !== id) }))
-  }
-
-  const setItems = (next: readonly DashboardItem[]) => {
-    setLayout((curr) => ({ ...curr, items: [...next] }))
   }
 
   const moveWidget = (id: string, col: number, row: number) => {
@@ -514,6 +509,10 @@ export function useDashboardLayout(): DashboardLayoutApi {
     })
   }
 
+  const resetLayout = () => {
+    setLayout((curr) => ({ ...curr, items: buildDefaultItems(canShow) }))
+  }
+
   const dismissOnboarding = () => {
     setLayout((curr) => ({ ...curr, onboardingDismissed: true }))
   }
@@ -535,10 +534,10 @@ export function useDashboardLayout(): DashboardLayoutApi {
     isLoading,
     addWidget,
     removeWidget,
-    setItems,
     moveWidget,
     resize,
     resizeRows,
+    resetLayout,
     dismissOnboarding,
     restoreOnboarding,
     setLibraryHeight,

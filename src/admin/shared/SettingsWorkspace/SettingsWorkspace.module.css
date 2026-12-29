@@ -50,6 +50,12 @@
     gap: var(--space-s);
 }
 
+.settingsListSection h3 {
+    display: flex;
+    align-items: center;
+    gap: var(--space-s);
+}
+
 .settingsListSection h3,
 .detailEyebrow {
     margin: 0;
@@ -232,8 +238,7 @@
 .providerSetupHeader p,
 .detailSectionHeader p,
 .credentialDangerZone p,
-.providerSetupField p,
-.removeDialogCopy {
+.providerSetupField p {
     margin: 0;
     color: var(--text-subtle);
     font-size: var(--text-m);
@@ -561,6 +566,11 @@
     .settingsFormRow,
     .providerSetupField {
         grid-template-columns: 1fr;
+        gap: var(--space-s);
+    }
+
+    .providerSetupField > label {
+        min-height: 0;
     }
 
     .settingsDetailActions {

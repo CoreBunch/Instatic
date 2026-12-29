@@ -246,7 +246,10 @@ export function createNodeActions(helpers: SiteSliceHelpers): NodeActions {
 
     deleteNode: (nodeId) => {
       const deleted = mutateActiveTree((tree) => {
-        if (!tree.nodes[nodeId]) return false
+        // A locked layer is protected on every path (canvas toolbar, Delete
+        // key, cut, Spotlight, agent), not only in the Layers panel. The lock
+        // is the node's own: an unlocked parent still takes its children.
+        if (!tree.nodes[nodeId] || tree.nodes[nodeId].locked) return false
         deleteNode(tree, nodeId)
         return true
       })
@@ -444,6 +447,7 @@ export function createNodeActions(helpers: SiteSliceHelpers): NodeActions {
         for (const id of ordered) {
           if (id === tree.rootNodeId) continue
           if (!tree.nodes[id]) continue
+          if (tree.nodes[id].locked) continue
           deleteNode(tree, id)
           changed = true
         }

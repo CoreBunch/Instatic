@@ -172,6 +172,23 @@ test.describe('page management', () => {
 
       const dialog = page.getByRole('dialog', { name: 'Schedule this page' })
       await expect(dialog).toBeVisible()
+      const picker = dialog.getByRole('dialog', { name: 'Schedule when to publish this page' })
+      const viewport = page.viewportSize()!
+      for (const width of [viewport.width, 360]) {
+        await page.setViewportSize({ width, height: viewport.height })
+        const outer = (await dialog.boundingBox())!
+        const inner = (await picker.boundingBox())!
+        const left = inner.x - outer.x
+        const right = outer.x + outer.width - inner.x - inner.width
+        expect(left).toBeGreaterThanOrEqual(0)
+        expect(Math.abs(left - right)).toBeLessThan(1)
+        const calendar = (await picker.getByRole('region', { name: 'Calendar' }).boundingBox())!
+        const time = (await picker.getByRole('region', { name: 'Time' }).boundingBox())!
+        if (width === 360) expect(time.y).toBeGreaterThanOrEqual(calendar.y + calendar.height)
+        else expect(time.x).toBeGreaterThanOrEqual(calendar.x + calendar.width)
+        expect(time.x + time.width).toBeLessThanOrEqual(inner.x + inner.width)
+      }
+      await page.setViewportSize(viewport)
       await dialog.getByRole('button', { name: 'Confirm' }).click()
       await expect(dialog).toBeHidden({ timeout: 20_000 })
     })

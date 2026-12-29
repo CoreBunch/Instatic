@@ -47,7 +47,9 @@ export function parseCollabDocId(raw: string): CollabDocId | null {
   if (second <= 0) return null
   const branchId = rest.slice(0, second)
   const rowId = rest.slice(second + 1)
-  if (!rowId || !isValidBranchId(branchId)) return null
+  // A row id never holds the separator: one that did would name another
+  // branch's stored row.
+  if (!rowId || rowId.includes(':') || !isValidBranchId(branchId)) return null
   return { kind: kind as Exclude<CollabDocKind, 'site'>, branchId, rowId }
 }
 

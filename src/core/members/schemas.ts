@@ -66,6 +66,8 @@ export const MemberPagesSchema = Type.Object(
     /** Where a member approves an app that wants to sign them in. */
     appSignIn: Type.Optional(PageIdSchema),
     appPair: Type.Optional(PageIdSchema),
+    /** Where the unsubscribe link of a broadcast leads. Broadcasts need it. */
+    emailPreferences: Type.Optional(PageIdSchema),
   },
   { additionalProperties: false },
 )

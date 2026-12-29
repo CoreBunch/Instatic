@@ -7,6 +7,7 @@ import { AdminSessionProvider } from '@admin/session'
 import { StepUpProvider } from '@admin/shared/StepUp'
 import { useEditorStore } from '@site/store/store'
 import type { CmsCurrentUser } from '@core/persistence'
+import { INSTATIC_VERSION } from '@core/version'
 import { makeSite } from '../fixtures'
 
 const originalFetch = globalThis.fetch
@@ -261,6 +262,44 @@ describe('PluginsPage', () => {
         grantedPermissions: ['admin.navigation'],
       })
     })
+  })
+
+  it('says so before the review dialog when the plugin needs a newer Instatic', async () => {
+    const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = []
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ input, init })
+      const url = String(input)
+      if (url === '/admin/api/cms/plugins' && init?.method === 'GET') {
+        return json({ plugins: [], adminPages: [] })
+      }
+      const ambient = ambientFetchFallback(url)
+      if (ambient) return ambient
+      return json({ error: `Unhandled ${url}` }, 500)
+    }
+
+    render(
+      <Wrapper>
+        <PluginsPage />
+      </Wrapper>,
+    )
+
+    expect(await screen.findByText('No plugins installed yet')).toBeDefined()
+
+    const futureManifest = { ...mapManifest, minHostVersion: '999.0.0' }
+    fireEvent.change(screen.getByLabelText('Plugin file'), {
+      target: {
+        files: [new File([JSON.stringify(futureManifest)], 'map-studio.plugin.json', { type: 'application/json' })],
+      },
+    })
+
+    expect(
+      await screen.findByText(
+        `Plugin "${mapManifest.id}" ${mapManifest.version} needs Instatic 999.0.0 or newer. ` +
+          `This site runs Instatic ${INSTATIC_VERSION}. Update Instatic, or install an older version of the plugin.`,
+      ),
+    ).toBeDefined()
+    expect(screen.queryByText('Review Map Studio')).toBeNull()
+    expect(calls.some((call) => call.init?.method === 'POST')).toBe(false)
   })
 
   it('asks for permission approval before installing privileged plugins', async () => {

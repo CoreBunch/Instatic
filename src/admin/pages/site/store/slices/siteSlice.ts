@@ -58,6 +58,7 @@ export const createSiteSlice: EditorStoreSliceCreator<SiteSlice> = (set, get) =>
   return {
     // ─── Owned state ─────────────────────────────────────────────────────────
     site: null,
+    editorSurface: 'site',
 
     // Undo / redo availability — mirrored from the collab binding's per-doc
     // Y.UndoManagers (see ./site/collabBinding.ts).
@@ -67,6 +68,18 @@ export const createSiteSlice: EditorStoreSliceCreator<SiteSlice> = (set, get) =>
     // mutateAllPagesAndSite is the public entry point for the Super Import
     // wizard — one Cmd+Z reverts the entire import.
     mutateAllPagesAndSite: helpers.mutateAllPagesAndSite,
+
+    transaction: (mutate) => {
+      if (!get().site) {
+        set((draft) => {
+          mutate(draft)
+        })
+        return true
+      }
+      return helpers.mutateSiteState((draft) => {
+        mutate(draft)
+      })
+    },
 
     // ─── Action surface ──────────────────────────────────────────────────────
     ...createUndoRedoActions(),

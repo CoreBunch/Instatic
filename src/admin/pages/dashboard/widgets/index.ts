@@ -21,6 +21,9 @@ import { PublishingStatusWidget } from './PublishingStatusWidget'
 import { StorageWidget } from './StorageWidget'
 
 import { dashboardWidgetRegistry } from '@core/dashboard'
+import type { CoreCapability } from '@core/capabilities'
+import type { CmsCurrentUser } from '@core/persistence'
+import { hasCapability } from '@admin/access'
 
 import { DashboardSolidIcon } from 'pixel-art-icons/icons/dashboard-solid'
 import { CloudUploadSolidIcon } from 'pixel-art-icons/icons/cloud-upload-solid'
@@ -166,4 +169,29 @@ export function registerFirstPartyDashboardWidgets(): void {
     tint: 'lilac',
     render: AiUsageWidget,
   })
+}
+
+/**
+ * The capability each first-party widget's data needs, beyond `dashboard.read`.
+ * Mirrors the gates on the server readers (`DASHBOARD_READERS`, the publish
+ * status and AI audit endpoints). A widget without an entry is open to anyone
+ * who can open the dashboard.
+ */
+const WIDGET_CAPABILITY: Readonly<Record<string, CoreCapability>> = {
+  media: 'media.read',
+  plugins: 'plugins.read',
+  storage: 'storage.elect',
+  activity: 'audit.read',
+  status: 'site.read',
+  'ai-usage': 'ai.audit.read',
+}
+
+/**
+ * Whether the dashboard shows a widget to this user. A tile whose data the
+ * user cannot read is left off the grid and out of the block library, so
+ * nobody is shown a permission message where a widget should be.
+ */
+export function canSeeDashboardWidget(user: CmsCurrentUser, widgetId: string): boolean {
+  const capability = WIDGET_CAPABILITY[widgetId]
+  return capability === undefined || hasCapability(user, capability)
 }

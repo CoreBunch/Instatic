@@ -44,12 +44,15 @@ describe('form runtime browser behaviour', () => {
     document.body.innerHTML = `
       <form data-instatic-form-mode="cms" data-instatic-form-id="contact" data-instatic-page-id="page-home" data-instatic-page-token="page-token">
         <input name="email" value="ai@example.com">
+        <input type="file" name="cv" accept=".pdf">
+        <input type="file" name="extra">
         <button type="submit">Send</button>
         <p data-instatic-form-message="status"></p>
       </form>
     `
 
     const calls: Array<{ path: string; payload: Record<string, unknown> }> = []
+    const uploadedFiles: File[] = []
     const originalFetch = globalThis.fetch
 
     ;(globalThis as Record<string, unknown>).fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -58,7 +61,12 @@ describe('form runtime browser behaviour', () => {
         : input instanceof URL
           ? input.pathname
           : input.url
-      const payload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      const multipart = init?.body instanceof FormData ? init.body : null
+      const payload = JSON.parse(String(multipart?.get('payload') ?? init?.body ?? '{}')) as Record<string, unknown>
+      if (multipart) {
+        const file = multipart.get('file.attachment')
+        if (file instanceof File) uploadedFiles.push(file)
+      }
       calls.push({ path, payload })
 
       if (path === '/_instatic/form/challenge') {
@@ -96,6 +104,25 @@ describe('form runtime browser behaviour', () => {
       expect(calls[1].payload.pageId).toBe('page-home')
       expect(calls[1].payload.token).toBe('prefetched-token')
       expect(calls[1].payload.challenge).toBe('prefetched-challenge')
+
+      // The accepted-types hint fills in only where the author set none.
+      expect(form!.querySelector<HTMLInputElement>('input[name="cv"]')!.accept).toBe('.pdf')
+      expect(form!.querySelector<HTMLInputElement>('input[name="extra"]')!.accept).toBe('.pdf,.txt,.png,.jpg,.jpeg,.gif,.webp')
+
+      for (let i = 0; i < 20; i++) await flushRuntime()
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.name = 'attachment'
+      const bytes = new Uint8Array([0, 255, 128, 10])
+      Reflect.set(input, 'files', [new File([bytes], 'invoice.pdf', { type: 'application/pdf' })])
+      form!.append(input)
+      form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      for (let i = 0; i < 20; i++) await flushRuntime()
+      expect(uploadedFiles).toHaveLength(1)
+      expect(uploadedFiles[0].name).toBe('invoice.pdf')
+      expect(new Uint8Array(await uploadedFiles[0].arrayBuffer())).toEqual(bytes)
+      expect(calls.filter((call) => call.path === '/_instatic/form/submit').at(-1)?.payload.values)
+        .not.toHaveProperty('attachment')
     } finally {
       ;(globalThis as Record<string, unknown>).fetch = originalFetch
       document.body.innerHTML = ''

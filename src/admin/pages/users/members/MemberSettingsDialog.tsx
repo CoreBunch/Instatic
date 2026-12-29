@@ -92,6 +92,12 @@ const PAGE_FIELDS: Array<{ key: MemberPageKey; label: string; hint: string; off:
     off: 'Not set: members cannot change their address.',
   },
   {
+    key: 'emailPreferences',
+    label: 'Email preferences',
+    hint: 'Opened by the unsubscribe link in broadcasts. Broadcasts need it.',
+    off: 'Not set: broadcasts are off.',
+  },
+  {
     key: 'appPair',
     label: 'Connect an app by code',
     hint: 'Choose a public page with a Connect an app by code form.',

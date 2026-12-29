@@ -165,7 +165,7 @@ export function InsertFragmentModal() {
     >
       {step.kind === 'pick' && (
         <div className={styles.pick}>
-          <p className={styles.body}>
+          <p>
             Insert a section, page or component exported as a fragment. It lands where a pasted
             layer would, and brings the classes, colours, fonts, components, tables and media it
             needs. Anything this site already has stays as it is.
@@ -175,7 +175,7 @@ export function InsertFragmentModal() {
       )}
 
       {step.kind === 'reading' && (
-        <p className={styles.body} role="status">Reading {step.fileName}…</p>
+        <p role="status">Reading {step.fileName}…</p>
       )}
 
       {(step.kind === 'review' || step.kind === 'running') && (

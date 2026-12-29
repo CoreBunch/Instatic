@@ -1,11 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Type, type Static } from '@sinclair/typebox'
 import { packageEntryUrlPath, pickEsmEntry } from '@core/registry'
+import { isExactPackageVersion, isSafePackageName } from '@core/site-dependencies/packageNames'
 import type { SiteDependencyLock } from '@core/site-runtime'
 import { safeParseJson } from '@core/utils/jsonValidate'
+import { safeParseValue } from '@core/utils/typeboxHelpers'
 import { readRuntimeCacheDir } from '../../config'
 import { isPublicNpmRegistry, npmRegistryUrl } from '../../registry/config'
 
@@ -18,6 +20,8 @@ export interface RuntimeDependencyCache {
 interface RuntimeInstallOptions {
   cwd: string
   env: Record<string, string>
+  /** The registry the install is allowed to take packages from. */
+  registryUrl: string
   signal?: AbortSignal
 }
 
@@ -50,11 +54,15 @@ interface EnsureRuntimeDependencyCacheOptions {
  * `isRuntimeDependencyCacheIntact` is the check that decides whether an entry
  * may be trusted.
  *
+ * The marker also says the install passed `assertInstalledFromRegistry`.
+ * Entries made before that check existed carry a marker under an older name,
+ * so they are not trusted and are installed again on first use.
+ *
  * The marker records, per locked package, the entry file the importmap serves
  * (`entries`), so the integrity check can confirm those files without parsing
  * every package manifest on each publish or serve.
  */
-const INSTALL_SENTINEL_FILE = '.instatic-install-complete'
+const INSTALL_SENTINEL_FILE = '.instatic-install-checked'
 
 const InstallSentinelSchema = Type.Object({
   hash: Type.String(),
@@ -85,6 +93,29 @@ function sortedExactDependencies(lock: SiteDependencyLock): Record<string, strin
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((dependency) => [dependency.name, dependency.version]),
   )
+}
+
+/**
+ * Refuses a lock the server must not install. The lock's names and versions
+ * are written into the install manifest as they are, so each name must be a
+ * plain registry package name and each version one exact published version.
+ * Locks are normalised on the way in, but callers reach this module with locks
+ * from request bodies, imported bundles and stored snapshots, so the install
+ * boundary checks again and fails loudly.
+ */
+function assertInstallableLock(lock: SiteDependencyLock): void {
+  for (const dependency of Object.values(lock.packages)) {
+    // Typed as strings, but locks also arrive from imported bundles and stored
+    // snapshots that were never normalised.
+    if (typeof dependency.name !== 'string' || !isSafePackageName(dependency.name)) {
+      throw new Error(`[runtime dependency cache] "${String(dependency.name)}" is not a valid package name`)
+    }
+    if (typeof dependency.version !== 'string' || !isExactPackageVersion(dependency.version)) {
+      throw new Error(
+        `[runtime dependency cache] ${dependency.name} must be locked to an exact version, got "${dependency.version}"`,
+      )
+    }
+  }
 }
 
 export function runtimeDependencyLockHash(lock: SiteDependencyLock): string {
@@ -222,6 +253,81 @@ export function isRuntimeDependencyCacheIntact(
   )
 }
 
+const BunLockfileSchema = Type.Object(
+  {
+    workspaces: Type.Record(Type.String(), Type.Unknown()),
+    packages: Type.Record(Type.String(), Type.Array(Type.Unknown())),
+  },
+  { additionalProperties: true },
+)
+
+const BUN_LOCKFILE = 'bun.lock'
+
+/**
+ * Refuses an install in which anything came from somewhere other than the
+ * configured registry.
+ *
+ * The site's lock pins only the packages the site names. Each of those brings
+ * its own dependencies, and a package can declare one as a git repository, a
+ * URL or a folder; the package manager would then copy host files into the
+ * publicly served cache, or install a tarball from an address the package
+ * chose. The record of what was actually resolved is the lockfile the install
+ * wrote, so that is what is checked (the installed `package.json` files are
+ * not: a registry can serve metadata that differs from the tarball). Every
+ * entry must be a registry package at one exact version whose tarball is on
+ * the configured registry's origin. bun leaves the tarball field empty when
+ * the address is the public npm registry's standard one for that version,
+ * which is accepted under any configured registry: a mirror may hand out
+ * npm's own tarball addresses.
+ */
+export async function assertInstalledFromRegistry(workspaceDir: string, registryUrl: string): Promise<void> {
+  let raw: string
+  try {
+    raw = await readFile(join(workspaceDir, BUN_LOCKFILE), 'utf8')
+  } catch (err) {
+    throw new Error('[runtime dependency cache] install wrote no lockfile to check', { cause: err })
+  }
+  let parsedText: unknown
+  try {
+    parsedText = Bun.JSONC.parse(raw)
+  } catch (err) {
+    throw new Error('[runtime dependency cache] install wrote an unreadable lockfile', { cause: err })
+  }
+  const lockfile = safeParseValue(BunLockfileSchema, parsedText)
+  if (!lockfile.ok) throw new Error('[runtime dependency cache] install wrote an unreadable lockfile')
+
+  if (Object.keys(lockfile.value.workspaces).some((key) => key !== '')) {
+    throw new Error('[runtime dependency cache] install resolved a workspace package; only registry packages can be installed')
+  }
+
+  const registryOrigin = new URL(registryUrl).origin
+  for (const [key, entry] of Object.entries(lockfile.value.packages)) {
+    const [id, tarball] = entry
+    const separator = typeof id === 'string' ? id.lastIndexOf('@') : -1
+    const fromRegistry =
+      typeof id === 'string'
+      && separator > 0
+      && isSafePackageName(id.slice(0, separator))
+      && isExactPackageVersion(id.slice(separator + 1))
+      && typeof tarball === 'string'
+      && (tarball === '' || tarballOrigin(tarball) === registryOrigin)
+    if (!fromRegistry) {
+      throw new Error(
+        `[runtime dependency cache] ${key} did not come from the registry; only registry packages can be installed`,
+      )
+    }
+  }
+}
+
+function tarballOrigin(url: string): string | null {
+  try {
+    return new URL(url).origin
+  } catch (_err) {
+    // Not a URL at all, so not a registry tarball.
+    return null
+  }
+}
+
 async function defaultRunInstall(command: string[], options: RuntimeInstallOptions): Promise<void> {
   const proc = Bun.spawn(command, {
     cwd: options.cwd,
@@ -252,7 +358,10 @@ async function defaultRunInstall(command: string[], options: RuntimeInstallOptio
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
     ])
-    if (exitCode === 0) return
+    if (exitCode === 0) {
+      await assertInstalledFromRegistry(options.cwd, options.registryUrl)
+      return
+    }
 
     if (options.signal?.aborted) {
       throw new Error('[runtime dependency cache] install timed out')
@@ -331,7 +440,8 @@ async function performInstall(
     const abort = new AbortController()
     const timer = setTimeout(() => abort.abort(), installTimeoutMs)
     try {
-      const command = [options.bunExecutable ?? process.execPath, 'install', '--ignore-scripts']
+      // The text lockfile is what `assertInstalledFromRegistry` reads.
+      const command = [options.bunExecutable ?? process.execPath, 'install', '--ignore-scripts', '--save-text-lockfile']
       // The same registry the resolver read metadata from — a private mirror
       // configured through NPM_REGISTRY_URL must also serve the tarballs.
       const registryUrl = npmRegistryUrl()
@@ -343,6 +453,7 @@ async function performInstall(
           BUN_CONFIG_IGNORE_SCRIPTS: '1',
           ...(isPublicNpmRegistry(registryUrl) ? {} : { NPM_CONFIG_REGISTRY: registryUrl }),
         },
+        registryUrl,
         signal: abort.signal,
       })
     } finally {
@@ -397,6 +508,7 @@ export async function ensureRuntimeDependencyCache(
   lock: SiteDependencyLock,
   options: EnsureRuntimeDependencyCacheOptions = {},
 ): Promise<RuntimeDependencyCache> {
+  assertInstallableLock(lock)
   const hash = runtimeDependencyLockHash(lock)
 
   // Concurrency dedupe: if a request for this exact lock is already running,

@@ -10,6 +10,9 @@
  *   DELETE /admin/api/cms/members/:id                 — delete for good (step-up)
  *   POST   /admin/api/cms/members/:id/suspend         — block sign-in, end open sessions
  *   POST   /admin/api/cms/members/:id/unsuspend
+ *   POST   /admin/api/cms/members/:id/start-emails    — subscribe to broadcasts, unless they said no themselves
+ *   POST   /admin/api/cms/members/:id/stop-emails     — unsubscribe from broadcasts
+ *   POST   /admin/api/cms/members/:id/allow-emails    — write again after a bounce or complaint
  *   POST   /admin/api/cms/members/:id/sign-out        — end every session
  *   GET    /admin/api/cms/members/:id/export          — everything held about the member, plugins included
  *   POST   /admin/api/cms/members/:id/tags            — grant a tag
@@ -50,7 +53,8 @@ import {
   setMemberSuspended,
   signOutMemberEverywhere,
 } from '../../members/admin'
-import { memberLinkOrigin, memberMailAvailable } from '../../members/mail'
+import { memberMailAvailable } from '../../members/mail'
+import { mailLinkOrigin } from '../../mail/linkOrigin'
 import { createMemberApp, deleteMemberApp, findMemberApp, listMemberApps } from '../../members/apps/store'
 import { isAvailableMemberAppScope, listAvailableMemberAppScopes } from '../../members/apps/scopes'
 import { memberSettingsView } from '../../members/settingsView'
@@ -67,6 +71,7 @@ import { parseAllowedRedirectUri } from '../../oauth/protocol'
 import { exportMemberDataWithPlugins } from '../../plugins/host/memberExport'
 import { memberLimits } from '../../members/limits'
 import { isCrossSiteFetch } from '../../auth/security'
+import { liftMailSuppression, setMailPreference } from '../../members/mailPreferences'
 import { createAuditEvent, type AuditAction } from '../../repositories/audit'
 import type { AuthUser } from '../../repositories/users'
 import { CMS_API_PREFIX, requestAuditContext } from './shared'
@@ -161,7 +166,7 @@ async function handleInvite(req: Request, db: DbClient): Promise<Response> {
     const stepUp = await requireStepUp(req, db, user)
     if (stepUp) return stepUp
   }
-  const linkOrigin = memberLinkOrigin(req)
+  const linkOrigin = mailLinkOrigin(req)
   if (!linkOrigin) {
     return jsonResponse(
       { error: 'The site does not know its public address, so it cannot make an invitation link. Set PUBLIC_ORIGIN on the server.' },
@@ -208,6 +213,19 @@ async function handleSignOut(req: Request, db: DbClient, params: RouteParams): P
   const detail = await getMemberForAdmin(db, params.id)
   await audit(db, req, user, 'member.signout', params.id, emailOf(detail))
   return jsonResponse({ detail })
+}
+
+/** Subscribe or unsubscribe a member, or clear an address that was written off after a bounce. */
+async function handleEmails(req: Request, db: DbClient, params: RouteParams, change: 'start' | 'stop' | 'allow'): Promise<Response> {
+  const user = await manager(req, db)
+  if (user instanceof Response) return user
+  const before = await getMemberForAdmin(db, params.id)
+  if (!before) return notFound()
+  if (change === 'start') await setMailPreference(db, { memberId: params.id, status: 'subscribed', source: 'admin' })
+  else if (change === 'stop') await setMailPreference(db, { memberId: params.id, status: 'unsubscribed', source: 'admin' })
+  else await liftMailSuppression(db, before.member.email)
+  await audit(db, req, user, `member.email.${change}`, params.id, emailOf(before))
+  return jsonResponse({ detail: await getMemberForAdmin(db, params.id) })
 }
 
 /** Everything the site holds about one member, plugins' sections included, as a download. */
@@ -397,6 +415,9 @@ export const MEMBER_ROUTES: Route<[]>[] = [
   { method: 'DELETE', pattern: MEMBER, handler: handleDelete },
   { method: 'POST', pattern: action('suspend'), handler: (req, db, params) => handleSuspend(req, db, params, true) },
   { method: 'POST', pattern: action('unsuspend'), handler: (req, db, params) => handleSuspend(req, db, params, false) },
+  { method: 'POST', pattern: action('start-emails'), handler: (req, db, params) => handleEmails(req, db, params, 'start') },
+  { method: 'POST', pattern: action('stop-emails'), handler: (req, db, params) => handleEmails(req, db, params, 'stop') },
+  { method: 'POST', pattern: action('allow-emails'), handler: (req, db, params) => handleEmails(req, db, params, 'allow') },
   { method: 'POST', pattern: action('sign-out'), handler: handleSignOut },
   { method: 'GET', pattern: action('export'), handler: handleExport },
   { method: 'POST', pattern: action('tags'), handler: handleGrantTag },

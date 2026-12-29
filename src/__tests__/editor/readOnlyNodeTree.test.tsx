@@ -22,6 +22,8 @@ import { ReadOnlyNodeTree } from '@modules/base/utils/ReadOnlyNodeTree'
 // Self-registering module imports — ReadOnlyNodeTree resolves components via
 // the global registry.
 import '@modules/base/text'
+import '@modules/base/container'
+import '@modules/base/outlet'
 
 afterEach(cleanup)
 
@@ -137,6 +139,50 @@ describe('ReadOnlyNodeTree — dynamic preview context', () => {
     const h1 = container.querySelector('h1')
     expect(h1).not.toBeNull()
     expect(h1!.textContent).toBe('Dynamic Post')
+  })
+})
+
+describe('ReadOnlyNodeTree — outlet slot', () => {
+  function chrome(outlet: Partial<BaseNode>): Record<string, BaseNode> {
+    return {
+      body: { id: 'body', moduleId: 'base.body', props: {}, breakpointOverrides: {}, children: ['outlet'], classIds: [] },
+      outlet: {
+        id: 'outlet',
+        moduleId: 'base.outlet',
+        props: { tag: 'section', customTag: '', html: '', htmlAttributes: {} },
+        breakpointOverrides: {},
+        children: [],
+        classIds: [],
+        ...outlet,
+      },
+    }
+  }
+
+  it('renders the slot in place of an untouched outlet, as the composer does', () => {
+    const { container } = render(
+      <ReadOnlyNodeTree nodes={chrome({})} rootNodeId="body" classes={{}} outletSlot={<p>Page</p>} />,
+    )
+    expect(container.querySelector('section')).toBeNull()
+    expect(container.querySelector('p')?.textContent).toBe('Page')
+  })
+
+  it('wraps the slot in a styled outlet\'s tag, attributes and inline style', () => {
+    const { container } = render(
+      <ReadOnlyNodeTree
+        nodes={chrome({
+          props: { tag: 'section', customTag: '', html: '', htmlAttributes: { id: 'content' } },
+          inlineStyles: { color: 'red' },
+        })}
+        rootNodeId="body"
+        classes={{}}
+        outletSlot={<p>Page</p>}
+      />,
+    )
+    const section = container.querySelector('section#content') as HTMLElement | null
+    expect(section).not.toBeNull()
+    expect(section!.style.color).toBe('red')
+    expect(section!.hasAttribute('data-instatic-content-region')).toBe(false)
+    expect(section!.querySelector('p')?.textContent).toBe('Page')
   })
 })
 

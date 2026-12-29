@@ -11,6 +11,10 @@
  *  - Port 465 uses implicit TLS; every other port must upgrade with STARTTLS
  *    before authenticating. Credentials never cross the wire in the clear.
  *
+ * Connections are kept open between messages (`openPool`), since signing in
+ * takes longer than sending. The name is still resolved and checked for every
+ * message, and an answer that changed means new connections.
+ *
  * `MAIL_ALLOW_PRIVATE_HOSTS=1` is the operator's opt-out for a relay on the
  * same machine or private network (Mailpit, a Postfix sidecar): it lifts the
  * public-address rule and makes STARTTLS opportunistic. It is an environment
@@ -22,12 +26,17 @@ import { isIP } from 'node:net'
 import nodemailer from 'nodemailer'
 import { isBlockedAddress } from '../plugins/host/network'
 import type { SmtpConnectorConfig } from '@core/mail'
+import { SMTP_CONNECTIONS } from './speed'
 
 export interface OutgoingMail {
   to: string
   subject: string
   text: string
   html?: string
+  /** Extra headers, by name. A broadcast carries `List-Unsubscribe`. */
+  headers?: Readonly<Record<string, string>>
+  /** `broadcast` is email to a list; providers that keep a separate stream for that send it there. */
+  stream?: 'broadcast'
 }
 
 /** A delivery failure safe to show an admin: no credentials, no message body. */
@@ -185,16 +194,26 @@ export interface SmtpEnvelope {
   replyTo: string
 }
 
-export async function sendViaSmtp(
-  account: SmtpConnectorConfig,
-  password: string,
-  envelope: SmtpEnvelope,
-  mail: OutgoingMail,
-): Promise<string | null> {
-  const allowPrivate = privateMailHostsAllowed()
-  const address = await resolveSmtpAddress(account.host, allowPrivate)
+/** An open connection nobody uses is closed after this long: before the socket's own timeout would cut it off. */
+const IDLE_CONNECTION_MS = 8_000
+
+/** The open connections to one server under one login. */
+interface SmtpPool {
+  /** Everything the connections were made with. Any change means new ones. */
+  madeWith: string
+  transport: ReturnType<typeof createPool>
+  sending: number
+}
+
+/** A site sends through one connector at a time, so one pool is kept. */
+let currentPool: SmtpPool | null = null
+
+function createPool(account: SmtpConnectorConfig, password: string, address: string, allowPrivate: boolean) {
   const implicitTls = account.port === 465
-  const smtp = nodemailer.createTransport({
+  return nodemailer.createTransport({
+    pool: true,
+    maxConnections: SMTP_CONNECTIONS,
+    idleTimeout: IDLE_CONNECTION_MS,
     host: address,
     port: account.port,
     secure: implicitTls,
@@ -208,14 +227,47 @@ export async function sendViaSmtp(
     disableFileAccess: true,
     disableUrlAccess: true,
   })
+}
+
+/** Close a pool once the last message has left through it. */
+function closeWhenUnused(pool: SmtpPool): void {
+  if (pool !== currentPool && pool.sending === 0) pool.transport.close()
+}
+
+/** Close the kept connections. Messages on their way are finished first. */
+export function closeSmtpConnections(): void {
+  const pool = currentPool
+  currentPool = null
+  if (pool) closeWhenUnused(pool)
+}
+
+function openPool(account: SmtpConnectorConfig, password: string, address: string, allowPrivate: boolean): SmtpPool {
+  const madeWith = JSON.stringify([account.host, account.port, account.username, password, address, allowPrivate])
+  if (currentPool?.madeWith === madeWith) return currentPool
+  closeSmtpConnections()
+  currentPool = { madeWith, transport: createPool(account, password, address, allowPrivate), sending: 0 }
+  return currentPool
+}
+
+export async function sendViaSmtp(
+  account: SmtpConnectorConfig,
+  password: string,
+  envelope: SmtpEnvelope,
+  mail: OutgoingMail,
+): Promise<string | null> {
+  const allowPrivate = privateMailHostsAllowed()
+  const address = await resolveSmtpAddress(account.host, allowPrivate)
+  const pool = openPool(account, password, address, allowPrivate)
+  pool.sending += 1
   try {
-    const info = await smtp.sendMail({
+    const info = await pool.transport.sendMail({
       from: envelope.fromHeader,
       ...(envelope.replyTo ? { replyTo: envelope.replyTo } : {}),
       to: mail.to,
       subject: mail.subject,
       text: mail.text,
       ...(mail.html ? { html: mail.html } : {}),
+      ...(mail.headers ? { headers: { ...mail.headers } } : {}),
     })
     return typeof info.messageId === 'string' && info.messageId !== '' ? info.messageId : null
   } catch (err) {
@@ -223,6 +275,7 @@ export async function sendViaSmtp(
     console.error(`[mail] SMTP delivery failed (${code})`)
     throw new MailDeliveryError(describeSmtpFailure(err), { cause: err, retry: retryForSmtpFailure(err) })
   } finally {
-    smtp.close()
+    pool.sending -= 1
+    closeWhenUnused(pool)
   }
 }

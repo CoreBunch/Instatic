@@ -5,6 +5,7 @@
  *   POST   /admin/api/cms/mail/connectors               — add a connector (step-up)
  *   DELETE /admin/api/cms/mail/connectors/:id           — remove a connector (step-up)
  *   PUT    /admin/api/cms/mail/connectors/:id/secret    — replace its secret (step-up)
+ *   PUT    /admin/api/cms/mail/connectors/:id/speed     — how many emails a second it is handed
  *   POST   /admin/api/cms/mail/connectors/:id/test      — send a test through it
  *   PUT    /admin/api/cms/mail/defaults                 — default connector and sender (step-up)
  *   GET    /admin/api/cms/mail/templates                — every template, with edits applied
@@ -28,15 +29,22 @@ import { createAuditEvent } from '../../repositories/audit'
 import {
   MailConnectorInputSchema,
   MailConnectorSecretInputSchema,
+  MailConnectorSpeedInputSchema,
   MailDefaultsSchema,
   MailTemplateInputSchema,
   MailTemplateSendingSchema,
   MailTestInputSchema,
+  MAIL_SPEED_LIMITS,
   TEST_MAIL_TEMPLATE_KEY,
   getMailTemplateDefinition,
+  MailDesignError,
+  mailSenderProblem,
+  parseMailDesign,
   sampleMailVariables,
   type MailActivityPeriod,
   type MailActivityStatus,
+  type MailContent,
+  type MailContentInput,
   type MailOverview,
 } from '@core/mail'
 import { getErrorMessage } from '@core/utils/errorMessage'
@@ -48,8 +56,10 @@ import {
   listMailConnectors,
   MailSecretUnreadableError,
   setMailConnectorSecret,
+  setMailConnectorSpeed,
 } from '../../mail/connectors'
-import { setMailTemplateSending, wakeMailQueue } from '../../mail/delivery'
+import { wakeMailQueue } from '../../mail/delivery'
+import { setMailTemplateSending } from '../../mail/discard'
 import { getMailDefaults, saveMailDefaults } from '../../mail/defaults'
 import {
   buildTemplateMail,
@@ -88,14 +98,14 @@ async function readOverview(db: DbClient): Promise<MailOverview> {
 }
 
 /** Gate on `mail.manage`, and on step-up for the changes that repoint mail. */
-async function gate(req: Request, db: DbClient, stepUp: boolean): Promise<AuthUser | Response> {
+export async function gate(req: Request, db: DbClient, stepUp: boolean): Promise<AuthUser | Response> {
   const user = await requireCapability(req, db, 'mail.manage')
   if (user instanceof Response || !stepUp) return user
   return (await requireStepUp(req, db, user)) ?? user
 }
 
 /** A delivery failure as a response: a safe sentence for the ones we understand. */
-function deliveryFailure(err: unknown): Response {
+export function deliveryFailure(err: unknown): Response {
   if (
     err instanceof MailTemplateDisabledError ||
     err instanceof MailDeliveryError ||
@@ -106,6 +116,16 @@ function deliveryFailure(err: unknown): Response {
   }
   console.error('[mail]', getErrorMessage(err, 'Test email failed'))
   return jsonResponse({ error: 'The test email could not be sent.' }, { status: 500 })
+}
+
+/** A validated body as an email: its design is checked to be one the builder can open. */
+export function readMailContent(body: MailContentInput): MailContent | Response {
+  try {
+    return { ...body, design: body.design === null ? null : parseMailDesign(body.design) }
+  } catch (err) {
+    if (err instanceof MailDesignError) return badRequest(err.message)
+    throw err
+  }
 }
 
 // ─── Overview, connectors, defaults ────────────────────────────────────────
@@ -176,6 +196,25 @@ async function handleSetSecret(req: Request, db: DbClient, params: RouteParams):
   return jsonResponse({ connector })
 }
 
+async function handleSetSpeed(req: Request, db: DbClient, params: RouteParams): Promise<Response> {
+  const user = await gate(req, db, false)
+  if (user instanceof Response) return user
+  const input = await readValidatedBody(req, MailConnectorSpeedInputSchema)
+  if (!input) return badRequest(`Choose between ${MAIL_SPEED_LIMITS.min} and ${MAIL_SPEED_LIMITS.max} emails a second`)
+  if (!(await setMailConnectorSpeed(db, params.id, input.emailsPerSecond))) return notFound('Connector')
+  const connector = await getMailConnector(db, params.id)
+  if (!connector) return notFound('Connector')
+  await createAuditEvent(db, {
+    actorUserId: user.id,
+    action: 'mail.connector.speed',
+    targetType: 'mail_connector',
+    targetId: params.id,
+    metadata: { label: connector.label, emailsPerSecond: input.emailsPerSecond },
+    ...requestAuditContext(req),
+  })
+  return jsonResponse({ connector })
+}
+
 async function handleTestConnector(req: Request, db: DbClient, params: RouteParams): Promise<Response> {
   const user = await gate(req, db, false)
   if (user instanceof Response) return user
@@ -226,11 +265,13 @@ async function handleSaveTemplate(req: Request, db: DbClient, params: RouteParam
   const user = await gate(req, db, true)
   if (user instanceof Response) return user
   if (!getMailTemplateDefinition(params.key)) return notFound('Template')
-  const input = await readValidatedBody(req, MailTemplateInputSchema)
-  if (!input) return badRequest('A template needs a subject and a body')
+  const body = await readValidatedBody(req, MailTemplateInputSchema)
+  if (!body) return badRequest('A template needs a subject and a body')
+  const input = readMailContent(body)
+  if (input instanceof Response) return input
   const definition = getMailTemplateDefinition(params.key)
   // A wording that would send an email with a variable still in it is not saved.
-  const problem = definition ? mailWordingProblem(definition, input) : null
+  const problem = mailSenderProblem(input) ?? (definition ? mailWordingProblem(definition, input) : null)
   if (problem) return badRequest(problem)
   await saveMailTemplate(db, params.key, input, user.id)
   await createAuditEvent(db, {
@@ -298,7 +339,7 @@ async function handleTestTemplate(req: Request, db: DbClient, params: RouteParam
 
 // ─── Activity ──────────────────────────────────────────────────────────────
 
-const STATUSES: readonly MailActivityStatus[] = ['sent', 'failed', 'captured']
+const STATUSES: readonly MailActivityStatus[] = ['queued', 'sent', 'failed', 'captured']
 const PERIODS: readonly MailActivityPeriod[] = ['24h', '7d', '30d', 'all']
 
 async function handleActivity(req: Request, db: DbClient): Promise<Response> {
@@ -321,6 +362,7 @@ async function handleActivity(req: Request, db: DbClient): Promise<Response> {
 
 const CONNECTOR = new RegExp(`^${MAIL_PREFIX}/connectors/(?<id>[^/]+)$`)
 const CONNECTOR_SECRET = new RegExp(`^${MAIL_PREFIX}/connectors/(?<id>[^/]+)/secret$`)
+const CONNECTOR_SPEED = new RegExp(`^${MAIL_PREFIX}/connectors/(?<id>[^/]+)/speed$`)
 const CONNECTOR_TEST = new RegExp(`^${MAIL_PREFIX}/connectors/(?<id>[^/]+)/test$`)
 const TEMPLATE = new RegExp(`^${MAIL_PREFIX}/templates/(?<key>[^/]+)$`)
 const TEMPLATE_SENDING = new RegExp(`^${MAIL_PREFIX}/templates/(?<key>[^/]+)/sending$`)
@@ -331,6 +373,7 @@ export const MAIL_ROUTES: Route<[]>[] = [
   { method: 'POST', pattern: `${MAIL_PREFIX}/connectors`, handler: handleCreateConnector },
   { method: 'DELETE', pattern: CONNECTOR, handler: handleDeleteConnector },
   { method: 'PUT', pattern: CONNECTOR_SECRET, handler: handleSetSecret },
+  { method: 'PUT', pattern: CONNECTOR_SPEED, handler: handleSetSpeed },
   { method: 'POST', pattern: CONNECTOR_TEST, handler: handleTestConnector },
   { method: 'PUT', pattern: `${MAIL_PREFIX}/defaults`, handler: handleSaveDefaults },
   { method: 'GET', pattern: `${MAIL_PREFIX}/templates`, handler: handleListTemplates },

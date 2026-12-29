@@ -4,18 +4,11 @@
  * @ui/components/Dialog — do not duplicate that CSS here.
  */
 
-.lead {
-    margin: 0 0 var(--space-s) 0;
-    font-size: var(--text-m);
-}
-
 .checklist {
-    margin: 0 0 var(--space-l) 0;
+    margin: var(--space-s) 0 var(--space-l);
     padding-left: var(--space-3xl);
     display: grid;
     gap: var(--space-3xs);
-    font-size: var(--text-m);
-    color: var(--text-subtle);
 }
 
 .checklist code {
@@ -26,12 +19,6 @@
     border: 1px solid var(--overlay-10);
     border-radius: 4px;
     color: var(--text);
-}
-
-.note {
-    margin: 0;
-    color: var(--text-subtle);
-    font-size: var(--text-s);
 }
 
 /* Force-remove caveat — state color (warning), not decoration: the plugin's

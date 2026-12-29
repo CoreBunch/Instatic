@@ -2,7 +2,7 @@
  * Tree builder — composes Visual Component trees as nested JS calls instead
  * of hand-rolled flat-map JSON.
  *
- *   import { h, vc } from '@instatic/plugin-sdk'
+ *   import { h, vc } from '@instatic-cms/plugin-sdk'
  *
  *   export const hero = vc('hero', 'Hero (Centered)', () =>
  *     h.container({ tag: 'section', classIds: [ns.classRef('hero')] }, [
@@ -60,6 +60,8 @@ function builder(
  *
  * `h.custom` is the escape hatch for plugin-provided modules; pass the
  * module id and props directly.
+ *
+ * @experimental May change in any minor release.
  */
 export const h = {
   container(
@@ -188,6 +190,8 @@ function flattenTree(root: NodeBuilder): {
  * Build a `VisualComponent` document from an id, name, and a tree
  * factory. The factory returns a single `NodeBuilder` (the root); we
  * flatten it into the canonical NodeTree shape.
+ *
+ * @experimental May change in any minor release.
  */
 export function defineComponent(
   id: string,
@@ -214,6 +218,8 @@ export function defineComponent(
 /**
  * Convenience for `defineComponent(ns.vc(name), label, factory)` — the most
  * common spelling in plugin code.
+ *
+ * @experimental May change in any minor release.
  */
 export function vc(
   fullId: string,

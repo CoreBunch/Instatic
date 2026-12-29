@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createDbClient, type DbClient } from '../../../server/db'
 import { runMigrations } from '../../../server/db/runMigrations'
+import { vacuumInto } from '../../../server/manager/database'
 import { tryServeManager } from '../../../server/manager/handler'
 import { readManagerConfig } from '../../../server/manager/config'
 import { applyPendingRestore, hasPendingRestore, type ApplyOutcome } from '../../../server/manager/pending'
@@ -24,7 +25,7 @@ import { createUser } from '../../../server/repositories/users'
 import { listAuditEvents } from '../../../server/repositories/audit'
 import { SESSION_COOKIE_NAME, hashPassword } from '../../../server/auth/tokens'
 import type { ServerRuntime } from '../../../server/serverRuntime'
-import { SERVER_VERSION } from '../../../server/version'
+import { INSTATIC_VERSION } from '@core/version'
 
 const TOKEN = 'manager-token-for-tests-0123456789abcdef'
 const BASE = 'http://instance.test/_instatic/manager/v1'
@@ -190,7 +191,7 @@ describe('Manager API — gating', () => {
     await writeUpload(enabled, 'fonts/a.woff2', 'abc')
     const info = await (await enabled.call('GET', '/info')).json()
     expect(info.apiVersion).toBe(1)
-    expect(info.version).toBe(SERVER_VERSION)
+    expect(info.version).toBe(INSTATIC_VERSION)
     expect(info.database.kind).toBe('sqlite')
     expect(info.migrations.length).toBeGreaterThan(0)
     expect(info.uploads).toEqual({ sizeBytes: 3, fileCount: 1 })
@@ -207,7 +208,7 @@ describe('Manager API — snapshots', () => {
     const created = await site.call('POST', '/snapshots')
     expect(created.status).toBe(201)
     const snapshot = await created.json()
-    expect(snapshot.version).toBe(SERVER_VERSION)
+    expect(snapshot.version).toBe(INSTATIC_VERSION)
 
     const full = new Uint8Array(await (await site.call('GET', `/snapshots/${snapshot.id}`)).arrayBuffer())
     expect(full.byteLength).toBe(snapshot.sizeBytes)
@@ -268,6 +269,75 @@ describe('Manager API — files', () => {
 })
 
 describe('Manager API — transfers', () => {
+  const firstCopyOperation = 'ab'.repeat(16)
+
+  it('distinguishes a fresh target from a site without an owner and orphaned uploads', async () => {
+    const target = await instance()
+    const info = async () => (await target.call('GET', '/info')).json()
+    expect(await info()).toMatchObject({ needsSetup: true, empty: true, firstCopy: null })
+    await target.db`insert into site (name) values (${'Unclaimed'})`
+    expect(await info()).toMatchObject({ needsSetup: true, empty: false })
+    const push = await buildPush(await instance())
+    const body = JSON.stringify({ ...push.manifest, firstCopyOperation })
+    expect((await target.call('POST', '/transfers', { body })).status).toBe(409)
+    const orphan = await instance()
+    await writeUpload(orphan, 'orphan', '')
+    expect((await orphan.call('POST', '/transfers', { body })).status).toBe(409)
+    const changed = await instance()
+    await changed.db`update site_branches set name = 'Edited' where id = 'main'`
+    expect((await changed.call('POST', '/transfers', { body })).status).toBe(409)
+  })
+
+  it('refuses a first copy with an owner but only a draft branch', async () => {
+    const source = await instance()
+    await source.db`insert into site (id, name, branch_id) values ('draft:default', 'Draft', 'draft')`
+    await createUser(source.db, {
+      email: 'owner@example.test', displayName: 'Owner', passwordHash: await hashPassword('fixture-only-password'),
+      roleId: 'owner', allowOwnerRole: true,
+    })
+    const push = await buildPush(source)
+    const target = await instance()
+    const body = JSON.stringify({ ...push.manifest, firstCopyOperation })
+    const opened = await target.call('POST', '/transfers', { body })
+    expect(opened.status).toBe(201)
+    const path = '/transfers/' + (await opened.json()).id
+    expect((await target.call('PUT', path + '/database?offset=0', { body: push.database })).status).toBe(200)
+    expect((await target.call('POST', path + '/commit')).status).toBe(422)
+    expect((await (await target.call('GET', '/info')).json()).pendingRestore).toBe(false)
+  })
+
+  it('stops a first copy if the target changes before commit or before restart', async () => {
+    const source = await instance()
+    await source.db`insert into site (name) values (${'Source'})`
+    await createUser(source.db, {
+      email: 'owner@example.test', displayName: 'Owner', passwordHash: await hashPassword('fixture-only-password'),
+      roleId: 'owner', allowOwnerRole: true,
+    })
+    const push = await buildPush(source)
+    const target = await instance()
+    const body = JSON.stringify({ ...push.manifest, firstCopyOperation })
+    const opened = await target.call('POST', '/transfers', { body })
+    expect(opened.status).toBe(201)
+    const transfer = await opened.json()
+    expect(transfer.firstCopyOperation).toBe(firstCopyOperation)
+    const other = JSON.stringify({ ...push.manifest, firstCopyOperation: 'cd'.repeat(16) })
+    expect((await target.call('POST', '/transfers', { body: other })).status).toBe(409)
+    const path = '/transfers/' + transfer.id
+    expect((await target.call('PUT', path + '/database?offset=0', { body: push.database })).status).toBe(200)
+    await writeUpload(target, 'changed', 'keep')
+    expect((await target.call('POST', path + '/commit')).status).toBe(409)
+    await rm(join(target.uploadsDir, 'changed'))
+    expect((await target.call('POST', path + '/commit')).status).toBe(202)
+    await writeUpload(target, 'late', 'keep')
+    expect((await target.reboot()).status).toBe('failed')
+    expect(await readFile(join(target.uploadsDir, 'late'), 'utf8')).toBe('keep')
+    expect((await (await target.call('GET', '/info')).json()).firstCopy).toBeNull()
+    await rm(join(target.uploadsDir, 'late'))
+    expect((await target.reboot()).status).toBe('applied')
+    expect((await (await target.call('GET', '/info')).json()).firstCopy).toEqual({ operation: firstCopyOperation, id: transfer.id })
+    expect((await target.call('POST', '/transfers', { body })).status).toBe(409)
+  })
+
   it('pushes a full instance: only missing files upload, the swap happens on restart', async () => {
     const source = await instance()
     const target = await instance()
@@ -683,6 +753,49 @@ describe('Manager API — snapshot restore and credentials', () => {
     expect(res.status).toBe(202)
     await site.reboot()
     expect(await sessionCount(site)).toBe(1)
+  })
+})
+
+describe('Manager API: campaigns in a copy', () => {
+  async function startCampaigns(site: Instance): Promise<void> {
+    await site.db.unsafe(`
+      insert into mail_automations (id, name, status, trigger_json, audience_json, steps_json, created_at, updated_at)
+      values ('a', 'Welcome', 'active', '{}', '{}', '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`)
+    await site.db.unsafe(`
+      insert into mail_broadcasts (id, name, status, content_json, audience_json, timing_json, send_at, created_at, updated_at)
+      values ('b', 'News', 'scheduled', '{}', '{}', '{}', '2026-02-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`)
+  }
+  const states = async (db: DbClient) =>
+    (await db.unsafe<{ status: string }>('select status from mail_automations union all select status from mail_broadcasts')).rows.map((row) => row.status)
+
+  it('are held in a snapshot, which may be pulled and started elsewhere, and go on in the original', async () => {
+    const site = await instance()
+    await startCampaigns(site)
+    const snapshot = await (await site.call('POST', '/snapshots')).json()
+    const file = join(site.root, 'pulled.db')
+    const bytes = await (await site.call('GET', `/snapshots/${snapshot.id}`)).arrayBuffer()
+    expect(sha256(new Uint8Array(bytes))).toBe(snapshot.sha256)
+    await writeFile(file, new Uint8Array(bytes))
+    const { db } = createDbClient(`sqlite:${file}`)
+    expect(await states(db)).toEqual(['paused', 'draft'])
+    await db.close()
+    expect(await states(site.db)).toEqual(['active', 'scheduled'])
+  })
+
+  it('are held in a pushed database that another program copied, whatever happens to its sessions', async () => {
+    const source = await instance()
+    const target = await instance()
+    await startCampaigns(source)
+    const file = join(source.root, 'copied.db')
+    vacuumInto(source.dbFile, file)
+    const database = new Uint8Array(await readFile(file))
+    const { manifest } = await buildPush(source)
+    const body = JSON.stringify({ ...manifest, database: { sizeBytes: database.length, sha256: sha256(database) } })
+    const transfer = await (await target.call('POST', '/transfers', { body })).json()
+    await target.call('PUT', `/transfers/${transfer.id}/database?offset=0`, { body: database })
+    expect((await target.call('POST', `/transfers/${transfer.id}/commit`, { body: '{"revokeSessions":false}' })).status).toBe(202)
+    await target.reboot()
+    expect(await states(target.db)).toEqual(['paused', 'draft'])
   })
 })
 

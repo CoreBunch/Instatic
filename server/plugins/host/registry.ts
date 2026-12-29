@@ -12,13 +12,14 @@
 
 import type { DbClient } from '../../db/client'
 import type { DataTable } from '@core/data/schemas'
-import type { PluginManifest, PluginPermission } from '@core/plugin-sdk'
 import {
   CONTENT_ACCESS_MODE_PERMISSIONS,
   OWN_CREATED_TABLES_MARKER,
   type ContentAccessEntry,
   type ContentAccessMode,
-} from '@core/plugin-sdk/contentSchemas'
+  type PluginManifest,
+  type PluginPermission,
+} from '@core/plugin-sdk'
 import { isInPluginNamespace, owningPluginId } from '@core/plugins/namespaceOwnership'
 import { listInstalledPluginIds } from '../../repositories/plugins'
 import type { HostPluginRecord } from './types'

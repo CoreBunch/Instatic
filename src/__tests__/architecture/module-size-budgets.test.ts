@@ -74,12 +74,22 @@ const CEILING = 700
 const RATCHET_SLACK = 30
 
 /**
- * Append-only ledgers — grow by design, exempt from the cap entirely.
- * (CLAUDE.md: every schema change appends a migration to BOTH files.)
+ * Files that grow by design and cannot be split — exempt from the cap
+ * entirely. The two migration ledgers are append-only (CLAUDE.md: every
+ * schema change appends a migration to BOTH files); any other entry says why.
  */
 const EXEMPT = new Set<string>([
   'server/db/migrations-pg.ts',
   'server/db/migrations-sqlite.ts',
+  // The plugin manifest schema: one declaration that grows by a property per
+  // manifest field, and that must stay ONE file. Its field docs are comments
+  // on schema properties, and `tsc` keeps them in the published SDK's
+  // declarations only for properties declared in the same file as the
+  // manifest schema that inlines them. Splitting it by sub-schema removes the
+  // docs from every plugin author's editor (gated by the hover test in
+  // `sdkPackage.test.ts`). The file holds shapes and docs only; its patterns
+  // live in `manifest/patterns.ts` and its rules in `src/core/plugins/`.
+  'src/core/plugin-sdk/manifest/schema.ts',
 ])
 
 /**

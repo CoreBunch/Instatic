@@ -19,6 +19,7 @@ function createPublishFakeDb() {
     dataRows: [] as Record<string, unknown>[],
     dataRowVersions: [] as Record<string, unknown>[],
     siteSnapshots: [] as Record<string, unknown>[],
+    pageTrees: [] as Array<{ hash: unknown; tree_json: unknown }>,
     runtimeAssets: [] as Record<string, unknown>[],
   }
 
@@ -129,9 +130,20 @@ function createPublishFakeDb() {
       })
       return { rows: [], rowCount: 1 }
     }
+    // backfillVersionPageTrees — every version here was written with its tree
+    if (sql.startsWith('select distinct site_snapshot_id')) {
+      return { rows: [], rowCount: 0 }
+    }
+    // storePageTree — one row per distinct page tree
+    if (sql.startsWith('insert into page_trees')) {
+      if (!state.pageTrees.some((tree) => tree.hash === params[0])) {
+        state.pageTrees.push({ hash: params[0], tree_json: params[1] })
+      }
+      return { rows: [], rowCount: 1 }
+    }
     // insert into data_row_versions
     // columns: (id, row_id, version_number, cells_json, slug, site_snapshot_id,
-    //           runtime_assets_json, published_by_user_id)
+    //           page_tree_hash, runtime_assets_json, published_by_user_id)
     if (sql.startsWith('insert into data_row_versions')) {
       state.dataRowVersions.push({
         id: params[0],
@@ -140,11 +152,26 @@ function createPublishFakeDb() {
         cells_json: params[3],
         slug: params[4],
         site_snapshot_id: params[5],
-        runtime_assets_json: params[6],
-        published_by_user_id: params[7],
+        page_tree_hash: params[6],
+        runtime_assets_json: params[7],
+        published_by_user_id: params[8],
         published_at: new Date('2026-01-03').toISOString(),
       })
       return { rows: [], rowCount: 1 }
+    }
+    // pruneUnreferencedSiteSnapshots — params: $1=keepSnapshotId
+    if (sql.startsWith('delete from site_snapshots')) {
+      const referenced = new Set(
+        state.dataRows
+          .map((r) => state.dataRowVersions.find((v) => v.id === r.active_version_id)?.site_snapshot_id)
+          .filter(Boolean),
+      )
+      const before = state.siteSnapshots.length
+      state.siteSnapshots = state.siteSnapshots.filter((s) => s.id === params[0] || referenced.has(s.id))
+      for (const v of state.dataRowVersions) {
+        if (!state.siteSnapshots.some((s) => s.id === v.site_snapshot_id)) v.site_snapshot_id = null
+      }
+      return { rows: [], rowCount: before - state.siteSnapshots.length }
     }
     // savePublishedRuntimeAssets — insert into published_runtime_assets
     if (sql.startsWith('insert into published_runtime_assets')) {

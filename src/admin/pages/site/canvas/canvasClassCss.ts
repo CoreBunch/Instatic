@@ -1,13 +1,14 @@
 import {
   createStyleRuleCssEmitter,
   generateClassCSS,
-  PUBLISHER_RESET_CSS,
+  PUBLISHER_LAYERED_RESET_CSS,
+  inFrameworkLayer,
   type ViewportContext,
   type ResponsiveCssOptions,
 } from '@core/publisher'
 import { generateFrameworkRootCss } from '@core/framework'
 import { generateFontsCss } from '@core/fonts'
-import { styleRuleSelector } from '@core/page-tree'
+import { isGeneratedClass, styleRuleSelector } from '@core/page-tree'
 import type { StyleRule, ConditionDef } from '@core/page-tree'
 import type { SiteFontsSettings } from '@core/fonts'
 import type {
@@ -34,37 +35,59 @@ function buildCanvasClassCSS(
 ): string {
   const blocks: string[] = []
 
-  // Publisher reset, identical to what `publishPage()` ships. Each canvas
-  // breakpoint frame is its own iframe with its own `<body>`, so we use the
-  // unscoped reset (low-specificity `:where(body) { ... }` rules) rather
-  // than the legacy `[data-breakpoint-id]`-scoped variant. The unscoped reset
-  // matches the published cascade exactly — user CSS like
-  // `body { color: var(--color-fg) }` wins over the reset's `:where(body)`
-  // baseline, the way it does on the live site. Editor chrome lives outside
-  // the iframe so the reset can't leak into the toolbars / panels.
-  blocks.push(PUBLISHER_RESET_CSS)
+  // Publisher reset, the same bytes `publishPage()` ships: the baseline layer
+  // order statement, then the reset in its layer (`baselineLayers.ts` in
+  // `@core/publisher` says what is layered and why). Each canvas breakpoint
+  // frame is its own iframe with its own `<body>`, so the reset is unscoped,
+  // and editor chrome lives outside the iframe where it cannot reach.
+  //
+  // ClassStyleInjector wraps everything returned here in `@layer
+  // user-authored`, and UserStylesheetInjector puts the site's stylesheets in
+  // that same layer, so the two baseline layers become its first sublayers.
+  // A stylesheet's own layers are declared after them and win, and rules that
+  // sit directly in `user-authored` (utilities, classes, unlayered stylesheet
+  // rules) beat every sublayer: the same precedence as the published page.
+  blocks.push(PUBLISHER_LAYERED_RESET_CSS)
 
-  // Fonts go first (after the reset) so `@font-face` declarations exist before
-  // any rule that references the family — browsers tolerate the reverse order,
-  // but the ordering keeps generated CSS easier to inspect.
+  // Fonts go before the tokens so `@font-face` declarations exist before any
+  // rule that references the family. Browsers tolerate the reverse order, but
+  // the ordering keeps generated CSS easier to inspect.
   const fontsCss = generateFontsCss(fonts)
-  if (fontsCss) blocks.push(fontsCss)
   const frameworkCss = generateFrameworkRootCss({
     colors: frameworkColors,
     typography: frameworkTypography,
     spacing: frameworkSpacing,
     preferences: frameworkPreferences,
   })
-  if (frameworkCss) blocks.push(frameworkCss)
+  const baselineCss = inFrameworkLayer([fontsCss, frameworkCss].filter(Boolean).join('\n\n'))
+  if (baselineCss) blocks.push(baselineCss)
 
   // The registry CSS is the publisher's own generator — the canvas ships the
   // exact bytes a publish would (rule order, condition/viewport cascade, and
   // sanitized raw @keyframes rules included), so the preview cannot drift
-  // from the published output.
-  const classCss = generateClassCSS(classes, breakpoints, conditions, responsiveOptions)
+  // from the published output. Framework utility classes go first, as they
+  // do on the published page: there `framework.css` precedes `style.css`, so
+  // a site class wins over a utility of equal specificity.
+  const { utilities, authored } = splitFrameworkUtilities(classes)
+  const utilityCss = generateClassCSS(utilities, breakpoints, conditions, responsiveOptions)
+  if (utilityCss) blocks.push(utilityCss)
+  const classCss = generateClassCSS(authored, breakpoints, conditions, responsiveOptions)
   if (classCss) blocks.push(classCss)
 
   return blocks.join('\n\n')
+}
+
+function splitFrameworkUtilities(classes: Record<string, StyleRule>): {
+  utilities: Record<string, StyleRule>
+  authored: Record<string, StyleRule>
+} {
+  const utilities: Record<string, StyleRule> = {}
+  const authored: Record<string, StyleRule> = {}
+  for (const [id, rule] of Object.entries(classes)) {
+    if (isGeneratedClass(rule)) utilities[id] = rule
+    else authored[id] = rule
+  }
+  return { utilities, authored }
 }
 
 type CanvasClassCssGenerator = typeof buildCanvasClassCSS

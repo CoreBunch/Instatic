@@ -14,10 +14,11 @@ import { StatValue, Delta } from '@ui/components/charts'
 import type { DashboardWidgetRendererProps } from '@core/dashboard'
 import { Widget } from '@ui/components/Widget'
 import { usePagesStats } from '../hooks/useDashboardStats'
+import { WidgetLoadError, WidgetRetry } from './WidgetLoadError'
 import styles from './widgets.module.css'
 
 export function PagesWidget({ span, editing }: DashboardWidgetRendererProps) {
-  const stats = usePagesStats()
+  const { data: stats, loading, error, refresh } = usePagesStats()
   return (
     <Widget
       widgetId="pages"
@@ -26,8 +27,10 @@ export function PagesWidget({ span, editing }: DashboardWidgetRendererProps) {
       tint="lilac"
       span={span}
       editing={editing}
-      loading={stats === null}
+      loading={loading}
+      action={<WidgetRetry error={error} editing={editing} onRetry={refresh} />}
     >
+      <WidgetLoadError message={error} />
       {stats && (
         <>
           <StatValue
@@ -42,8 +45,8 @@ export function PagesWidget({ span, editing }: DashboardWidgetRendererProps) {
             )}
           />
           <div className={styles.subFootRow}>
-            <span>{stats.drafts} draft{stats.drafts === 1 ? '' : 's'}</span>
-            <span>{stats.scheduled} scheduled</span>
+            <span>{stats.drafts.toLocaleString()} draft{stats.drafts === 1 ? '' : 's'}</span>
+            <span>{stats.scheduled.toLocaleString()} scheduled</span>
           </div>
         </>
       )}

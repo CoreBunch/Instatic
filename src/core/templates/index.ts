@@ -22,7 +22,7 @@ export { buildMemberFrame, buildPageFrame, buildRouteFrame } from './contextFram
 export type { MemberAppRequestFrame, MemberFrame } from './contextFrames'
 export type { TemplateRenderDataContext } from './dynamicBindings'
 export { composeTemplateChain } from './templateCompose'
-export { firstOutletId, treeHasOutlet, subtreeHasOutlet } from './outlet'
+export { firstOutletId, treeHasOutlet, subtreeHasOutlet, outletWrapsContent, outletWrapperNode } from './outlet'
 export { composedNodeSourceId, isComposedNodeId } from './templateCompose'
 export {
   readShowIf,

@@ -56,6 +56,8 @@ export const CmsSetupStatusSchema = Type.Object({
   hasAdmin: Type.Boolean(),
   hasOwner: Type.Optional(Type.Boolean()),
   needsSetup: Type.Boolean(),
+  /** Can the site email a password reset link? False until outgoing email is set up. */
+  passwordResetAvailable: Type.Boolean(),
 })
 
 export type CmsSetupStatus = Static<typeof CmsSetupStatusSchema>

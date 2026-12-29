@@ -180,6 +180,91 @@ export async function verifyCmsMfa(
   })
 }
 
+/**
+ * Ask for a password reset link. Resolves the same way whether or not the
+ * address has an account, so the form cannot be used to find accounts.
+ */
+export async function requestCmsPasswordReset(
+  email: string,
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  basePath = '/admin/api/cms',
+): Promise<void> {
+  await apiRequest(`${basePath}/password-reset/request`, {
+    method: 'POST',
+    body: { email },
+    fetchImpl,
+    fallbackMessage: 'The reset link could not be requested',
+  })
+}
+
+const CmsPasswordResetCheckSchema = Type.Object({ valid: Type.Boolean() })
+
+/** Is this reset link still usable? */
+export async function checkCmsPasswordResetToken(
+  token: string,
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  basePath = '/admin/api/cms',
+): Promise<boolean> {
+  const body = await apiRequest(`${basePath}/password-reset/check`, {
+    method: 'POST',
+    body: { token },
+    schema: CmsPasswordResetCheckSchema,
+    fetchImpl,
+    fallbackMessage: 'The reset link could not be checked',
+  })
+  return body.valid
+}
+
+/** Set a new password with a reset link's token. */
+export async function confirmCmsPasswordReset(
+  input: { token: string; password: string },
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  basePath = '/admin/api/cms',
+): Promise<void> {
+  await apiRequest(`${basePath}/password-reset/confirm`, {
+    method: 'POST',
+    body: input,
+    fetchImpl,
+    fallbackMessage: 'The password could not be changed',
+  })
+}
+
+const CmsUserInvitationCheckSchema = Type.Object({ valid: Type.Boolean() })
+
+/** Is this admin invitation link still usable? */
+export async function checkCmsUserInvitation(
+  token: string,
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  basePath = '/admin/api/cms',
+): Promise<boolean> {
+  const body = await apiRequest(`${basePath}/invitations/check`, {
+    method: 'POST',
+    body: { token },
+    schema: CmsUserInvitationCheckSchema,
+    fetchImpl,
+    fallbackMessage: 'The invitation could not be checked',
+  })
+  return body.valid
+}
+
+const CmsUserInvitationAcceptedSchema = Type.Object({ email: Type.String() })
+
+/** Choose a password with an invitation's token. Resolves the email to sign in with. */
+export async function acceptCmsUserInvitation(
+  input: { token: string; password: string },
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  basePath = '/admin/api/cms',
+): Promise<string> {
+  const body = await apiRequest(`${basePath}/invitations/accept`, {
+    method: 'POST',
+    body: input,
+    schema: CmsUserInvitationAcceptedSchema,
+    fetchImpl,
+    fallbackMessage: 'The invitation could not be accepted',
+  })
+  return body.email
+}
+
 export async function logoutCms(
   fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
   basePath = '/admin/api/cms',
@@ -216,7 +301,7 @@ export async function getCurrentCmsUser(
   return body.user
 }
 
-// ─── Self-profile mutations (Account → Profile tab) ─────────────────────────
+// ─── Self-profile mutations (Account → Edit profile) ─────────────────────────
 
 const MeAvatarEnvelope = Type.Object(
   { user: CmsCurrentUserSchema },

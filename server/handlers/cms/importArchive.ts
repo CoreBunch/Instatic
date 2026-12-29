@@ -1,3 +1,6 @@
+import { AttachmentConflictError } from '../../repositories/rowAttachments'
+import { BundleAttachmentError } from '../../repositories/bundleAttachments'
+import { attachmentArchivePath, attachmentKey, type BundleAttachment } from '@core/data/attachments'
 /**
  * Site bundle archive import endpoint.
  *
@@ -22,6 +25,7 @@ import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import type { DbClient } from '../../db/client'
+import type { AuthUser } from '../../repositories/users'
 import { requireCapability, userHasCapability } from '../../auth/authz'
 import { jsonResponse, badRequest } from '../../http'
 import { importMediaAsset, assignAssetToFolders } from '../../repositories/media'
@@ -48,7 +52,9 @@ import { createCrc32 } from '../../archive/storedZip'
 import { CMS_API_PREFIX, type CmsHandlerOptions } from './shared'
 import type { BranchScope } from '../../branches/scope'
 import {
+  authorizeImportedDependencyLock,
   authorizeImportedShell,
+  authorizeImportedTables,
   authorizeImportedTableAccess,
   recordImportedTableAccess,
   authorizeImportedPublication,
@@ -70,6 +76,7 @@ interface StagedArchiveMedia {
 
 interface StagedArchiveFiles extends StagedArchiveMedia {
   runtimeFiles: Map<string, Uint8Array>
+  attachmentFiles: Map<string, string>
 }
 
 interface StagedArchiveMediaEntry {
@@ -92,6 +99,24 @@ export async function handleImportArchiveRoute(
   if (!req.body) return badRequest('Import archive request body is required')
 
   const reader = new ZipBodyReader(req.body.getReader())
+  try {
+    return await importArchive(req, db, scope, options, url, user, reader)
+  } finally {
+    // Refused or finished, the body goes back so the server can let the rest
+    // of the upload arrive before the reply (`discardRequestBody`).
+    reader.release()
+  }
+}
+
+async function importArchive(
+  req: Request,
+  db: DbClient,
+  scope: BranchScope,
+  options: CmsHandlerOptions,
+  url: URL,
+  user: AuthUser,
+  reader: ZipBodyReader,
+): Promise<Response> {
   let manifest: SiteBundleArchiveManifest
   try {
     manifest = await readArchiveManifest(reader)
@@ -112,8 +137,12 @@ export async function handleImportArchiveRoute(
 
   const shellDenied = authorizeImportedShell(user, selectedManifest.site !== undefined)
   if (shellDenied) return shellDenied
+  const lockDenied = authorizeImportedDependencyLock(user, selectedManifest)
+  if (lockDenied) return lockDenied
+  const tablesDenied = await authorizeImportedTables(db, scope, user, selectedManifest, strategy)
+  if (tablesDenied) return tablesDenied
 
-  const tableAccessDenied = await authorizeImportedTableAccess(req, db, user, selectedManifest)
+  const tableAccessDenied = await authorizeImportedTableAccess(req, db, scope, user, selectedManifest)
   if (tableAccessDenied) return tableAccessDenied
 
   const publicationInvalid = validateImportedPublication(siteBundleWithoutMediaBytes(selectedManifest))
@@ -122,7 +151,7 @@ export async function handleImportArchiveRoute(
   if (publicationDenied) return publicationDenied
 
   let stagedMedia: StagedArchiveFiles | null = null
-  if ((manifest.media?.length ?? 0) > 0 || (manifest.publication?.files.length ?? 0) > 0) {
+  if ((manifest.media?.length ?? 0) > 0 || (manifest.publication?.files.length ?? 0) > 0 || (manifest.attachments?.length ?? 0) > 0) {
     try {
       stagedMedia = await stageArchiveEntries({
         reader,
@@ -141,6 +170,7 @@ export async function handleImportArchiveRoute(
       carriesMedia: selectedManifest.media !== undefined,
       mayChangePageStructure: userHasCapability(user, 'site.structure.edit'),
       runtimeFiles: stagedMedia?.runtimeFiles,
+      attachmentFiles: stagedMedia?.attachmentFiles,
       uploadsDir: options.uploadsDir,
     })
     // After commit, before staged media moves in: a bundle file at a deleted
@@ -177,7 +207,7 @@ export async function handleImportArchiveRoute(
     parseValue(ImportResultSchema, result)
     return jsonResponse(result)
   } catch (err) {
-    if (err instanceof BundlePublicationError) return badRequest(err.message)
+    if (err instanceof BundlePublicationError || err instanceof BundleAttachmentError || err instanceof AttachmentConflictError) return badRequest(err.message)
     throw err
   } finally {
     if (stagedMedia) {
@@ -289,11 +319,19 @@ async function stageArchiveEntries(input: {
     stagingDir: await mkdtemp(join(tmpdir(), 'instatic-import-media-')),
     entries: [],
     runtimeFiles: new Map(),
+    attachmentFiles: new Map(),
   }
 
   try {
     await readArchiveEntries({
       ...input,
+      async onAttachment(file, reader) {
+        const path = join(stagedMedia.stagingDir, `attachment-${stagedMedia.attachmentFiles.size}.bin`)
+        const crc = createCrc32()
+        await writeEntryToFile(reader, path, file.sizeBytes, crc)
+        stagedMedia.attachmentFiles.set(attachmentKey(file.rowId, file.id), path)
+        return crc.digest()
+      },
       async onRuntimeFile(asset, reader) {
         const stagedPath = join(stagedMedia.stagingDir, `runtime-${stagedMedia.runtimeFiles.size}.bin`)
         const crc = createCrc32()
@@ -325,6 +363,7 @@ async function readArchiveEntries(input: {
   reader: ZipBodyReader
   archiveManifest: SiteBundleArchiveManifest
   selectedManifest: SiteBundleArchiveManifest
+  onAttachment: (asset: BundleAttachment, reader: ZipBodyReader) => Promise<number>
   onRuntimeFile: (asset: BundlePublication['files'][number], reader: ZipBodyReader) => Promise<number>
   onSelectedMedia: (
     asset: NonNullable<SiteBundleArchiveManifest['media']>[number],
@@ -342,12 +381,15 @@ async function readArchiveEntries(input: {
     (input.selectedManifest.media ?? []).map((asset) => [mediaArchivePath(asset.storagePath), asset]),
   )
 
+  const attachmentsByPath = new Map((input.archiveManifest.attachments ?? []).map((file, index) => [attachmentArchivePath(index), file]))
+  const selectedAttachments = new Set((input.selectedManifest.attachments ?? []).map((file) => attachmentKey(file.rowId, file.id)))
   const runtimeByPath = new Map((input.archiveManifest.publication?.files ?? []).map((file, index) => [runtimeArchivePath(index), file]))
   const selectedRuntime = new Set(input.selectedManifest.publication?.files.map((file) => file.publicPath) ?? [])
 
   while (true) {
     const header = await input.reader.readLocalHeader()
     if (!header) {
+      if (selectedAttachments.size > 0) throw new Error('Archive is missing a private attachment')
       if (selectedRuntime.size > 0) throw new Error('Archive is missing a published runtime file')
       const missingPath = selectedMediaByArchivePath.keys().next().value
       if (typeof missingPath === 'string') {
@@ -359,6 +401,20 @@ async function readArchiveEntries(input: {
       throw new Error(`Archive entry "${header.path}" is compressed; CMS bundle media must be stored`)
     }
 
+    const attachment = attachmentsByPath.get(header.path)
+    if (attachment) {
+      if ((header.flags & ZIP_DATA_DESCRIPTOR_FLAG) === 0 && (header.compressedSize !== attachment.sizeBytes || header.uncompressedSize !== attachment.sizeBytes)) throw new Error('Attachment size does not match the manifest')
+      const key = attachmentKey(attachment.rowId, attachment.id)
+      const crc = createCrc32()
+      const crc32 = selectedAttachments.has(key)
+        ? await input.onAttachment(attachment, input.reader)
+        : (await drainEntry(input.reader, attachment.sizeBytes, crc), crc.digest())
+      if ((header.flags & ZIP_DATA_DESCRIPTOR_FLAG) !== 0) await input.reader.readAndValidateDataDescriptor({ crc32, sizeBytes: attachment.sizeBytes })
+      if ((header.flags & ZIP_DATA_DESCRIPTOR_FLAG) === 0 && header.crc32 !== crc32) throw new Error('Attachment CRC does not match')
+      attachmentsByPath.delete(header.path)
+      selectedAttachments.delete(key)
+      continue
+    }
     const runtimeFile = runtimeByPath.get(header.path)
     if (runtimeFile) {
       if ((header.flags & ZIP_DATA_DESCRIPTOR_FLAG) === 0 && (header.compressedSize !== runtimeFile.sizeBytes || header.uncompressedSize !== runtimeFile.sizeBytes)) {
@@ -470,6 +526,7 @@ function filterArchiveManifestForSelection(
     ...(selection.includeSite && manifest.site ? { site: manifest.site } : {}),
     tables,
     rows,
+    ...(manifest.attachments ? { attachments: manifest.attachments.filter((file) => selectedRowIds.has(file.rowId)) } : {}),
     ...(manifest.publication ? { publication: selectBundlePublication(manifest.publication, selectedRowIds) } : {}),
     ...(media ? { media } : {}),
     ...(selection.includeMediaFolders && manifest.mediaFolders ? { mediaFolders: manifest.mediaFolders } : {}),

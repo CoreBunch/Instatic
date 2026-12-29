@@ -46,20 +46,15 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { Editor, Extension } from '@tiptap/core'
-import { StarterKit } from '@tiptap/starter-kit'
 import { Placeholder } from '@tiptap/extensions'
-import { Table } from '@tiptap/extension-table'
-import { TableRow } from '@tiptap/extension-table-row'
-import { TableHeader } from '@tiptap/extension-table-header'
-import { TableCell } from '@tiptap/extension-table-cell'
-import { TextAlign } from '@tiptap/extension-text-align'
 import { SkeletonBlock } from '@ui/components/Skeleton'
 import type { DataTable, DataRow } from '@core/data/schemas'
 import {
   markdownToProseMirrorDoc,
   proseMirrorDocToMarkdown,
 } from '@core/markdown/markdownDocument'
-import { MediaNode, type MediaAttributes } from '@content/nodes/MediaNode'
+import type { MediaAttributes } from '@content/nodes/MediaNode'
+import { bodyDocumentExtensions } from '@content/bodyDocumentExtensions'
 import type { TiptapBodyEditorHandle } from '@content/TiptapBodyEditor'
 import { previewCmsDataRow } from '@core/persistence/cmsData'
 import { BodyBubbleMenu } from '../BodyBubbleMenu/BodyBubbleMenu'
@@ -451,10 +446,7 @@ export function LiveCanvas({
       element: target,
       editable: !readOnly,
       extensions: [
-        StarterKit.configure({
-          heading: { levels: [2, 3, 4] },
-          link: { openOnClick: false, autolink: true, linkOnPaste: true },
-        }),
+        ...bodyDocumentExtensions(),
         Placeholder.configure({
           placeholder: ({ node }) => {
             if (node.type.name === 'heading') return 'Heading'
@@ -462,16 +454,6 @@ export function LiveCanvas({
           },
           showOnlyCurrent: true,
         }),
-        Table.configure({ resizable: true }),
-        TableRow,
-        TableHeader,
-        TableCell,
-        TextAlign.configure({
-          types: ['paragraph', 'heading'],
-          alignments: ['left', 'center', 'right', 'justify'],
-          defaultAlignment: null,
-        }),
-        MediaNode,
         // Explicit Enter binding — see the extension's doc comment for
         // why the default StarterKit keymap isn't enough inside the
         // iframe. Ordering after StarterKit means our binding takes

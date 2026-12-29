@@ -339,4 +339,71 @@ describe('buildSiteCssBundle', () => {
     expect(before.framework.content).not.toContain('.bg-primary')
     expect(after.framework.content).toContain('.bg-primary')
   })
+
+  /**
+   * Cascade layering. Unlayered CSS outranks every cascade layer regardless of
+   * specificity or source order, so emitting the CMS baseline unlayered made it
+   * silently override any imported stylesheet that uses `@layer` — i.e. every
+   * Tailwind v4 build, whose whole output is layered. The imported CSS shipped
+   * intact but inert, and the site rendered with CMS tokens instead.
+   */
+  describe('cascade layers', () => {
+    it('declares the baseline layer order in reset, before either layer is used', () => {
+      const { reset } = buildSiteCssBundle(makeSite(), registry)
+      const order = reset.content.indexOf('@layer instatic-reset, instatic-framework;')
+      expect(order).toBe(0)
+      // The order statement must precede the block that populates the layer.
+      expect(order).toBeLessThan(reset.content.indexOf('@layer instatic-reset {'))
+    })
+
+    it('layers the reset and the framework tokens, and nothing an author placed', () => {
+      const textClassId = frameworkColorClassId('primary-token', 'base', 'text')
+      const site = makeSite({
+        settings: { ...makeSite().settings, framework: { colors: colorFramework } },
+        classes: generateFrameworkColorUtilityClasses(colorFramework),
+        pages: [makePage({ root: { moduleId: 'base.text', props: { text: 'Hi' }, classIds: [textClassId] } })],
+      })
+
+      const { reset, framework } = buildSiteCssBundle(site, registry)
+      expect(reset.content).toContain('@layer instatic-reset {')
+
+      const layerStart = framework.content.indexOf('@layer instatic-framework {')
+      expect(layerStart).toBe(0)
+      // The layer block closes on its own line; everything after it is unlayered.
+      const layerEnd = framework.content.indexOf('\n}\n', layerStart)
+      const layered = framework.content.slice(layerStart, layerEnd)
+      const unlayered = framework.content.slice(layerEnd)
+      expect(layered).toContain('--primary:')
+      // A utility class was applied to a node by hand, and module CSS holds a
+      // placed module together: both must keep beating a layered import.
+      expect(layered).not.toContain('.text-primary')
+      expect(unlayered).toContain('.text-primary')
+      expect(layered).not.toContain('h1 { color: black; }')
+      expect(unlayered).toContain('h1 { color: black; }')
+      expect(unlayered).not.toContain('@layer')
+    })
+
+    it('ships no framework file for a site without a framework or module CSS', () => {
+      // An empty layer block would turn an empty file into a pointless request.
+      const plain = makeRegistry({ 'base.text': makeModule('base.text', { render: () => ({ html: '<p>Hi</p>' }) }) })
+      const site = makeSite()
+      site.pages = [makePage({ root: { moduleId: 'base.text', props: { text: 'Hi' } } })]
+      expect(buildSiteCssBundle(site, plain).framework.content).toBe('')
+    })
+
+    it('leaves author-authored class CSS unlayered so it still wins', () => {
+      // `style` carries Styles-panel and imported class rules — explicit
+      // authoring decisions that must outrank both the baseline and any
+      // imported sheet. Unlayered is what buys that.
+      const { style } = buildSiteCssBundle(makeSite(), registry)
+      expect(style.content).not.toContain('@layer')
+    })
+
+    it('keeps user stylesheets unwrapped so their own @layer rules survive', () => {
+      // A kept Tailwind sheet arrives already layered. Wrapping it again would
+      // nest its layers under ours and re-invert the very precedence we fixed.
+      const { userStyles } = buildSiteCssBundle(makeSite(), registry)
+      expect(userStyles.content).not.toContain('@layer instatic-')
+    })
+  })
 })

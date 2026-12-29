@@ -8,6 +8,8 @@ import type { ModuleDefinition } from '@core/module-engine'
 import { registry } from '@core/module-engine'
 import { Value } from '@core/utils/typeboxHelpers'
 import { ListBoxSolidIcon } from 'pixel-art-icons/icons/list-box-solid'
+import { htmlAttributesAttr } from '@core/publisher'
+import { htmlAttributesControl } from '@modules/base/shared/htmlAttributes'
 import { parseItems } from './items'
 import { ListEditor } from './ListEditor'
 import { ListPropsSchema, type ListStoredProps } from './props'
@@ -37,6 +39,7 @@ export const ListModule: ModuleDefinition<ListStoredProps> = {
         { label: 'Numbered', value: 'ordered' },
       ],
     },
+    htmlAttributes: htmlAttributesControl(),
   },
 
   propsSchema: ListPropsSchema,
@@ -51,7 +54,7 @@ export const ListModule: ModuleDefinition<ListStoredProps> = {
     const items = parseItems(String(props.items || ''))
     const liItems = items.map((item) => `<li>${item}</li>`).join('')
     return {
-      html: `<${tag}>${liItems}</${tag}>`,
+      html: `<${tag}${htmlAttributesAttr(props.htmlAttributes)}>${liItems}</${tag}>`,
     }
   },
 }

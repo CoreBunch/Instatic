@@ -14,7 +14,7 @@ import {
 } from '../../../server/members/apps/store'
 import { handleMemberRequest } from '../../../server/members/handlers'
 import { resetMemberLimits } from '../../../server/members/limits'
-import { flushMemberMail } from '../../../server/members/mail'
+import { flushBackgroundMail } from '../../../server/mail/background'
 import { loopSourceRegistry } from '@core/loops/registry'
 import '@core/loops/sources'
 import type { PrefetchedLoopEntitySource } from '@core/loops/types'
@@ -87,7 +87,7 @@ describe('sign-in for apps', () => {
   })
 
   afterEach(async () => {
-    await flushMemberMail()
+    await flushBackgroundMail()
     resetPublicOrigins()
     await t.cleanup()
   })
@@ -187,7 +187,7 @@ describe('sign-in for apps', () => {
     }
     async function emailLink(approval: string) {
       expect((await post(approval, new URLSearchParams({ action: 'email', email: 'ada@example.com' }))).status).toBe(200)
-      await flushMemberMail()
+      await flushBackgroundMail()
       const { rows } = await t.db<{ body_text: string }>`select body_text from mail_outbox where kind = 'member.app_pair' order by created_at desc limit 1`
       return rows[0]!.body_text.match(/https?:\/\/[^\s<>]*token=[\w-]+/)![0]
     }
@@ -754,12 +754,12 @@ describe('sign-in for apps', () => {
 
     it('emails the member when an app is signed in, and not when they refuse', async () => {
       await answer('deny', await startRequest())
-      await flushMemberMail()
+      await flushBackgroundMail()
       const before = await t.db<{ n: number }>`select count(*) as n from mail_outbox where kind = 'member.app_connected'`
       expect(Number(before.rows[0].n)).toBe(0)
 
       await approvedCode()
-      await flushMemberMail()
+      await flushBackgroundMail()
       const { rows } = await t.db<{ to_address: string; subject: string; body_text: string }>`
         select to_address, subject, body_text from mail_outbox where kind = 'member.app_connected'
       `

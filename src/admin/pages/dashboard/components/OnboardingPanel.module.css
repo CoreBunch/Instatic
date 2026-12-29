@@ -13,7 +13,7 @@
  *   │                      │                                   │
  *   │   short description  │                                   │
  *   │                      │                                   │
- *   │   [Dismiss]          │                                   │
+ *   │   [Star] [Pro]       │                                   │
  *   └──────────────────────┴───────────────────────────────────┘
  *
  * Both columns paint their own `--bg-surface-2` tone; the 1px grid
@@ -22,8 +22,8 @@
  *
  * The header card spans the full height of the steps stack (CSS Grid
  * `align-items: stretch` default). Inside, the ring + headline +
- * description live in a `space-between` flex column with the Dismiss
- * button anchored at the bottom.
+ * description live in a `space-between` flex column with the two
+ * outbound buttons at the bottom and Dismiss in the top right corner.
  *
  * Completed steps drop to 0.55 opacity so the remaining work jumps
  * out at a glance.
@@ -43,6 +43,7 @@
     justify-content: space-between;
     gap: var(--space-6xl);
     padding: var(--space-7xl) var(--space-6xl) var(--space-5xl);
+    position: relative;
     background: var(--bg-surface-2);
     border: 0;
     border-radius: 16px;
@@ -80,9 +81,18 @@
     max-width: 32ch;
 }
 
-.headActions {
+/* Dismiss sits in the card's top right corner, out of the content flow. */
+.headDismiss {
+    position: absolute;
+    top: var(--space-5xl);
+    right: var(--space-5xl);
+}
+
+/* Two outbound buttons on one wrapping row. */
+.headFoot {
     display: flex;
-    gap: var(--space-xs);
+    flex-wrap: wrap;
+    gap: var(--space-m);
 }
 
 /* ── Steps stack ─────────────────────────────────────────────────── */
@@ -90,8 +100,9 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    display: flex;
-    flex-direction: column;
+    /* Equal rows, so the stack always ends level with the header card. */
+    display: grid;
+    grid-auto-rows: 1fr;
     gap: var(--space-px);
 }
 
@@ -142,7 +153,7 @@
     color: var(--bg-body);
 }
 
-.step[data-state="active"] .stepCheck {
+.step[data-state="next"] .stepCheck {
     border: 1px solid var(--text);
     border-style: solid;
     color: var(--text-bright);
@@ -163,7 +174,7 @@
     color: var(--success);
 }
 
-.step[data-state="active"] .stepIcon {
+.step[data-state="next"] .stepIcon {
     color: var(--text-bright);
 }
 
@@ -225,8 +236,14 @@
         flex-direction: row;
         align-items: center;
         justify-content: space-between;
+        flex-wrap: wrap;
         gap: var(--space-5xl);
         padding: var(--space-5xl) var(--space-5xl);
+    }
+
+    /* The card is a single row here, so Dismiss joins it at the end. */
+    .headDismiss {
+        position: static;
     }
 
     .headBlock {

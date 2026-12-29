@@ -68,8 +68,9 @@ export async function runPluginDev(options: PluginDevOptions): Promise<void> {
 
 /**
  * Whether a watcher event for `fileName` (relative to `pluginDir`) is not a
- * source edit: the build output in `dist/`, the facades the build writes next
- * to the sources, dependencies, git metadata, or a folder whose listing changed.
+ * source edit: the build output in `dist/`, the plugin zip a build writes into
+ * the plugin folder, the facades the build writes next to the sources,
+ * dependencies, git metadata, or a folder whose listing changed.
  * `fs.watch` reports paths with the platform separator (`dist\modules\index.js`
  * on Windows), so the path is split on both.
  */
@@ -78,7 +79,7 @@ export function shouldIgnoreChange(pluginDir: string, fileName: string): boolean
   const name = segments[segments.length - 1] ?? ''
   if (segments[0] === 'dist') return true
   if (segments.some((segment) => segment === 'node_modules' || segment === '.git')) return true
-  if (name === '.DS_Store' || isBuildScratchFile(name)) return true
+  if (name === '.DS_Store' || name.endsWith('.plugin.zip') || isBuildScratchFile(name)) return true
   // Windows also reports the folder itself when a file inside it is created or
   // removed (`server` around each sandbox facade). A real edit always reports
   // the file too, so a folder event alone never needs a rebuild.

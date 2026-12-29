@@ -111,14 +111,16 @@ export interface ContentBridgeHandle {
 
   /**
    * Flip the document status. `scheduledAt` is required when
-   * `status === 'scheduled'`. Publishing requires the user to hold the
-   * relevant content.publish.* capability — failures from the server are
-   * surfaced as thrown Errors.
+   * `status === 'scheduled'`; `publishedAt` (only with `'published'`)
+   * publishes under that date instead of the document's own. Publishing
+   * requires the user to hold the relevant content.publish.* capability —
+   * failures from the server are surfaced as thrown Errors.
    */
   setDocumentStatus(args: {
     documentId: string
     status: DataRowStatus
     scheduledAt?: string
+    publishedAt?: string
   }): Promise<void>
 
   /** Write one field on a document. `value` shape depends on the field type. */

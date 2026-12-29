@@ -13,8 +13,9 @@ A plugin is a zip package containing a `plugin.json` manifest and one or more bu
 - **SDK:** every API call goes through `api` — `api.plugin.*` for metadata + logging, `api.cms.*` for routes, storage, hooks, loops, settings, schedule, content, and media; `api.editor.*` for editor extensions; `api.dashboard.*` for dashboard widgets.
 - **Lifecycle:** `install` → `activate` → (optionally `deactivate` / `migrate`) → `uninstall`. Each hook is async-capable and isolated; if one throws, the host rolls back and parks the plugin in `error`.
 - **Permissions:** declared in `instatic-plugin.config.ts` / `plugin.json`, approved by the site owner at install time, enforced by the SDK at runtime. Outbound network also requires a `networkAllowedHosts` allowlist.
-- **CLI:** `bun instatic-plugin init|lint|build|dev` covers scaffolding, manifest/source validation, bundle build, zip creation, and hot-sync to a running CMS.
-- **Source of truth for permissions:** `src/core/plugin-sdk/capabilities.ts`. Source of truth for manifest shape: `src/core/plugins/manifest.ts`.
+- **CLI:** `instatic-plugin init|lint|build|dev` covers scaffolding, manifest/source validation, bundle build, zip creation, and hot-sync to a running CMS.
+- **Stability:** every part of the plugin surface is Stable (additive changes only inside a major version) or Experimental (may change in any minor). The registry is `PLUGIN_SURFACE` in `src/core/plugin-sdk/surface.ts`; see [Stability tiers](#stability-tiers).
+- **Source of truth for permissions:** `src/core/plugin-sdk/capabilities.ts`. Source of truth for manifest shape: the schema in `src/core/plugin-sdk/manifest/schema.ts`; `parsePluginManifest` in `src/core/plugins/manifest.ts` validates against it.
 
 ---
 
@@ -24,7 +25,9 @@ A plugin is a zip package containing a `plugin.json` manifest and one or more bu
 |--------------------------------|-------------------------------------------|
 | SDK (author-facing API surface)| `src/core/plugin-sdk/`                    |
 | `instatic-plugin` CLI                | `src/core/plugin-sdk/cli/`                |
-| Manifest schema + parser       | `src/core/plugins/manifest.ts`            |
+| `@instatic-cms/plugin-sdk` package build | `scripts/lib/pluginSdkPackage.ts`   |
+| Manifest schema + derived types | `src/core/plugin-sdk/manifest/`          |
+| Manifest parser + coherence rules | `src/core/plugins/manifest.ts`         |
 | Admin-page route helpers       | `src/core/plugins/manifestAdminPages.ts`  |
 | Host-side plugin runtime       | `src/core/plugins/`                       |
 | Lifecycle event schema + types | `src/core/plugins/events.ts`              |
@@ -76,7 +79,7 @@ pack/site.json           <- Visual Components / pages / classes / layouts pack (
 assets/                  <- static assets shipped in the zip (optional)
 ```
 
-`bun instatic-plugin build` produces this runtime layout from `instatic-plugin.config.ts`. Bundle formats are intentionally different per surface:
+`instatic-plugin build` produces this runtime layout from `instatic-plugin.config.ts`. Bundle formats are intentionally different per surface:
 
 | Bundle | Format | Loaded by |
 |---|---|---|
@@ -90,9 +93,80 @@ Sandboxed bundles are scanned for forbidden literals during `build`, during `lin
 
 ---
 
+## Stability tiers
+
+From Instatic 1.0 every part of the plugin surface is in one of two tiers.
+
+| Tier | Promise |
+|---|---|
+| **Stable** | Changes are additive only inside a major version. Nothing Stable is removed, renamed or narrowed, a call that resolved keeps resolving, and no new required argument or field appears. A breaking change waits for the next major. |
+| **Experimental** | May change or be removed in any minor release. It works today, and a plugin may use it, but an update of Instatic can require an update of the plugin. |
+
+The tier is data, not prose: `PLUGIN_SURFACE` in `src/core/plugin-sdk/surface.ts` gives one to every permission, every member of the server and editor `api`, every filter name, every top-level `plugin.json` field, every runtime export of the three package entries, and the sandbox globals. In an editor, an Experimental symbol or `api` member shows an `@experimental` tag in its documentation; Stable ones carry no tag.
+
+How to read it:
+
+- **Types are not listed.** A type is as stable as the Stable entries that use it. `FragmentInsertReport` is Stable because `api.editor.fragments.insert` returns it; `ExperimentalEditorState` is not, because only Experimental calls use it.
+- **An `api` member is a path that ends at the first function.** What that function returns shares its tier: every method of the collection from `api.cms.storage.collection(id)` and of the table from `api.cms.content.table(slug)` is Stable, and every method of `api.cms.content.tree(...)` is Experimental.
+- **A Stable permission can gate an Experimental member.** `editor.fragments` is Stable while `canvasDropAt` and `watchPreviewStyles` are not; `cms.content.read` is Stable while `content.tree(...)` is not. The member's own entry decides.
+- **Host events** (`api.cms.hooks.on`) are not listed one by one. The events in [CMS hooks](#cms-hooks--requires-cmshooks) and their payload fields follow `api.cms.hooks.on`, which is Stable.
+- **Not covered yet:** the CLI's commands and output, the zip layout, URL shapes, error-message prefixes and sandbox limits. Treat them as Experimental until they are listed.
+
+The lists below are generated from the registry by `bun run sdk:surface`.
+
+<!-- plugin-surface:start (generated by `bun run sdk:surface`, do not edit by hand) -->
+
+#### Stable
+
+| Part | Entries |
+|---|---|
+| Permissions | `admin.navigation`, `cms.storage`, `cms.routes`, `cms.routes.public`, `cms.hooks`, `cms.schedule`, `members.read`, `members.write`, `members.tags`, `visitors.ip`, `mail.send`, `mail.send.external`, `cms.content.read`, `cms.content.write`, `cms.content.publish`, `cms.content.delete`, `editor.code`, `editor.commands`, `editor.canvas`, `editor.fragments`, `modules.register`, `loops.register`, `dashboard.widgets.register`, `frontend.assets`, `network.outbound` |
+| Server `api` | `api.plugin.id`, `api.plugin.version`, `api.plugin.permissions`, `api.plugin.log`, `api.plugin.assetUrl`, `api.cms.routes.get`, `api.cms.routes.post`, `api.cms.routes.patch`, `api.cms.routes.delete`, `api.cms.routes.authenticated.get`, `api.cms.routes.authenticated.post`, `api.cms.routes.authenticated.patch`, `api.cms.routes.authenticated.delete`, `api.cms.routes.public.get`, `api.cms.routes.public.post`, `api.cms.routes.public.patch`, `api.cms.routes.public.delete`, `api.cms.routes.member.get`, `api.cms.routes.member.post`, `api.cms.routes.member.patch`, `api.cms.routes.member.delete`, `api.cms.members.get`, `api.cms.members.invite`, `api.cms.members.ensure`, `api.cms.members.sendSignInLink`, `api.cms.members.emailStatus`, `api.cms.members.deletedSince`, `api.cms.members.exportProvider`, `api.cms.members.tags.grant`, `api.cms.members.tags.revoke`, `api.cms.mail.send`, `api.cms.site.publicUrl`, `api.cms.rateLimit.take`, `api.cms.loops.registerSource`, `api.cms.settings.get`, `api.cms.settings.getAll`, `api.cms.settings.replace`, `api.cms.storage.collection`, `api.cms.hooks.on`, `api.cms.hooks.filter`, `api.cms.hooks.emit`, `api.cms.schedule.register`, `api.cms.schedule.cancel`, `api.cms.schedule.daily`, `api.cms.schedule.hourly`, `api.cms.schedule.every`, `api.cms.content.tables.list`, `api.cms.content.tables.get`, `api.cms.content.table`, `api.cms.content.search` |
+| Editor `api` | `api.plugin.id`, `api.plugin.version`, `api.plugin.permissions`, `api.plugin.assetUrl`, `api.editor.commands.register`, `api.editor.palette.registerCommand`, `api.editor.palette.registerProvider`, `api.editor.canvas.registerOverlay`, `api.editor.canvas.requestLivePreview`, `api.editor.fragments.insert`, `api.editor.fragments.plan`, `api.editor.fragments.applyTheme`, `api.editor.fragments.planTheme`, `api.dashboard.widgets.register` |
+| Filters (`api.cms.hooks.filter`) | `publish.html` |
+| `plugin.json` fields | `id`, `name`, `version`, `apiVersion`, `minHostVersion`, `description`, `author`, `license`, `homepage`, `repository`, `keywords`, `icon`, `permissions`, `networkAllowedHosts`, `contentAccess`, `appScopes`, `memberDataExport`, `entrypoints`, `frontend`, `mail`, `resources`, `adminPages`, `settings` |
+| `@instatic-cms/plugin-sdk` exports | `definePlugin`, `defineModule`, `definePluginAdminApp`, `control`, `html`, `raw`, `safeUrl`, `escapeHtml`, `permissions`, `createNamespace` |
+| `@instatic-cms/plugin-sdk/host-ui` exports | `Alert`, `Button`, `Card`, `Checkbox`, `Code`, `EmptyState`, `Heading`, `Input`, `SearchBar`, `Select`, `Separator`, `Stack`, `Switch`, `Text`, `Textarea`, `StatValue`, `Delta`, `Widget`, `RangeTabs`, `Tabs`, `TabList`, `Tab`, `TabPanel`, `WidgetList`, `WidgetListRow`, `SkeletonRows` |
+| `@instatic-cms/plugin-sdk/host-hooks` exports | `usePluginRoutes`, `usePluginSettings`, `usePluginContext` |
+| Sandbox globals | `console`, `fetch`, `crypto.subtle`, `crypto.getRandomValues`, `crypto.randomUUID` |
+
+#### Experimental
+
+| Part | Entries |
+|---|---|
+| Permissions | `cms.content.tables.manage`, `editor.toolbar`, `editor.panels`, `editor.store.read`, `editor.store.write`, `visualComponents.register`, `media.import`, `media.storage.adapter`, `media.url.transform`, `media.variant.delegate`, `unstable.internals` |
+| Server `api` | `api.cms.content.tables.create`, `api.cms.content.tree`, `api.cms.content.getPublishedSnapshot`, `api.cms.content.republishAll`, `api.cms.media.upsert`, `api.cms.media.registerStorageAdapter`, `api.cms.media.registerUrlTransformer`, `api.cms.media.registerVariantDelegate` |
+| Editor `api` | `api.editor.fragments.canvasDropAt`, `api.editor.fragments.watchPreviewStyles`, `api.editor.toolbar.addButton`, `api.editor.panels.register`, `api.editor.store.read`, `api.editor.store.transaction`, `api.cms.storage.collection` |
+| Filters (`api.cms.hooks.filter`) | `content.entry.cells` |
+| `plugin.json` fields | `updatePublicKey`, `pack` |
+| `@instatic-cms/plugin-sdk` exports | `definePack`, `defineComponent`, `h`, `vc`, `definePluginPanel`, `definePluginCanvasOverlay`, `PLUGIN_SURFACE`, `PLUGIN_API_VERSION`, `MIN_SUPPORTED_PLUGIN_API_VERSION`, `isCompatiblePluginApiVersion`, `PLUGIN_PERMISSION_VALUES`, `PLUGIN_CAPABILITIES`, `isPluginPermission`, `permissionLabel`, `permissionDescription`, `permissionsForSurface`, `assertPluginPermission`, `SERVER_PLUGIN_LIFECYCLE_HOOKS`, `SECRET_SETTING_MASK`, `pluginSettingsDefaults`, `validatePluginSettingsDefinitions`, `validatePluginSettingsRecord`, `compilePackLayout`, `CONTENT_ACCESS_MODE_PERMISSIONS`, `OWN_CREATED_TABLES_MARKER`, `STORAGE_UNIQUE_KEY_MAX_LENGTH`, `STORAGE_DUPLICATE_PREFIX`, `STORAGE_CONFLICT_PREFIX`, `PluginManifestFileSchema`, `PluginManifestSchema`, `ContentAccessModeSchema`, `ContentAccessEntrySchema`, `PluginRecordSchema`, `StorageFilterOperatorSchema`, `StorageFilterValueSchema`, `StorageListOptionsSchema`, `StorageListResultSchema`, `StorageWriteOptionsSchema`, `StorageCreateIfAbsentResultSchema`, `PluginContentFieldSchema`, `ContentTableSummarySchema`, `ContentTableSchemaSchema`, `CreateContentTableInputSchema`, `ContentEntrySchema`, `CreateContentEntryInputSchema`, `UpdateContentEntryInputSchema`, `ContentListOptionsSchema`, `ContentListResultSchema`, `ContentSearchResultSchema`, `PublishedSnapshotSchema`, `TreeOperationSchema`, `TreeMutateResultSchema`, `MediaUpsertSourceSchema`, `MediaUpsertInputSchema`, `UpsertedMediaAssetSchema`, `MediaUpsertResultSchema`, `MediaStorageUploadStepSchema`, `MediaStorageUploadPlanSchema` |
+| `@instatic-cms/plugin-sdk/host-ui` exports | `Sparkline`, `Bars`, `StackedBar`, `SkeletonBlock`, `SkeletonCards`, `SegmentedControl`, `TagPill`, `Kbd`, `ShortcutKeys` |
+| `@instatic-cms/plugin-sdk/host-hooks` exports | `useEditorStore`, `useEditorCommand`, `useCanvasNodeRect`, `useCanvasViewport`, `CANVAS_OVERLAY_LAYER_ATTRIBUTE`, `PluginContext`, `PluginContextProvider` |
+
+<!-- plugin-surface:end -->
+
+Three gates in `src/__tests__/plugin-sdk/pluginSurface.test.ts` hold the code to the registry:
+
+1. **Everything has a tier.** Permissions, `api` members, filters and manifest fields are typed against the SDK's own types, so one without a tier fails `tsc`. Exports are read from the three entry modules; one without a tier fails the test.
+2. **Tags agree.** A symbol or member is tagged `@experimental` exactly when the registry says Experimental.
+3. **The Stable set only grows.** It is compared with the committed `src/core/plugin-sdk/surface.stable.json`. Removing or demoting a Stable entry fails as a breaking change. Adding one fails until `bun run sdk:surface` records it in the snapshot and in the lists above.
+
+To add an API: give it a tier in `surface.ts` (Experimental unless the shape is one you will keep), tag it `@experimental` if so, and run `bun run sdk:surface` when it is Stable. To promote an Experimental entry, change its tier, remove the tag and run the same command.
+
+---
+
 ## Manifest (`plugin.json`)
 
-Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the CLI emits the runtime `plugin.json`. The runtime manifest is still the install-time contract, and `parsePluginManifest` in `src/core/plugins/manifest.ts` is the source of truth.
+Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the CLI emits the runtime `plugin.json`. The runtime manifest is still the install-time contract.
+
+The manifest is defined once, as a TypeBox schema in the SDK (`src/core/plugin-sdk/manifest/schema.ts`):
+
+- `PluginManifestFileSchema` is `plugin.json` as a build writes it. Its type, `PluginManifestFile`, is what `definePlugin` returns; `DefinePluginConfig` is that type minus what the build writes (`entrypoints`, `pack`), with `apiVersion`, `resources` and `adminPages` optional, plus the `modules` and `pack` builder objects.
+- `PluginManifestSchema` is the same manifest as the host holds it: the file plus the fields the host sets at install (`grantedPermissions`, `assetBasePath`, each admin page's `route`, an app page's `assetPath`). Its type is `PluginManifest`.
+- Every manifest type (`PluginManifest`, `PluginResource`, `PluginAdminPage`, `FrontendAsset`, `PluginSettingDefinition`, `PluginMailDeclarations`, ...) is `Static<>` of its schema. There is no hand-written interface. Field documentation is written as `/** */` comments on the schema's properties and shows up in editor hovers on the derived types. All the sub-schemas live in that one file on purpose: when `tsc` emits the published package's declarations it inlines a nested schema's type and keeps the doc comments only of properties declared in the same file, so a sub-schema moved to its own file would lose its field docs for everyone who installs the package.
+- The schema folder imports nothing from the host. `parsePluginManifest` (`src/core/plugins/manifest.ts`) validates an input against `PluginManifestSchema`, then applies the rules a schema cannot express (a field that needs a permission, unique ids, paths pinned to the plugin's own folder). It returns the validated value itself with each admin page's `route` filled in; it does not rebuild the manifest field by field.
+
+To add a manifest field, add one property (with its doc comment) to the schema. `definePlugin` and the parser carry it through without a change; add a coherence rule to `parsePluginManifest` only if the field needs one, and extend the fixture in `pluginManifest.test.ts`, which fails until it covers every schema field.
 
 ```jsonc
 {
@@ -100,6 +174,7 @@ Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the
   "name": "Workflow",                           // display name
   "version": "1.0.0",                           // semver-like
   "apiVersion": 1,                              // only `1` currently
+  "minHostVersion": "1.3.0",                    // oldest Instatic release it runs on (optional)
   "description": "Approval workflow for posts.",
 
   "permissions": [
@@ -212,7 +287,7 @@ Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the
 | Pack `classes[].id`         | Namespaced under the plugin ID                             | `acme.workflow/hero-root` |
 | Pack `layouts[].id`         | Namespaced under the plugin ID                             | `acme.workflow/hero-section` |
 
-`parsePluginManifest` validates all of these and produces a clear error message. `bun instatic-plugin lint` runs the same checks before upload. Coherence checks also enforce permission-dependent shape:
+`parsePluginManifest` validates all of these and produces a clear error message. `instatic-plugin lint` runs the same checks before upload. Coherence checks also enforce permission-dependent shape:
 
 - `entrypoints.editor` and app-kind admin pages require `editor.code`.
 - `entrypoints.modules` requires `modules.register`.
@@ -223,7 +298,31 @@ Authors normally write `instatic-plugin.config.ts` with `definePlugin(...)`; the
 - Server `fetch()` requires `network.outbound` and a matching `networkAllowedHosts[]` entry.
 - `memberDataExport: true` requires `members.read` (see "Site members" → `exportProvider`).
 - `appScopes[]` requires `members.read`, and each `name` (lowercase kebab-case) is declared once. A `description` must say something once cleaned for display (not only spaces), contain no control or invisible formatting characters, and not repeat the text of a built-in app scope. `definePlugin({ appScopes })` writes the field; `instatic-plugin lint` additionally reports a server source that opens a route under a scope `appScopes` does not declare (`{ app: { scope: 'x' } }` written as a string literal).
-- Any `cms.content.*` permission requires a non-empty `contentAccess[]`, and every mode an entry declares requires its permission (`CONTENT_ACCESS_MODE_PERMISSIONS` in `src/core/plugin-sdk/contentSchemas.ts` is the one mode-to-permission table both checks read). `instatic-plugin lint` additionally warns when a `cms.content.*` permission is requested but no entry declares its mode, since the host fails closed per table and mode and every call under it would be rejected.
+- Any `cms.content.*` permission requires a non-empty `contentAccess[]`, and every mode an entry declares requires its permission (`CONTENT_ACCESS_MODE_PERMISSIONS` in `src/core/plugin-sdk/manifest/schema.ts` is the one mode-to-permission table both checks read). `instatic-plugin lint` additionally warns when a `cms.content.*` permission is requested but no entry declares its mode, since the host fails closed per table and mode and every call under it would be rejected.
+
+### Minimum Instatic version (`minHostVersion`)
+
+`minHostVersion` is the oldest Instatic release the plugin runs on, written as plain `major.minor.patch` (`1.3.0`). A pre-release suffix and ranges are not accepted. The field is optional: a manifest without it runs on every release.
+
+The comparison is one pure function, `checkPluginHostCompatibility(manifest, hostVersion)` in `src/core/plugins/hostCompatibility.ts`. It compares the three numbers and ignores a pre-release suffix on the host version, so Instatic `1.3.0-rc.1` runs a plugin that asks for `1.3.0`. When the host is older it returns this message:
+
+```text
+Plugin "acme.shop" 2.1.0 needs Instatic 1.3.0 or newer. This site runs Instatic 1.1.2. Update Instatic, or install an older version of the plugin.
+```
+
+It is not part of `parsePluginManifest`. A manifest that asks for a newer Instatic is a valid manifest, so the plugin is never shown as having a corrupt manifest (whose only remedy is removal). The host version is `INSTATIC_VERSION` (`src/core/version.ts`).
+
+| Where | What happens |
+|---|---|
+| Admin, choosing a file | The Plugins page checks the manifest before the review dialog opens and shows the message in place of it. |
+| Install and update (zip and JSON) | The server answers `400 { error }` with the message before it writes any file or row. An update leaves the installed version running. |
+| Boot, enable, restart | The plugin is not loaded. Its row goes to `lifecycleStatus = 'error'` with the message in `lastError`, which the plugin card shows. Nothing is deleted: files, settings, records and grants stay. |
+
+A plugin parked this way is still `enabled`, so every boot checks it again. Once Instatic is updated, the next boot (or **Restart** on the card) loads it and sets the status back to `active`, as for any other load error. While it is parked it can be disabled or removed; its own `deactivate` and `uninstall` hooks are skipped, because its code does not run on this release.
+
+The guard sits in the two functions that hand plugin code to a sandbox, `loadPluginServerEntrypoint` and `loadPluginModulePack` (`server/plugins/runtime.ts`), so no path loads an incompatible plugin. The boot loop and the lifecycle hook runner check first, which also covers a plugin with no code of its own.
+
+`instatic-plugin build` fills the field in when the config leaves it out: it writes the release of the SDK doing the build as `major.minor.0` (the `1.3.2` SDK writes `1.3.0`; `1.0.0-rc.1` writes `1.0.0`). A value stated in `definePlugin({ minHostVersion })` is written as it is; state one only to name an older release you have tested.
 
 ---
 
@@ -241,6 +340,8 @@ Uninstall:        (if active) deactivate → uninstall
 
 The old directory is retired by the next publish instead, which is the exact moment those URLs stop pointing at it (`sweepStalePluginVersionAssets`, `server/publish/stalePluginAssets.ts`, called after the slot swap). Between an upgrade and the next publish both versions sit on disk: the installed one for new renders, the previous one for pages not yet re-baked. A plugin with no installed record is never swept — uninstall already removes its tree, so anything left is unexplained, and a publish is a bad moment to act on that.
 
+**Frontend files are cached by content.** A zip install records the content version of every local `frontend.assets` script and stylesheet on the manifest (`assetVersions`, host-assigned like `assetBasePath`; a value in the package is ignored). A published tag carries it as `?v=<version>`, and the upload route answers `Cache-Control: public, max-age=3600` only while `?v=` matches the file on disk (`uploadedAssetCacheControl`, `server/publish/assetVersion.ts`). Every other request for the file revalidates as before: the editor, a page baked before different bytes were installed at the same path, and a plugin installed before versions were recorded. Such a plugin gets its versions on its next install or upgrade, and its tags pick them up at the next publish.
+
 Each hook receives the `api` object (see below). All hooks may be sync or async. If any hook throws, the host:
 
 1. Rolls back to the previous lifecycle state.
@@ -252,7 +353,7 @@ Each hook receives the `api` object (see below). All hooks may be sync or async.
 | `installed`  | Package on disk, `install` succeeded, `activate` not run yet.                    |
 | `active`     | Plugin enabled, `activate` succeeded, routes/hooks/loops live.                   |
 | `disabled`   | Plugin disabled by the owner (`deactivate` succeeded if exported).               |
-| `error`      | A hook threw or the worker crashed past its budget. `lastError` carries details. |
+| `error`      | A hook threw, the worker crashed past its budget, or the plugin needs a newer Instatic (`minHostVersion`). `lastError` carries details. |
 
 ### Hook signatures
 
@@ -332,7 +433,7 @@ That trust level is gated by one permission: **`editor.code`** (risk: dangerous)
 - `adminPages[].content.assetPath` is pinned to the plugin's own `/uploads/plugins/{id}/{version}` subtree so a manifest can't point the dynamic import at foreign code.
 - The install review dialog (always shown — even for zero-permission plugins) calls out `editor.code` with a dedicated unsandboxed-code warning.
 
-Inside the admin window, plugin React surfaces (panels, app pages, canvas overlays, and dashboard widgets) mount under a `PluginContext` carrying the granted permission set; permission-gated host hooks enforce against it — `useEditorStore` from `@instatic/host-hooks` requires `editor.store.read` and exposes no write accessor (writes go through `api.editor.store.transaction`, which requires `editor.store.write`). Dashboard widgets receive the same context in the grid, Customize mode, and the Block Library preview.
+Inside the admin window, plugin React surfaces (panels, app pages, canvas overlays, and dashboard widgets) mount under a `PluginContext` carrying the granted permission set; permission-gated host hooks enforce against it — `useEditorStore` from `@instatic-cms/plugin-sdk/host-hooks` requires `editor.store.read` and exposes no write accessor (writes go through `api.editor.store.transaction`, which requires `editor.store.write`). Dashboard widgets receive the same context in the grid, Customize mode, and the Block Library preview.
 
 ### What's available inside
 
@@ -467,7 +568,9 @@ api.plugin.assetUrl(p)     // '/uploads/plugins/<id>/<version>/<path>'
 
 `entrypoints.editor` and app-kind admin pages run in the admin window, not in QuickJS. They use the browser-side API from `src/core/plugin-sdk/types/editorApi.ts`.
 
-Panels, overlays and admin pages use `@instatic/host-ui` (`src/admin/plugin-host-ui/index.ts`) to render shared editor primitives, including `SegmentedControl`, `TagPill`, `Kbd`, and `ShortcutKeys`. Add new exports to the index, `src/admin/pluginRuntimeBootstrap.ts`, and `public/runtime/host-ui.js` together. `plugin-host-ui-runtime-parity.test.ts` checks all three surfaces.
+An app-kind admin page owns its whole page: the host draws the toolbar and nothing else, so the app renders its own header. `content.heading` is not shown; it is the accessible name of the page region. The other page kinds (`markdown`, `map`, `resource`) get the host's title header (`src/admin/pages/plugins/PluginPage.tsx`).
+
+Panels, overlays and admin pages use `@instatic-cms/plugin-sdk/host-ui` (`src/admin/plugin-host-ui/index.ts`) to render shared editor primitives, including `SegmentedControl`, `TagPill`, `Kbd`, and `ShortcutKeys`. Add new exports to the index, `src/admin/pluginRuntimeBootstrap.ts`, and `public/runtime/host-ui.js` together. `plugin-host-ui-runtime-parity.test.ts` checks all three surfaces.
 
 ```js
 export function activate(api) {
@@ -494,26 +597,41 @@ export function activate(api) {
 }
 ```
 
-Editor surfaces are permission-split:
+Editor surfaces are permission-split. Commands, the palette, canvas overlays, `requestLivePreview`, dashboard widgets and the four fragment calls `insert`, `plan`, `applyTheme` and `planTheme` are Stable. The toolbar, panels, the editor store, `canvasDropAt`, `watchPreviewStyles`, and `api.plugin.*` and `api.cms.storage` as the editor hands them over are Experimental (see [Stability tiers](#stability-tiers)).
 
 | API | Permission |
 |---|---|
 | `api.editor.commands.register`, `api.editor.palette.registerCommand`, `api.editor.palette.registerProvider` | `editor.commands` |
 | `api.editor.toolbar.addButton` | `editor.toolbar` |
 | `api.editor.panels.register` | `editor.panels` |
-| `api.editor.canvas.registerOverlay` | `editor.canvas` |
+| `api.editor.canvas.registerOverlay`, `api.editor.canvas.requestLivePreview` | `editor.canvas` |
 | `api.editor.store.read` | `editor.store.read` |
 | `api.editor.store.transaction` | `editor.store.write` |
-| `api.editor.fragments.insert`, `.plan`, `.watchPreviewStyles`, `.applyTheme`, `.planTheme` | `editor.fragments` |
+| `api.editor.fragments.insert`, `.plan`, `.applyTheme`, `.planTheme`, `.canvasDropAt`, `.watchPreviewStyles` | `editor.fragments` |
 | `api.cms.storage.collection(...)` from browser plugin code | `cms.storage` |
+
+**Experimental.** `api.editor.store.read()`, `api.editor.store.transaction(mutate)`
+and the `useEditorStore` hook are typed with the SDK's `ExperimentalEditorState`:
+`selectedNodeId`, `selectedNodeIds` and `activePageId` are typed, and every
+other field of the editor's internal store is reachable as `unknown`. The
+object itself is the whole store, whose fields can be renamed in any release.
+
+`api.editor.store.transaction(mutate)` hands `mutate` a draft of the whole
+editor store and commits it the way the editor's own actions do: changes to
+`site` go through the collab write path (synced to collaborators and
+persisted by the relay) and undo as **one** step, however many edits the
+transaction makes — do a multi-node change in one transaction to get one
+⌘Z. Editor-state changes (selection, hover, …) apply live and are not
+undoable. Returns `false` when nothing changed or the collab connection
+refused the edit (the user sees why).
 
 #### Inserting site fragments and applying themes (`editor.fragments`)
 
 A Site command can set `showInSiteDock: true` to run directly from the dock. The dock accepts commands that take no arguments and are safe to run directly. An overlay with `showInLiveMode: true` can call `api.editor.canvas.requestLivePreview()` to display the current page. Invoke the returned release function on cleanup to restore the editor view.
 
-For drag and drop, call `canvasDropAt(clientX, clientY)` with editor-window coordinates. It returns null outside a breakpoint, or a drop target with a viewport-relative preview rectangle and a position (before, inside, or after). Resolve again on release and call the returned target’s `insert(input)` to use that location even if the selection changes during the import.
+For drag and drop (Experimental), call `canvasDropAt(clientX, clientY)` with editor-window coordinates. It returns null outside a breakpoint, or a drop target with a viewport-relative preview rectangle and a position (before, inside, or after). Resolve again on release and call the returned target’s `insert(input)` to use that location even if the selection changes during the import.
 
-`api.editor.fragments` inserts a [site fragment](fragments.md) into the document open in the site editor, through the same flow as Spotlight **Insert fragment from file…**: the plan runs against the open document, the site's own classes, components, tokens and tables win, media and table writes go through the step-up prompt, and the whole insert is one undo step with the inserted root selected. Types (`FragmentInsertInput`, `FragmentInsertOutcome`, `FragmentPlanOutcome`, `FragmentInsertReport`, `FragmentMedia`, `FragmentInsertPlacement`) come from the SDK (`src/core/plugin-sdk/types/fragments.ts`).
+`api.editor.fragments` inserts a [site fragment](fragments.md) into the document open in the site editor, through the same flow as Spotlight **Insert fragment from file…**: the plan runs against the open document, the site's own classes, components, tokens and tables win, media and table writes go through the step-up prompt, and the whole insert is one undo step with the inserted root selected. Types (`FragmentInsertInput`, `FragmentInsertOutcome`, `FragmentPlanOutcome`, `FragmentInsertReport`, `ThemeApplyReport`, `FragmentMedia`, `FragmentInsertPlacement`) are defined in the SDK (`src/core/plugin-sdk/types/fragments.ts`), not imported from the fragment engine: the engine's reports must fit them, which `tsc` checks where the host returns an outcome. A warning's `code` is typed as a string because new codes are added over time.
 
 ```js
 export function activate(api) {
@@ -542,7 +660,7 @@ export function activate(api) {
 - `colorSources` (on `plan` and `insert`) fills a colour the fragment adds from one of the site's own: `{ 'bg-alt': 'bg-surface' }` gives the new `bg-alt` token the site's `bg-surface` light value, dark value and dark-mode flag, so a section's band follows the site's palette. Colours the site already has are never touched; the report lists what was filled in `colors.filled`.
 - `readMediaBytes` is called only for media the plan adds that the media library does not already hold (matching SHA-256 content hash). Returning null stops the insert with `stage: 'media'` before the document changes.
 - `insert` resolves `{ ok: true, report, insertedRootIds, pageId? }` or `{ ok: false, stage, message }` with `stage` one of `unavailable` (no editable document open), `plan`, `media`, `tables`, `commit`, `cancelled`. It rejects only for a malformed input, including a fragment `parseSiteFragment` refuses; `plan` resolves `{ ok: false, message }` for that.
-- `watchPreviewStyles(onChange)` sends the site’s shared class CSS, fonts, framework tokens, and exact selector bindings for a fragment preview. It includes saved styles that no canvas node uses yet and omits node-owned module rules. The callback receives `null` when the site editor is unavailable. Call the returned function to stop listening.
+- `watchPreviewStyles(onChange)` (Experimental) sends the site’s shared class CSS, fonts, framework tokens, and exact selector bindings for a fragment preview. It includes saved styles that no canvas node uses yet and omits node-owned module rules. The callback receives `null` when the site editor is unavailable. Call the returned function to stop listening.
 - The editor shows its usual result toast; pass `silent: true` to show your own. `signal` and `onProgress` behave as in `commitFragmentPlan`.
 - The site editor binds the host while it is open for a user who can edit the draft site (`useBindPluginFragmentsApi`); `src/core/plugins/runtime.ts` checks the permission and the input shape, `src/admin/modals/InsertFragment/pluginFragmentsHost.ts` runs the insert.
 
@@ -570,7 +688,7 @@ if (preview.ok) {
 Dashboard widgets are registered from the same unsandboxed browser entrypoint through `api.dashboard.widgets.register(...)` and require `dashboard.widgets.register`:
 
 ```jsx
-import { StatValue, Widget } from '@instatic/host-ui'
+import { StatValue, Widget } from '@instatic-cms/plugin-sdk/host-ui'
 
 function ApprovalWidget({ span, editing }) {
   return (
@@ -599,7 +717,7 @@ export function activate(api) {
 }
 ```
 
-Widget ids must be namespaced under the plugin id (`<pluginId>.<rest>`). The component should compose the host `Widget` primitive so plugin tiles use the same card chrome, drag handle, menu, loading state, and tint behavior as first-party widgets. It may use `usePluginContext`, `usePluginSettings`, `usePluginRoutes`, and the other `@instatic/host-hooks`; the host supplies the registering plugin's context at every widget mount.
+Widget ids must be namespaced under the plugin id (`<pluginId>.<rest>`). The component should compose the host `Widget` primitive so plugin tiles use the same card chrome, drag handle, menu, loading state, and tint behavior as first-party widgets. It may use `usePluginContext`, `usePluginSettings`, `usePluginRoutes`, and the other `@instatic-cms/plugin-sdk/host-hooks`; the host supplies the registering plugin's context at every widget mount.
 
 ### CMS routes — requires `cms.routes` (public routes also require `cms.routes.public`)
 
@@ -686,7 +804,7 @@ api.cms.routes.member.post('/cancel', (ctx) => cancel(ctx.member.id))
 - Each `appScopes` entry becomes the scope `plugin:<pluginId>:<name>`. The owner sees the list at install, picks from it when registering an app, and the member reads `description` on the approval page before allowing the app.
 - A route can only name a scope the manifest declares; anything else fails activation (and `instatic-plugin lint` reports it before upload).
 - A `description` is what the member agrees to, so `parsePluginManifest` holds it to that: no control or invisible formatting characters, not blank after the cleaning the approval page applies (`plainLine`), and not the words of a built-in scope (`readsAsBuiltInAppScope`, compared without letter case, alone or inside a longer text). On the approval page and in the Apps dialog a plugin scope reads `Through the plugin “<name>”: <description>` (`pluginAppScopeText` in `@core/members`). Core's words come first and the plugin's name sits between quotation marks core chose: double quotation marks of every kind are stripped from the name so it cannot close the quote, and a name that is blank after cleaning or repeats a built-in scope's text is replaced by the plugin id (the install is not refused). So neither the name nor the description can make one plugin scope read as a built-in entry or as several entries.
-- An update keeps an approval only while the scope still reads the same. `storePluginManifest` (`server/handlers/cms/plugins/install.ts`) compares the installed manifest's `appScopes` with the new one (`diffPluginAppScopes`) and, in the transaction that replaces the plugin row, withdraws every scope that was removed or whose `description` changed: the sign-ins that carried it end and the scope comes off the registered apps, so the owner gives it back and the member is asked again in the new words. Unchanged scopes keep their approvals. This also holds for a reinstall of the same version and a JSON install over an existing row; a failed upgrade that rolls back does not restore what was withdrawn. The update's review screen marks each scope New, Reworded, Unchanged or Removed, warns that members will be asked again, and does not say "No new permissions in this update" when the scopes differ. The `plugin.update` audit event lists `withdrawnAppScopes`.
+- An update keeps an approval only while the scope still reads the same. `storePluginManifest` (`server/handlers/cms/plugins/storeManifest.ts`) compares the installed manifest's `appScopes` with the new one (`diffPluginAppScopes`) and, in the transaction that replaces the plugin row, withdraws every scope that was removed or whose `description` changed: the sign-ins that carried it end and the scope comes off the registered apps, so the owner gives it back and the member is asked again in the new words. Unchanged scopes keep their approvals. This also holds for a reinstall of the same version and a JSON install over an existing row; a failed upgrade that rolls back does not restore what was withdrawn. The update's review screen marks each scope New, Reworded, Unchanged or Removed, warns that members will be asked again, and does not say "No new permissions in this update" when the scopes differ. The `plugin.update` audit event lists `withdrawnAppScopes`.
 - Uninstalling the plugin ends every app sign-in that carried one of its scopes and takes those scopes off the registered apps (`withdrawPluginAppScopes`), in the same transaction that deletes the plugin row, so no failure later in the removal leaves an approval behind. A fresh install withdraws whatever is still recorded for its id as well, so a package installed later under the same id inherits nothing.
 - The app calls with `Authorization: Bearer <access token>`. The host checks the token, the member behind it and the scope, then hands the handler `ctx.member` and `ctx.app`. The token is removed from `req.headers`, as the session cookie is, and not only there: `serializeRouteRequest` (`server/plugins/host/routeIo.ts`) drops the `Authorization` header from every request handed to plugin code whenever its value names a member app token (`imem_at_` or `imem_rt_`, in any letter case, anywhere in the value), under any scheme (`Bearer`, `DPoP`, `Token`, none) and on every kind of route, so an app that sends its token to everything on the mount does not hand it to a handler. A plugin's own secrets (a webhook signature, a proxy's Basic credentials) do not look like one and pass through. A request with a `Bearer` header (the scheme in any letter case) is treated as the app's even when a session cookie rides along; any other `Authorization` scheme is ignored when deciding who is calling and the cookie decides.
 - An app call needs no `Origin` (no cookie is acting). A `tag` on the route still applies, through the member.
@@ -697,6 +815,8 @@ api.cms.routes.member.post('/cancel', (ctx) => cancel(ctx.member.id))
 const member = await api.cms.members.get({ email })            // or { id }; null when there is none
 await api.cms.members.invite({ email, tags: ['pro'] })         // members.write (+ members.tags for tags)
 const { member, created, confirmed } = await api.cms.members.ensure({ email, tags: ['customer'] })  // members.write + members.read (+ members.tags)
+// Use a stable reference from the plugin so a retry preserves the first link.
+await api.cms.members.sendSignInLink(member.id, event.id)  // members.write + mail.send
 const { canEmail, reasons } = await api.cms.members.emailStatus()  // members.write
 api.cms.members.exportProvider(async (memberId) => ({ title: 'Orders', data: await ordersOf(memberId) }))  // members.read + "memberDataExport": true
 const { ids, nextCursor } = await api.cms.members.deletedSince(cursor, { limit: 100 })  // members.read
@@ -832,7 +952,7 @@ Record data is a JSON object, at most 512 levels deep. Text Postgres cannot stor
 
 **Unreadable records.** A stored row whose data is not a JSON object (or nests deeper than 512 levels) does not fail the list: it comes back with `data: {}` and `unreadable: true`, and is logged once as `[plugin:<id>]`. The admin resource page says the record could not be read. `update` on such a record is refused (`PluginRecordUnreadableError`), because it would silently replace whatever the row held; `delete` works. On Postgres, a row still in the old string form (see `036_plugin_records_json_repair` in `docs/reference/database-dialects.md`) is not unreadable: it reads and updates normally. `list` filters do not match it until it is saved again; the server log gives the count of such rows after the migration (`[migrations]`).
 
-**Unique keys.** A resource may name one `text` field as its `uniqueField`. The host copies that field's value into an indexed column with a unique index over `(plugin, resource, key)`. The key is the value with surrounding whitespace trimmed and nothing else changed, at most 512 characters: it is case-sensitive and compares by code point, so `Evt_1` and `evt_1` are two keys, and so are a precomposed and a decomposed accent. Normalise in the plugin if you need otherwise. A record that leaves the field empty has no key and never collides. `getByKey` trims its argument the same way (`deriveRecordUniqueKey` in `src/core/plugins/resourceRecords.ts` is the one derivation). `parsePluginManifest` and `bun instatic-plugin lint` reject a `uniqueField` that is not a declared `text` field.
+**Unique keys.** A resource may name one `text` field as its `uniqueField`. The host copies that field's value into an indexed column with a unique index over `(plugin, resource, key)`. The key is the value with surrounding whitespace trimmed and nothing else changed, at most 512 characters: it is case-sensitive and compares by code point, so `Evt_1` and `evt_1` are two keys, and so are a precomposed and a decomposed accent. Normalise in the plugin if you need otherwise. A record that leaves the field empty has no key and never collides. `getByKey` trims its argument the same way (`deriveRecordUniqueKey` in `src/core/plugins/resourceRecords.ts` is the one derivation). `parsePluginManifest` and `instatic-plugin lint` reject a `uniqueField` that is not a declared `text` field.
 
 ```ts
 resources: [{
@@ -901,6 +1021,8 @@ const name = await api.cms.hooks.emit('sync.done', { /* … */ })
 Adding a host event or filter means adding its name to `HostEventName` / `HostFilterName` in `src/core/plugins/hookBus.ts`, which does not compile until its rule is in the table. **The types enforce who a send is for**: `hookBus.emit` and `applyFilter` are overloaded by the kind of name, so a guarded host event (`GuardedHostEvent`: the entry and member events) and the cells filter REQUIRE a recipient check, a publish event and `publish.html` require a recipient check or the literal `'everyone'`, and only a plugin's own `plugin.*` event goes to every listener with no argument. Through the bus's own type, an alias, a helper that takes the bus, or an explicit `undefined` does not compile. A value typed more loosely than the bus (for example `{ emit(event: string, payload: unknown): Promise<void> }`) does get past the compiler, so the bus checks again when it runs: a guarded event or the cells filter without a recipient function throws, and so does a publish event or `publish.html` that names neither a check nor `'everyone'`. A missing recipient never means everyone. `GUARDED_EVENTS_MATCH_THEIR_RULES` in `hookRules.ts` fails to compile if the list of guarded names and the rule table disagree. **The gate test covers what types cannot.** `plugin-hook-rules.test.ts` then checks the call sites in `server/`: every name passed as a string literal to `hookBus.emit` / `applyFilter` has a rule; a literal name whose rule is per table or per permission is passed with a recipient check (the third argument of `emit`, the fourth of `applyFilter`); an `emit` whose name is not a literal passes one too, except the handler for plugin-emitted `plugin.*` events; per-table names are sent only from `server/publish/contentEvents.ts`; and `hookBus.filter` is called only by the two registration handlers that check first. It reads source text: a bus reached through another variable name is outside it.
 
 Every filter handler returns the same runtime value type it received. `src/core/plugins/hookBus.ts` checks each result before passing it to the next handler; a mismatched result keeps the previous value and logs the offending plugin ID. For example, `publish.html` returns a string and `content.entry.cells` returns an object, never `null`.
+
+`publish.html` handlers receive `{ pluginId, siteId, pageId, slug, path }`. `pageId` and `slug` identify the page document that was rendered; on an entry route they are the entry template's, the same for every entry. `path` is the page's canonical public pathname, so it differs per entry: `/` for the home page, `/about` for a page, `/posts/hello-world` for an entry. It always starts with `/`, has no trailing slash (except `/` itself) and no query string, and is percent-encoded the way a browser's `location.pathname` is (`/posts/caf%C3%A9`). The renderer derives it from what was rendered (`RendererOutput.path` in `server/publish/publicRenderer.ts`), never from the request line, so a bake, a live render and `republishAll` report the same value for one page, and `/about/` or `/about?utm=1` still report `/about`. The site's 404 page reports `/404` for every missed address. `path` is a pathname, not a URL: a plugin that needs an absolute canonical or `og:url` joins it to `api.cms.site.publicUrl()`.
 
 **Plugin emits are namespaced.** The host rewrites every `emit('<name>', …)` to `plugin.<your-plugin-id>.<name>` (a name already in your own namespace passes through unchanged), so event provenance is unforgeable — a plugin cannot fire `content.entry.created` or any other core event at other listeners, and emitting a name in *another* plugin's namespace (`plugin.<other-id>.*`) is rejected with an error. `emit` resolves to the canonical namespaced name. Cross-plugin eventing still works: subscribing to a `plugin.*` name is unrestricted, so a plugin listens to another plugin's events by their full namespaced name, e.g. `api.cms.hooks.on('plugin.acme.analytics.page-view', …)`.
 
@@ -1076,7 +1198,7 @@ Settings writes go live immediately. When an operator saves the admin form (or t
 
 **Secrets never reach the browser — structurally.** Reads of the plugin row surface `''` for every secret field; browser-bound payloads (the plugins list, install/upgrade/enable/disable/restart responses, the settings GET/PUT responses, admin-page route snapshots via `usePluginSettings`, and editor-panel settings snapshots) project each secret field through `projectSecretSettings` (`server/handlers/cms/plugins/shared.ts`): `'***'` when an encrypted row exists, `''` when not. Only server-side plugin code running in the QuickJS worker reads the real value, via `api.cms.settings.get` / `getAll` — the worker mirror is seeded from `server/plugins/settingsCache.ts`, the one sanctioned consumer of the decrypting `resolvePluginSecretsForRuntime` projection. The decrypted record goes to the owning plugin's worker and nowhere else. `hookBus` enforces that for its own events at run time (see "Host-emitted events"); `plugin-secrets-never-leak.test.ts` adds two source scans as tripwires: no owner-only event name literal in an `.emit(` call, and, in a server file that calls a function returning the decrypted record, no use of `hookBus` beyond listener teardown, apart from `settingsSync.ts`'s one value-free `settings.changed`. The scans cannot see a record passed as an argument into another module. Editor-side and admin-app plugin code that needs a secret-derived capability must proxy through a plugin server route instead of reading the value directly.
 
-The settings form round-trips the mask: a PUT where a secret field still carries the `'***'` sentinel keeps the stored encrypted row, a PUT with a new string rotates it, and a PUT with an empty string deletes it (which also means a secret can never literally be `'***'`). The sentinel constant lives in `src/core/plugin-sdk/builders/settings.ts` (`SECRET_SETTING_MASK`); the persistence semantics live in `applyPluginSecretSettings` (`server/repositories/pluginSecrets.ts`).
+The settings form omits untouched optional secrets, including fields that were empty when the dialog opened. Both write paths preserve omitted optional secrets. For explicitly supplied values, a PUT where a secret field still carries the `'***'` sentinel keeps the stored encrypted row, a PUT with a new string rotates it, and a PUT with an empty string deletes it (which also means a secret can never literally be `'***'`). The sentinel constant lives in `src/core/plugin-sdk/builders/settings.ts` (`SECRET_SETTING_MASK`); the persistence semantics live in `applyPluginSecretSettings` (`server/repositories/pluginSecrets.ts`).
 
 **Master-key rotation.** If `INSTATIC_SECRET_KEY` changes, stored plugin secrets can no longer be decrypted. The host does not crash plugin load — the worker simply sees those fields empty, and the server logs a `[plugin:<id>]` re-entry notice. The settings GET reports the affected field ids in `secretsNeedingReentry`, and the settings dialog shows a warning prompting the operator to re-enter them. Re-saving a value heals the row under the new key.
 
@@ -1137,6 +1259,8 @@ An entry's `table` is a concrete slug, or the **`@own-created` marker** (`OWN_CR
 }
 ```
 
+Reading tables and reading, writing, publishing and deleting entries (`tables.list`, `tables.get`, `table(slug).*`, `search`) are Stable. Experimental: `tables.create` (with the `cms.content.tables.manage` permission), direct page-tree editing through `tree(...)`, `getPublishedSnapshot` and `republishAll`.
+
 Usage:
 
 ```js
@@ -1189,7 +1313,7 @@ const { count } = await api.cms.content.republishAll()
 
 `tables.create(input)` accepts the plugin-facing field projection, then maps it to the host's canonical `DataField` schema before storage. The created table records the calling plugin as `createdByPluginId`, which the `@own-created` contentAccess marker resolves against for all subsequent entry access; the table slug is restricted to kebab-case (leading letter), reserving the `@` namespace for markers. `richText` fields default to Markdown format, `select` / `multiSelect` option `value`s become stable option IDs, and `relation.targetTableSlug` must resolve to an existing table slug. `repeater` accepts a one-level `fields` schema made from ordinary authorable fields; nested relation slugs are resolved through the same gate, while recursive repeaters, `pageTree`, and `fieldSchema` item fields are rejected by the boundary schema.
 
-`republishAll` fires the full publish pipeline (`publish.before` → `publish.html` → `publish.after`), so other plugins' filters and listeners participate.
+`republishAll` fires the full publish pipeline (`publish.before` → `publish.html` → `publish.after`) for directly routable published pages, so other plugins' filters and listeners participate. Template documents are skipped because they have no standalone public path.
 
 Tree mutation and replacement payloads are validated against the canonical `@core/page-tree` TypeBox schemas before host dispatch. `insertNode.node` must be a complete `PageNode`, and `replace(tree)` must receive a complete `NodeTree` with a valid `rootNodeId`, matching node-map keys, resolvable child IDs, and no reachable cycles.
 
@@ -1209,6 +1333,8 @@ There is no call to move an entry to another table: a move changes which route a
 
 A per-table call gives one refusal for a table that does not exist and for one outside the plugin's grant (`tableFor` in `handlers/content.ts`), and `getPublishedSnapshot` answers `null` for an entry of a table the plugin may not read exactly as for an entry that does not exist: no call tells which tables or entries exist beyond the grant. A tree call decides access before it says anything about the entry or the field: a missing entry, a missing or non-tree field and a table outside the plugin's grant get one and the same refusal. A slug that is already taken in the table is reported as that (`The slug "…" is already used in table "…".`), never as the database's own message.
 
+**An entry's slug.** `create` and `update` take the slug from `slug`, or from `cells.slug` when `slug` is left out, and store it as given. On a table with a `slug` field the same value is written to the `slug` cell, so `entry.slug` and `entry.cells.slug` agree and the admin shows the slug the entry is served at. An update that clears the slug keeps the entry's current one.
+
 **What a write is answered with.** `create`, `update`, `publish` and their `*Many` forms return the entry. A plugin that may write (or publish) a table without `read` on it gets the entry with `cells: {}` and `authorUserId: null`: its id, slug, status and timestamps, and none of its cells, neither the ones already stored nor what other plugins' filters made of the ones it sent. `tree.mutate` addresses existing nodes and returns the tree, so it needs `read` as well as `write`; `tree.replace` needs only `write`.
 
 `publish`, `delete` and `deleteMany` keep the baked publish slot in step, exactly as the Content workspace does: the entry's own page is written or removed, and baked pages that list its table through a loop are refreshed. See [publisher.md](publisher.md) → "Publishing one row, and the pages that list it".
@@ -1226,7 +1352,7 @@ api.cms.hooks.on('content.entry.updated', async ({ tableSlug, entryId, changedFi
 })
 ```
 
-Filter that runs before persistence — validate, normalize, auto-fill. It needs `read` and `write` on the table (here, a `contentAccess` entry for `pages`), and runs for no table the plugin lacks them on:
+Filter that runs before persistence — validate, normalize, auto-fill. The `content.entry.cells` filter is Experimental. It needs `read` and `write` on the table (here, a `contentAccess` entry for `pages`), and runs for no table the plugin lacks them on:
 
 ```js
 api.cms.hooks.filter('content.entry.cells', (cells, { tableSlug, entryId, actor }) => {
@@ -1239,6 +1365,8 @@ api.cms.hooks.filter('content.entry.cells', (cells, { tableSlug, entryId, actor 
 ```
 
 ### CMS media ingestion and extensions
+
+**Experimental.** All four media permissions and every `api.cms.media.*` call may change in any minor release.
 
 The media plugin surface lives at `api.cms.media.*` and is implemented by `server/plugins/host/handlers/media.ts`. Managed-media ingestion is separate from the three extension tiers so an integration does not need storage-adapter authority, and a CDN URL rewrite plugin does not receive media-write authority.
 
@@ -1314,6 +1442,8 @@ api.cms.media.registerStorageAdapter({
 ```
 
 Writes are two-phase. The adapter returns a signed upload plan from `beginWrite`; the **host** streams the bytes to the plan URLs; then the adapter confirms with `finalizeWrite`. The plan URLs are plugin-controlled, so the host streams them through the same DNS-pinned SSRF guard it uses for adapter reads — internal addresses are refused and every redirect hop is re-validated, so `media.storage.adapter` cannot be used as `network.outbound` reach. There is no host allowlist on either side: an object-store endpoint is an arbitrary operator-chosen public host. Media bytes do not cross the QuickJS boundary for ordinary writes, which keeps large uploads out of the VM heap. `servingMode` controls reads: `public-url` emits the adapter URL directly, `signed-redirect` lets the host 302 to a short-lived URL, and `proxy` streams chunks through the host via `readStream`.
+
+The `MediaStorageAdapter` type also has an optional `move({ from, to })`, which the host uses to keep a replaced asset's URL (see [media.md](media.md) → "Replace file"). Only the built-in local-disk adapter implements it. The QuickJS bridge does not forward it, so a plugin adapter cannot offer it yet, and an asset stored on one gets a new URL when its file is replaced.
 
 #### URL transformers — requires `media.url.transform`
 
@@ -1451,7 +1581,7 @@ Risk levels:
 | `cms.content.delete`        | Server               | High      | Soft-delete entries                                                      |
 | `cms.content.tables.manage` | Server               | Dangerous | Create user-managed tables                                               |
 | `editor.toolbar`            | Editor               | Medium    | Add toolbar buttons                                                     |
-| `editor.commands`           | Editor               | Medium    | Register editor commands + Spotlight palette commands / providers       |
+| `editor.commands`           | Editor               | Medium    | Register editor commands and Spotlight providers. Commands with `showInSiteDock: true` also appear as icon actions in the editable Site dock when their workspace includes Site. Commands with arguments or destructive confirmation use Spotlight. |
 | `editor.store.read`         | Editor               | Medium    | Read editor store state                                                 |
 | `editor.store.write`        | Editor               | High      | Mutate editor store state through a host transaction                    |
 | `editor.fragments`          | Editor               | High      | Insert site fragments into the open document (may add classes, tokens, components, media and data tables) and apply themes (replace the site's design variables) |
@@ -1459,7 +1589,7 @@ Risk levels:
 | `editor.panels`             | Editor               | Medium    | Register left-sidebar panels. Use `definePluginPanel({ id, label, iconName, accent? })` from the SDK — `accent` pins a specific rail tint; omit it to let the host derive one automatically from the panel identity. |
 | `modules.register`          | Editor / manifest    | High      | Ship new modules to the canvas module library                           |
 | `loops.register`            | Editor / server / manifest | Medium | Register custom `base.loop` sources                                  |
-| `visualComponents.register` | Admin / manifest     | Medium    | Ship VCs / page templates / class / layout packs (via `pack/site.json`) |
+| `visualComponents.register` | Admin / manifest     | Medium    | Ship VCs / page templates / class / layout packs (via `pack/site.json`). Experimental, with `definePack`, `defineComponent`, `h`, `vc` and the manifest's `pack` field |
 | `dashboard.widgets.register`| Admin                | Medium    | Register cards in the admin dashboard widget grid                       |
 | `frontend.assets`           | Frontend / manifest  | High      | Inject declarative tags into every published page; also gates module render() `js` and `frontend.origins` (third-party script / frame hosts) |
 | `network.outbound`          | Server               | High      | Make outbound HTTP requests (with `networkAllowedHosts` allowlist)      |
@@ -1469,28 +1599,40 @@ Risk levels:
 | `media.variant.delegate`    | Server / CMS media   | High      | Replace local responsive variant generation with URL templates          |
 | `unstable.internals`        | Admin / editor / server | Dangerous | Reserved for trusted first-party plugins                            |
 
-Full descriptions and labels live in `src/core/plugin-sdk/capabilities.ts` — the source of truth.
+Full descriptions and labels live in `src/core/plugin-sdk/capabilities.ts` — the source of truth. Which permissions are Stable and which Experimental is in [Stability tiers](#stability-tiers).
 
 ---
 
 ## CLI workflow
 
-`bun instatic-plugin <command>` runs the SDK CLI at `src/core/plugin-sdk/cli/` (`bun run instatic-plugin <command>` works too inside this repo). The CLI's primary input is `instatic-plugin.config.ts`.
+The SDK CLI lives at `src/core/plugin-sdk/cli/`. Its primary input is `instatic-plugin.config.ts`. How it is run depends on where the plugin lives:
 
 ```sh
-bun instatic-plugin init acme.hero    # scaffold a module plugin
-bun instatic-plugin init acme.seo --kind content-editor
-bun instatic-plugin lint              # validate config + manifest + sources + bundles
-bun instatic-plugin build             # produce dist/ + .plugin.zip
-bun instatic-plugin dev               # watch + sync into a running CMS
+# Inside this checkout: the root `instatic-plugin` script. `bun run` always
+# starts it from the checkout root, so every command takes the plugin's path.
+bun run instatic-plugin init acme.hero                       # scaffold a module plugin
+bun run instatic-plugin init acme.seo --kind content-editor
+bun run instatic-plugin lint hero     # validate config + manifest + sources + bundles
+bun run instatic-plugin build hero    # write hero/dist/ + hero/hero.plugin.zip
+bun run instatic-plugin dev hero      # watch + sync into a running CMS
+
+# In a plugin project of its own, after installing the SDK package there
+# (see "Working outside the Instatic checkout"):
+bun run instatic-plugin init acme.hero
+cd hero && bun install
+bun run lint && bun run build && bun run dev
 ```
+
+Both forms are `bun run instatic-plugin`: the checkout's script, or the bin of the installed `@instatic-cms/plugin-sdk`. `bun run` only runs what is already there and stops with "Script not found" otherwise. Never use a bare `bunx instatic-plugin`: without a local install it downloads and runs whatever npm serves under that unscoped name, which is not ours.
+
+`build` writes `dist/` and `<folder>.plugin.zip` inside the plugin folder; the scaffolded `.gitignore` covers both. The `plugin.json` it writes always carries a `minHostVersion`: the config's, or the SDK's own release as `major.minor.0` (see "Minimum Instatic version"). The CLI reads that release from the installed package's version, or from the checkout's `package.json` when it runs from source.
 
 The default scaffold kind is `module` (one canvas module). `--kind content-editor` scaffolds a server plugin that subscribes to content events and uses `api.cms.content.*`.
 
 Minimal typed config:
 
 ```ts
-import { definePlugin, permissions } from '@instatic/plugin-sdk'
+import { definePlugin, permissions } from '@instatic-cms/plugin-sdk'
 
 export default definePlugin({
   id: 'acme.workflow',
@@ -1529,40 +1671,65 @@ The build script auto-wires entrypoints from source folders: `server/index.{ts,j
 
 `instatic-plugin dev` writes built files **directly** into the host's `uploads/plugins/<id>/<version>/`. Subsequent rebuilds are picked up on the next activation cycle.
 
-When running inside the instatic monorepo, the CLI auto-detects the host's `uploads/` by walking up the tree. From a separate plugin repo:
+Inside this checkout the CLI finds the host's `uploads/` by walking up from the plugin folder. From a plugin project of its own, tell it where the CMS keeps them:
 
 ```sh
-INSTATIC_UPLOADS_DIR=../instatic/uploads bun instatic-plugin dev
+INSTATIC_UPLOADS_DIR=../instatic/uploads bun run dev
 # or
-bun instatic-plugin dev --uploads ../instatic/uploads
+bun run dev --uploads ../instatic/uploads
 ```
 
 First install still goes through the admin UI (`/admin/plugins` → Upload Plugin) so the owner approves permissions. Every `instatic-plugin dev` rebuild after that flows in without another upload.
 
-**The SDK import specifier is monorepo-only today.** `@instatic/plugin-sdk` is not a published package, and `@core/plugin-sdk` (what `instatic-plugin init` scaffolds) resolves through this repo's `tsconfig.json` `paths`, so neither works from a plugin repo that does not sit inside an Instatic checkout. Until the SDK ships to a registry, an out-of-tree plugin has to point at the SDK itself — for example a single indirection module re-exporting `<instatic>/src/core/plugin-sdk/index.ts`, with the path written from an env var at build time so it lives in exactly one place. The CLI, the lint pass and the sandbox scan all work fine that way; only the bare specifier does not resolve.
+### Working outside the Instatic checkout
+
+`@instatic-cms/plugin-sdk` is an installable package: the same SDK and CLI, bundled so that nothing in it depends on this repo. `bun run sdk:pack` builds it (`scripts/lib/pluginSdkPackage.ts`) and every Instatic release attaches it as `instatic-cms-plugin-sdk-<version>.tgz`.
+
+```sh
+mkdir plugins && cd plugins
+bun add -d https://github.com/CoreBunch/Instatic/releases/download/v<version>/instatic-cms-plugin-sdk-<version>.tgz
+bun run instatic-plugin init acme.hero
+cd hero && bun install
+bun run typecheck && bun run lint && bun run build
+```
+
+Install the SDK version of the CMS release the plugin targets. The package states the plugin `apiVersion` it writes in `package.json` → `instatic.pluginApiVersion`.
+
+- **The dependency is the release asset.** `init` writes that URL into the scaffold's `package.json`. It is not a registry name: `@instatic-cms/plugin-sdk` is not on npm yet, so a bare version would fail to install, and an unclaimed name could be answered by someone else's package. Publishing to npm is wired into the release but switched off (see [release-workflow.md](../deployment/release-workflow.md)); scaffolds move to the npm version in a later change, once it is live.
+- **A version with no release yet.** Working from a checkout whose version has not been released, there is no asset to download. Run `bun run sdk:pack` in the checkout and depend on the file it writes: `"@instatic-cms/plugin-sdk": "file:../instatic/.tmp/plugin-sdk/instatic-cms-plugin-sdk-<version>.tgz"`.
+- **What the package holds.** `dist/index.js` (the runtime builders), `dist/cli/index.js` (the `instatic-plugin` bin, which needs Bun) and `dist/chunks/` (code the two share, so the config the CLI evaluates and the CLI itself use one module registry). jsdom and happy-dom are dependencies because the CLI builds a DOM with them. `@sinclair/typebox` is a dependency for its types only. The editor store and the fragment engine are not reachable from the public declarations (plugins see `ExperimentalEditorState` and the SDK's own fragment report types), which `sdkPackage.test.ts` checks.
+- **Types.** `types/` holds the declarations `tsc` emits for the SDK, with every `@core/*`-style specifier rewritten to a relative path and everything the three type entries cannot reach removed. The `/host-ui` and `/host-hooks` subpaths carry the types of the two modules the editor supplies at runtime. Outside the editor both resolve to `dist/host.js`, which throws with that explanation, so a bundler other than the CLI fails with a reason. The icon component type comes from a copy of the vendored icon set's declarations. A plugin typechecks without `skipLibCheck`; the scaffold declares `@types/react`, a required peer because the host UI types are React components, and sets `"moduleResolution": "bundler"`, which the declarations need.
+- **Names in the editor.** Editor bundles keep `@instatic-cms/plugin-sdk`, `/host-ui` and `/host-hooks` as bare imports, and the editor's import map (`index.html`) points them at `public/runtime/*.js`. The map also keeps the three names used before 1.0 (`@instatic/plugin-sdk`, `@instatic/host-ui`, `@instatic/host-hooks`, listed in `PRE_1_0_HOST_SPECIFIERS`): plugin zips already installed on live sites import them, so they are never removed. The CLI leaves those names alone in editor and admin bundles too, so browser code that still imports them builds. That covers bundling only: `instatic-plugin.config.ts` and server code are resolved from the installed package, which is named `@instatic-cms/plugin-sdk`, so an import of `@instatic/plugin-sdk` there fails to resolve outside this checkout.
+- **Two scaffolds.** The packaged CLI writes a `package.json` and a `tsconfig.json`, so the plugin is a project of its own. Run from source inside this checkout, `init` writes neither: the checkout's root `tsconfig.json` maps `@instatic-cms/plugin-sdk` to `src/core/plugin-sdk`, and Bun reads only the nearest `tsconfig.json`, so one inside the plugin folder would hide that mapping.
+
+`src/__tests__/plugin-sdk/sdkPackage.test.ts` builds the package, unpacks it into a project under the OS temp directory and runs `init`, `tsc`, `lint`, `build` and `dev` there. It compares the manifest, the file set and the editor bundle with what the in-repo CLI builds from the same source.
 
 ---
 
 ## Adding a new plugin
 
-1. **Scaffold:**
+The commands below are for a plugin project of its own; inside this checkout use `bun run instatic-plugin <command> <plugin-folder>` instead.
+
+1. **Install the SDK, then scaffold.** Add the SDK package first, from the release that matches your CMS (or a locally packed `.tgz`, see above), so the CLI that runs is the installed one:
    ```sh
-   bun instatic-plugin init my-plugin
-   cd my-plugin
+   mkdir plugins && cd plugins
+   bun add -d https://github.com/CoreBunch/Instatic/releases/download/v<version>/instatic-cms-plugin-sdk-<version>.tgz
+   bun run instatic-plugin init my-plugin
+   cd my-plugin && bun install
    ```
 2. **Edit `instatic-plugin.config.ts`.** Pick a namespaced ID (`vendor.product`), declare only the permissions you use, and add resources, settings, admin pages, modules, frontend assets, content access, or packs there.
 3. **Write entrypoint source files.** Add `server/index.ts` for sandboxed server hooks/routes/schedules/media, `editor/index.tsx` for unsandboxed editor/dashboard surfaces, top-level `frontend/*.ts` files for published-page scripts, and app entries referenced by `adminPages[].content.entry` for custom admin pages.
-4. **Use SDK builders.** Import from `@instatic/plugin-sdk` for `definePlugin`, `permissions`, `defineModule`, `definePack`, controls, and types. The CLI emits `plugin.json` and runtime bundles into `dist/`.
+4. **Use SDK builders.** Import from `@instatic-cms/plugin-sdk` for `definePlugin`, `permissions`, `defineModule`, `definePack`, controls, and types. The CLI emits `plugin.json` and runtime bundles into `dist/`.
 5. **Lint:**
    ```sh
-   bun instatic-plugin lint
+   bun run lint
    ```
 6. **Build:**
    ```sh
-   bun instatic-plugin build
+   bun run build
    ```
 7. **Install via admin UI** (`/admin/plugins` → Upload Plugin), approve permissions.
-8. **Iterate** with `bun instatic-plugin dev`.
+8. **Iterate** with `bun run dev`.
 
 ### Cookbook: a server route + storage collection
 
@@ -1586,7 +1753,7 @@ Manifest:
 
 ```ts
 // instatic-plugin.config.ts
-import { definePlugin, permissions } from '@instatic/plugin-sdk'
+import { definePlugin, permissions } from '@instatic-cms/plugin-sdk'
 
 export default definePlugin({
   id: 'acme.subscribers',
@@ -1638,17 +1805,17 @@ export default definePlugin({
   - `src/core/plugin-sdk/` — SDK API surface
   - `src/core/plugin-sdk/capabilities.ts` — permission catalog
   - `src/core/plugin-sdk/types/editorApi.ts` — editor / dashboard browser API
-  - `src/core/plugin-sdk/types/frontend.ts` — published-page frontend asset declarations
-  - `src/core/plugins/manifestFrontend.ts` — `frontend` manifest schema, coherence rules, third-party origin matching
-  - `src/core/plugins/manifestMail.ts` — `mail` manifest schema, coherence rules, catalogue keys of a plugin's templates
+  - `src/core/plugin-sdk/manifest/schema.ts` — the manifest schema, its sub-schemas (settings, resources, content access, frontend, mail, admin pages) and every type derived from them
+  - `src/core/plugins/manifestFrontend.ts` — `frontend` coherence rules, third-party origin matching
+  - `src/core/plugins/manifestMail.ts` — `mail` coherence rules, catalogue keys of a plugin's templates
   - `server/plugins/host/handlers/mail.ts` — `cms.mail.*` and `cms.site.publicUrl`, outcome events
   - `server/mail/pluginTemplates.ts`, `server/mail/limits.ts` — a plugin's templates in the mail catalogue, the per-plugin limits
   - `src/core/plugin-sdk/types/media.ts` — media storage / URL / variant plugin API
   - `src/core/plugin-sdk/builders/definePlugin.ts` — typed config builder
   - `src/core/plugin-sdk/builders/permissions.ts` — permission aliases for plugin authors
-  - `src/core/plugin-sdk/builders/settings.ts` — setting field shapes and secret sentinel
+  - `src/core/plugin-sdk/builders/settings.ts` — setting value defaults and validation, secret sentinel
   - `src/core/plugin-sdk/cli/` — `instatic-plugin` CLI
-  - `src/core/plugins/manifest.ts` — manifest parser + validator
+  - `src/core/plugins/manifest.ts` — manifest parser and coherence rules
   - `src/core/plugins/events.ts` — `PluginEventSchema`, `PluginEvent` type, `PLUGIN_EVENT_KINDS`
   - `src/core/plugins/` — host-side runtime
   - `server/plugins/runtime.ts` — boot-time plugin activation

@@ -3,8 +3,12 @@ import { INTERRUPTED_TOOL_RESULT_ERROR } from '@core/ai'
 import {
   buildMessageHistory,
   NON_VISION_USER_IMAGE_OMITTED,
+  OMITTED_TOOL_RESULT_DATA,
   projectUserImagesForModel,
 } from '../../../server/ai/conversations/history'
+import { mapHistory as mapAnthropicHistory } from '../../../server/ai/drivers/anthropic'
+import { mapChatHistory } from '../../../server/ai/drivers/http/chatCompletions'
+import { mapResponsesHistory } from '../../../server/ai/drivers/responses-shared'
 import type { MessageRecord } from '../../../server/ai/conversations/types'
 import type { AiContentBlock } from '../../../server/ai/runtime/types'
 
@@ -67,7 +71,7 @@ describe('buildMessageHistory', () => {
       { role: 'user', content: [{ kind: 'text', text: 'hi' }] },
       { role: 'assistant', content: [{ kind: 'text', text: 'ok' }] },
       { role: 'assistant', content: [{ kind: 'toolCall', toolCallId: 't1', toolName: 'site_insert_html', input: { a: 1 } }] },
-      { role: 'tool', toolCallId: 't1', output: { ok: true, error: undefined } },
+      { role: 'tool', toolCallId: 't1', output: { ok: true, data: OMITTED_TOOL_RESULT_DATA } },
       { role: 'assistant', content: [{ kind: 'text', text: 'done' }] },
     ])
   })
@@ -103,7 +107,7 @@ describe('buildMessageHistory', () => {
     expect(toolMsgs[0]).toEqual({
       role: 'tool',
       toolCallId: 'valid-a',
-      output: { ok: true, error: undefined },
+      output: { ok: true, data: OMITTED_TOOL_RESULT_DATA },
     })
     expect(history).toEqual([
       { role: 'user', content: [{ kind: 'text', text: 'duplicate prompt' }] },
@@ -119,7 +123,7 @@ describe('buildMessageHistory', () => {
           },
         ],
       },
-      { role: 'tool', toolCallId: 'valid-a', output: { ok: true, error: undefined } },
+      { role: 'tool', toolCallId: 'valid-a', output: { ok: true, data: OMITTED_TOOL_RESULT_DATA } },
       { role: 'user', content: [{ kind: 'text', text: 'later prompt' }] },
       { role: 'assistant', content: [{ kind: 'text', text: 'recovered' }] },
     ])
@@ -210,6 +214,81 @@ describe('buildMessageHistory', () => {
       toolCallId: 't1',
       output: { ok: false, error: 'boom' },
     })
+  })
+})
+
+describe('earlier successful tool results on replay', () => {
+  // A read turn followed by a write turn, then a new prompt: the shape that
+  // made the agent disown its own findings when results replayed as {"ok":true}.
+  const priorTurns = (): MessageRecord[] => [
+    userText('Read the home page, change nothing yet.'),
+    assistantToolCall('read1', 'site_read_document', { document: 'home' }),
+    toolResult('read1', 'site_read_document'),
+    rec('assistant', [{ kind: 'text', text: 'Found .section.nav' }]),
+    userText('Add a footer.'),
+    assistantToolCall('write1', 'site_insert_html', { html: '<footer></footer>' }),
+    toolResult('write1', 'site_insert_html'),
+    rec('assistant', [{ kind: 'text', text: 'Added the footer.' }]),
+    userText('Good, now apply your plan.'),
+  ]
+
+  /** The tool-result text each provider API receives, keyed by tool-call id. */
+  function replayedResultText(): Record<string, Record<string, string>> {
+    const history = buildMessageHistory(priorTurns())
+    const anthropic: Record<string, string> = {}
+    for (const message of mapAnthropicHistory(history)) {
+      for (const block of message.content) {
+        if (block.type !== 'tool_result') continue
+        expect(message.role).toBe('user')
+        expect(block.is_error).toBeUndefined()
+        expect(typeof block.content).toBe('string')
+        if (typeof block.content === 'string') anthropic[block.tool_use_id] = block.content
+      }
+    }
+    const responses: Record<string, string> = {}
+    for (const item of mapResponsesHistory(history).flat()) {
+      if (item.type === 'function_call_output') responses[item.call_id] = item.output
+    }
+    const chat: Record<string, string> = {}
+    for (const message of mapChatHistory([], history).flat()) {
+      if (message.role === 'tool' && typeof message.content === 'string') {
+        chat[message.tool_call_id ?? ''] = message.content
+      }
+    }
+    return { anthropic, responses, chat }
+  }
+
+  test('every driver sends the omitted marker, never a bare {"ok":true}', () => {
+    const byDriver = replayedResultText()
+    expect(Object.keys(byDriver)).toEqual(['anthropic', 'responses', 'chat'])
+    for (const results of Object.values(byDriver)) {
+      // One result per declared call: no orphan and no missing result.
+      expect(Object.keys(results).sort()).toEqual(['read1', 'write1'])
+      for (const text of Object.values(results)) {
+        expect(text).not.toBe('{"ok":true}')
+        expect(text).toBe(JSON.stringify(OMITTED_TOOL_RESULT_DATA))
+      }
+    }
+  })
+
+  test('the marker reads as a success whose output is unavailable', () => {
+    expect(OMITTED_TOOL_RESULT_DATA.ok).toBe(true)
+    expect(OMITTED_TOOL_RESULT_DATA.omitted).toBe(true)
+    const note = OMITTED_TOOL_RESULT_DATA.note
+    expect(note).toContain('succeeded')
+    expect(note).toContain('Do not guess')
+    // The marker also lands on write tools, so it must never tell the model to
+    // run the same call again: that would repeat the change.
+    expect(note).not.toMatch(/call (the|this) tool again/i)
+    expect(note).toContain('do not repeat a call that changed something')
+  })
+
+  test('a tool that genuinely returned nothing in the live loop still reads {"ok":true}', () => {
+    const live = mapChatHistory([], [
+      { role: 'assistant', content: [{ kind: 'toolCall', toolCallId: 'c1', toolName: 'site_delete_node', input: {} }] },
+      { role: 'tool', toolCallId: 'c1', output: { ok: true } },
+    ]).flat().find((m) => m.role === 'tool')
+    expect(live?.content).toBe('{"ok":true}')
   })
 })
 

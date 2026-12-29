@@ -4,7 +4,7 @@ import { DEFAULT_MEMBER_SETTINGS, type CurrentMember } from '@core/members'
 import { configurePublicOrigins, resetPublicOrigins, stampSocketIp } from '../../../server/auth/security'
 import { handleMemberRequest, safeRedirectPath } from '../../../server/members/handlers'
 import { resetMemberLimits } from '../../../server/members/limits'
-import { flushMemberMail } from '../../../server/members/mail'
+import { flushBackgroundMail } from '../../../server/mail/background'
 import {
   createMember,
   findMemberByEmail,
@@ -138,14 +138,14 @@ describe('site members', () => {
   })
 
   afterEach(async () => {
-    await flushMemberMail()
+    await flushBackgroundMail()
     resetPublicOrigins()
     await t.cleanup()
   })
 
   /** The newest captured email of a kind, and the token in its link. */
   async function lastMail(kind: string, to?: string): Promise<{ body: string; token: string } | null> {
-    await flushMemberMail()
+    await flushBackgroundMail()
     const { rows } = await t.db<{ body_text: string; to_address: string }>`
       select body_text, to_address from mail_outbox
        where kind = ${`member.${kind}`}
@@ -158,7 +158,7 @@ describe('site members', () => {
   }
 
   async function mailCount(kind: string): Promise<number> {
-    await flushMemberMail()
+    await flushBackgroundMail()
     const { rows } = await t.db<{ n: number }>`
       select count(*) as n from mail_outbox where kind = ${`member.${kind}`}
     `
@@ -233,6 +233,30 @@ describe('site members', () => {
 
       expect((await new Browser(t.db).post('login', { email: 'v@example.com', password: PASSWORD })).status).toBe(200)
       expect((await attacker.post('login', { email: 'v@example.com', password: OTHER_PASSWORD })).status).toBe(401)
+    })
+
+    it('takes a yes to email only from whoever proves the address, and a no as a no', async () => {
+      const preference = async (email: string) => {
+        const { rows } = await t.db<{ status: string; wording: string | null }>`
+          select p.status, p.wording from mail_preferences p join members m on m.id = p.member_id where m.email_normalized = ${email}
+        `
+        return rows[0] ?? null
+      }
+      // A stranger ticks the box for somebody else; the owner signs up without it.
+      const [stranger, owner] = [new Browser(t.db), new Browser(t.db)]
+      await stranger.post('signup', { email: 'v@example.com', password: OTHER_PASSWORD, email_updates: 'on' })
+      await register(owner, 'v@example.com')
+      expect(await preference('v@example.com')).toBeNull()
+
+      const signUpWith = async (email: string, email_updates: string) => {
+        const who = new Browser(t.db)
+        await who.post('signup', { email, password: PASSWORD, email_updates })
+        await who.post('verify', { token: (await lastMail('verify', email))!.token })
+        return preference(email)
+      }
+      for (const [at, no] of ['false', '0', 'no', 'off', ' '].entries()) expect([no, await signUpWith(`no${at}@example.com`, no)]).toEqual([no, null])
+      expect(await signUpWith('yes@example.com', 'on')).toEqual({ status: 'subscribed', wording: null })
+      expect(await signUpWith('words@example.com', 'Send me the monthly letter')).toEqual({ status: 'subscribed', wording: 'Send me the monthly letter' })
     })
 
     it('throws away a stranger’s password when the address owner opens their link', async () => {

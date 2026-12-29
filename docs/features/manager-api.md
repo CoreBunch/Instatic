@@ -88,6 +88,8 @@ copy when a rename is not possible.
   "uploads": { "sizeBytes": 73400320, "fileCount": 412 },
   "secretKeyFingerprint": "a1b2c3d4",
   "needsSetup": false,
+  "empty": false,                    // no CMS data beyond migration seeds, no uploads
+  "firstCopy": null,                 // or { operation, id } once a first copy was applied
   "pendingRestore": false,           // a restore is staged for the next boot
   "restoreError": null,              // why the last boot could not finish applying it
   "transfer": null                   // or { id, committed, expiresAt }
@@ -126,6 +128,10 @@ Live data is not touched. `404 no-pending-restore` when nothing is staged.
 since it was taken, so restoring it unchanged would make those credentials
 valid again; with the default, everyone signs in again after a restore.
 
+Automations and unfinished broadcasts are held in the snapshot itself, so a
+site started from it, here or elsewhere, emails nobody until its owner
+resumes them (see [email-campaigns.md](email-campaigns.md), "A copy of a site").
+
 `restart: false` stages the restore and leaves it for the next boot. That is
 the downgrade path: stage the old snapshot, then let the host redeploy the
 older image; the older server applies it on boot.
@@ -161,6 +167,17 @@ end up with, into a staging area, then swaps them in atomically on restart.
 Nothing live is touched until commit.
 
 **1. Open** `POST /transfers`
+
+For an initial deployment, Instatic Server includes `firstCopyOperation` on
+the manifest. This is the 32-character lowercase hexadecimal installation ID.
+The Manager requires matching encryption fingerprints, refuses a different
+in-flight operation and checks for an empty target on open, at commit and
+before the first database swap. A site with no active owner can still contain
+data, so `needsSetup` alone is insufficient. A first copy requires a claimed
+source and always revokes sessions. Transfer summaries carry the operation
+ID until restart. The Manager records the applied transfer and operation in
+`first-copy.json` before clearing the pending marker. A retry can check
+`/info` after losing the commit response. Ordinary pushes omit this option.
 
 ```jsonc
 {
@@ -233,8 +250,9 @@ Body `{ "restart"?: boolean, "revokeSessions"?: boolean }`, both default
    ids (`409 schema-newer`);
 3. with `revokeSessions`, deletes the credentials this server issued from the
    staged database, including browser sessions, MCP OAuth codes and tokens, and CLI credentials and approvals;
-4. writes the pending-restore marker (see Apply);
-5. responds `202 { "staged": true, "restarting": true }` and exits.
+4. holds the automations and unfinished broadcasts in it, always;
+5. writes the pending-restore marker (see Apply);
+6. responds `202 { "staged": true, "restarting": true }` and exits.
 
 `revokeSessions` exists so logins from the source machine do not become valid
 on the public host. Connector tokens an operator created on purpose are site
@@ -324,6 +342,11 @@ A Postgres server converts on its own side (`server/manager/postgresBridge.ts`):
   foreign keys checked once at the end, and the next boot runs any newer
   migrations as usual. A failure leaves the database exactly as it was.
 
+A transfer preserves stored totals as well as the rows they count. During
+the copy, the newly built target skips application triggers that would count
+the same rows again. The bridge restores the triggers before committing and
+still checks foreign keys. A failed transfer leaves the prior database intact.
+
 This rests on both engines running the same migrations under the same ids
 and ending up with the same tables and stored columns. Only column types
 differ, so every value crosses as text and is cast in SQL. So a local SQLite
@@ -367,7 +390,7 @@ server/manager/
   loginLinks.ts  One-time sign-in links for the site owner
   database.ts    SQLite copy / inspect helpers (bun:sqlite)
   fsUtil.ts      Safe paths, file walk, hashing, ranged responses
-server/version.ts  Server version reported by /info
+src/core/version.ts  Release version reported by /info (also shown in admin Settings)
 ```
 
 Tests: `src/__tests__/server/managerApi.test.ts`.

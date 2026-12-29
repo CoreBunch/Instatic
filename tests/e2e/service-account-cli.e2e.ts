@@ -13,11 +13,13 @@ import { ANONYMOUS_STATE } from './helpers/constants'
 test.use({ storageState: ANONYMOUS_STATE })
 test('connect an external CLI, work on a branch, then revoke it (AI-013)', async ({ page, baseURL }, testInfo) => {
   test.setTimeout(180000)
+  // Unique per attempt: a retry runs on the same database as the attempt before it.
+  const connectionName = 'Launch editor ' + Date.now()
   await login(page)
   await page.goto('/admin/ai')
   await page.getByRole('tab', { name: 'CLI', exact: true }).click()
   await page.getByRole('button', { name: 'Create CLI connection' }).click()
-  await page.getByLabel('Connection name').fill('Launch editor')
+  await page.getByLabel('Connection name').fill(connectionName)
   const form = page.getByRole('dialog', { name: 'Create CLI connection' })
   const checked = form.getByRole('checkbox', { checked: true })
   await form.getByRole('button', { name: 'Select all capabilities', exact: true }).click()
@@ -88,7 +90,7 @@ test('connect an external CLI, work on a branch, then revoke it (AI-013)', async
     expect(Number(pairing.searchParams.get('port'))).toBeGreaterThan(0)
     await consent.goto(consentUrl)
     expect(new URL(consent.url()).search).toBe(pairing.search)
-    await expect(consent.getByRole('heading', { name: 'Launch editor' })).toBeVisible()
+    await expect(consent.getByRole('heading', { name: connectionName })).toBeVisible()
     await consent.getByRole('button', { name: 'Authorize CLI' }).click()
     await completeStepUp(consent)
     expect(await finished).toBe(0)
@@ -182,9 +184,12 @@ test('connect an external CLI, work on a branch, then revoke it (AI-013)', async
     expect((await readFile(bundle)).subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]))
     await expect(run('api', 'POST', 'import/archive?strategy=replace', '--raw', bundle)).rejects.toThrow(/403/)
     const fixture = 'hero-' + Date.now()
-    const collectionSlug = 'walks-' + Date.now()
+    const runId = Date.now()
+    const collectionSlug = 'walks-' + runId
+    // Named per run, so a lookup by name finds only this run's collection on a reused database.
+    const collectionName = 'Guided Walks ' + runId
     const created = await page.request.post('/admin/api/cms/data/tables', { data: {
-      name: 'Guided Walks', slug: collectionSlug, kind: 'postType', routeBase: '/' + collectionSlug,
+      name: collectionName, slug: collectionSlug, kind: 'postType', routeBase: '/' + collectionSlug,
       fields: [{ id: 'starts', label: 'Starts', type: 'date' }],
     } })
     expect(created.ok(), await created.text()).toBe(true)
@@ -242,7 +247,7 @@ test('connect an external CLI, work on a branch, then revoke it (AI-013)', async
     const loop = JSON.parse((await run('canvas', 'modules', 'base.loop')).stdout)
     expect(loop.propsSchema.properties.filters).toBeDefined()
     const scoped = (...args: string[]) => run(...args, '--branch', branch)
-    const { collection } = JSON.parse((await scoped('api', 'lookup', 'list guided walks')).stdout)
+    const { collection } = JSON.parse((await scoped('api', 'lookup', 'list ' + collectionName.toLowerCase())).stdout)
     expect(collection.props).toMatchObject({ filters: { tableId: table.id }, orderBy: 'cell:starts' })
     await expect(scoped('canvas', 'collection', 'posts')).rejects.toThrow(/404/)
     await scoped('canvas', 'edit', fixture, '--revision', after.revision, '--json', JSON.stringify([
@@ -298,12 +303,12 @@ test('connect an external CLI, work on a branch, then revoke it (AI-013)', async
     await expect(page.getByTestId('review-thread-request-comment')).toContainText(thread)
     await page.goto('/admin/ai')
     await page.getByRole('tab', { name: 'CLI', exact: true }).click()
-    await page.getByRole('button', { name: 'Launch editor', exact: true }).click()
+    await page.getByRole('button', { name: connectionName, exact: true }).click()
     await expect(page).toHaveURL(new RegExp('service-account=' + id))
     await details.getByRole('button', { name: 'Close details' }).click()
     await expect(details).toHaveCount(0)
     await page.goBack()
-    await expect(details).toContainText('Launch editor')
+    await expect(details).toContainText(connectionName)
     // Advance only this paired fixture to expiry in the Playwright server's disposable SQLite DB.
     await promisify(execFile)('bun', ['-e', `
       import { Database } from 'bun:sqlite'
@@ -327,7 +332,7 @@ test('connect an external CLI, work on a branch, then revoke it (AI-013)', async
     await page.screenshot({ path: testInfo.outputPath('cli-renewed.png'), animations: 'disabled' })
     await details.getByRole('button', { name: 'Revoke access' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke access' }).click()
-    await expect(page.getByRole('row').filter({ hasText: 'Launch editor' }).getByText('Revoked', { exact: true })).toBeVisible()
+    await expect(page.getByRole('row').filter({ hasText: connectionName }).getByText('Revoked', { exact: true })).toBeVisible()
     await expect(activity).toContainText('Access revoked')
     await expect(details.getByRole('button', { name: 'Renew access' })).toHaveCount(0)
     await expect(run('whoami')).rejects.toThrow(/401/)
