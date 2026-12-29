@@ -1,0 +1,42 @@
+name: Server CLI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/server-cli.yml'
+      - '.github/workflows/release.yml'
+      - 'tools/server-cli/**'
+      - 'scripts/*cli-artifact*.ts'
+      - 'scripts/lib/nativeArtifacts.ts'
+      - 'scripts/lib/serverArtifactTargets.ts'
+      - 'scripts/sign-server-artifacts.ts'
+      - 'package.json'
+      - 'bun.lock'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-cli-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Server CLI (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Compile Linux binaries and check the native CLI
+        run: |
+          bun scripts/build-cli-artifacts.ts
+          bun scripts/smoke-cli-artifact.ts "$(bun -p 'require("./package.json").version')"

@@ -84,6 +84,8 @@ We’d start with SQLite for most sites. Postgres is a good fit when several aut
 
 ### On your own server
 
+The [Instatic Server CLI](tools/server-cli/README.md) manages sites directly on Ubuntu 24.04 LTS and Debian 13 without Docker. For a native install, choose a release that includes signed CLI and server downloads.
+
 The [Docker image](docs/deployment/docker-image.md) runs on x86-64 and ARM64. Download and unpack the bundle from the [latest release](https://github.com/CoreBunch/Instatic/releases/latest) or use a checkout. For SQLite, run this from the directory with the Compose files.
 
 ```sh
