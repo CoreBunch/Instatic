@@ -12,6 +12,9 @@
  * - Ctrl/Cmd + wheel → zoom towards cursor
  * - Plain wheel → pan vertically (and horizontally with shift)
  * - Space + left-drag → pan
+ * - Left-drag → pan (Select tool: once it moves, so a click still selects;
+ *   Hand tool: always, and taps select nothing)
+ * - Middle-drag → pan
  * - Pinch (touch) → zoom+pan
  * - +/- keys → zoom in/out (committed immediately)
  * - Ctrl/Cmd+0 → reset to 100% zoom
@@ -35,6 +38,7 @@ import { panToCenterBreakpointFrame } from '@site/canvas/canvasDomGeometry'
 import { CANVAS_RESET_ZOOM_EVENT } from '@site/canvas/canvasEvents'
 import {
   CANVAS_DRAG_PAN_BUTTONS,
+  isCanvasPanSurface,
   isCanvasPointerPanActive,
   isMiddleMousePointerPan,
   panDeltaFromWheel,
@@ -332,7 +336,7 @@ export function useCanvas({ canvasRootRef, transformLayerRef, enabled }: UseCanv
       if (e.code === 'Space' && !e.repeat) {
         const target = e.target as HTMLElement
         // Don't intercept space in inputs/textareas. Inline-edit keystrokes
-        // never reach here: IframeFrameSurface's key forwarding stands down
+        // never reach here: useIframeInputRelay's key forwarding stands down
         // during a session, so no space clone is dispatched on this document.
         if (
           target.tagName === 'INPUT' ||
@@ -515,21 +519,33 @@ export function useCanvas({ canvasRootRef, transformLayerRef, enabled }: UseCanv
 
   // ─── Gesture handlers ─────────────────────────────────────────────────────
 
+  /** A left-drag without Space: any pointer with the Hand tool, mouse or pen with Select. */
+  const isPlainDragPan = (event: Event): boolean => {
+    if (!isCanvasPanSurface(event.target, canvasRootRef.current)) return false
+    if (useEditorStore.getState().canvasMode === 'pan') return true
+    return !('pointerType' in event) || event.pointerType !== 'touch'
+  }
+
   const gestureBind = useGesture(
     {
       onDrag: ({ delta: [dx, dy], buttons, first, last, event }) => {
         if (first) {
           isDraggingRef.current = isCanvasPointerPanActive(
             { buttons },
-            { spaceHeld: spaceActiveRef.current },
+            { primaryButtonPans: spaceActiveRef.current || isPlainDragPan(event) },
           )
+          // setAttribute: see applyTransformToDOM for why not `dataset`.
+          if (isDraggingRef.current) canvasRootRef.current?.setAttribute('data-canvas-panning', '')
           if (isDraggingRef.current && isMiddleMousePointerPan({ buttons }) && event.cancelable) {
             event.preventDefault()
           }
         }
 
         if (!isDraggingRef.current) return
-        if (last) isDraggingRef.current = false
+        if (last) {
+          isDraggingRef.current = false
+          canvasRootRef.current?.removeAttribute('data-canvas-panning')
+        }
 
         const t = transformRef.current
         const next = applyPan(t.panX, t.panY, dx, dy)

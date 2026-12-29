@@ -6,6 +6,8 @@ import { RESET_ZOOM } from '@site/canvas/math'
 import { CANVAS_RESET_ZOOM_EVENT } from '@site/canvas/canvasEvents'
 import {
   isCanvasPointerPanActive,
+  canBecomeSelectToolPan,
+  exceedsSelectToolPanThreshold,
   isCanvasSpacePanActive,
   panDeltaFromWheel,
   setCanvasSpacePanActive,
@@ -63,6 +65,7 @@ beforeEach(() => {
     panY: 0,
     hoveredNodeId: null,
     hoveredBreakpointId: null,
+    canvasMode: 'select',
   } as Parameters<typeof useEditorStore.setState>[0])
 })
 
@@ -252,7 +255,74 @@ describe('useCanvas wheel pan sync', () => {
   })
 })
 
+describe('plain left-drag canvas pan', () => {
+  function leftDrag(target: Element, pointerType = 'mouse') {
+    fireEvent.pointerDown(target, { pointerType, pointerId: 1, button: 0, buttons: 1, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(target, { pointerType, pointerId: 1, button: -1, buttons: 1, clientX: 130, clientY: 140 })
+  }
+
+  it('pans the canvas on a plain left-drag while the Hand tool is active', async () => {
+    useEditorStore.getState().toggleHandTool()
+    render(<TestCanvas />)
+
+    leftDrag(screen.getByTestId('test-canvas-root'))
+    await act(async () => {
+      await nextAnimationFrame()
+    })
+
+    const translate = parseTranslate(screen.getByTestId('test-transform-layer').style.transform)
+    expect(translate.x).toBeGreaterThan(0)
+    expect(translate.y).toBeGreaterThan(0)
+  })
+
+  it('pans on a left-drag with the Select tool too', async () => {
+    render(<TestCanvas />)
+
+    leftDrag(screen.getByTestId('test-canvas-root'))
+    await act(async () => {
+      await nextAnimationFrame()
+    })
+
+    const translate = parseTranslate(screen.getByTestId('test-transform-layer').style.transform)
+    expect(translate.x).toBeGreaterThan(0)
+    expect(translate.y).toBeGreaterThan(0)
+  })
+
+  it('leaves one-finger touch drags alone with the Select tool', async () => {
+    render(<TestCanvas />)
+
+    leftDrag(screen.getByTestId('test-canvas-root'), 'touch')
+    await act(async () => {
+      await nextAnimationFrame()
+    })
+
+    expect(screen.getByTestId('test-transform-layer').style.transform).toBe('translate(0px, 0px) scale(1)')
+  })
+
+  it('does not pan from controls that sit inside the canvas root', async () => {
+    useEditorStore.getState().toggleHandTool()
+    render(<TestCanvas />)
+    const control = document.createElement('button')
+    screen.getByTestId('test-canvas-root').append(control)
+
+    leftDrag(control)
+    await act(async () => {
+      await nextAnimationFrame()
+    })
+
+    expect(screen.getByTestId('test-transform-layer').style.transform).toBe('translate(0px, 0px) scale(1)')
+  })
+})
+
 describe('canvas mouse pan input policy', () => {
+  it('keeps a wobbly press a click and turns a real drag into a pan', () => {
+    expect(exceedsSelectToolPanThreshold({ x: 10, y: 10 }, { x: 13, y: 13 })).toBe(false)
+    expect(exceedsSelectToolPanThreshold({ x: 10, y: 10 }, { x: 16, y: 10 })).toBe(true)
+    expect(canBecomeSelectToolPan({ button: 0, pointerType: 'pen' })).toBe(true)
+    expect(canBecomeSelectToolPan({ button: 0, pointerType: 'touch' })).toBe(false)
+    expect(canBecomeSelectToolPan({ button: 2, pointerType: 'mouse' })).toBe(false)
+  })
+
   it('tracks parent and iframe space-pan state independently for iframe pointer relays', () => {
     setCanvasSpacePanActive(document, 'parentDocument', true)
     expect(isCanvasSpacePanActive(document)).toBe(true)
@@ -271,12 +341,12 @@ describe('canvas mouse pan input policy', () => {
   })
 
   it('uses middle-button dragging as a canvas pan gesture', () => {
-    expect(shouldStartCanvasPointerPan({ button: 1 }, { spaceHeld: false })).toBe(true)
-    expect(shouldStartCanvasPointerPan({ button: 1 }, { spaceHeld: true })).toBe(true)
-    expect(shouldStartCanvasPointerPan({ button: 0 }, { spaceHeld: false })).toBe(false)
-    expect(shouldStartCanvasPointerPan({ button: 0 }, { spaceHeld: true })).toBe(true)
-    expect(isCanvasPointerPanActive({ buttons: 4 }, { spaceHeld: false })).toBe(true)
-    expect(isCanvasPointerPanActive({ buttons: 1 }, { spaceHeld: false })).toBe(false)
-    expect(isCanvasPointerPanActive({ buttons: 1 }, { spaceHeld: true })).toBe(true)
+    expect(shouldStartCanvasPointerPan({ button: 1 }, { primaryButtonPans: false })).toBe(true)
+    expect(shouldStartCanvasPointerPan({ button: 1 }, { primaryButtonPans: true })).toBe(true)
+    expect(shouldStartCanvasPointerPan({ button: 0 }, { primaryButtonPans: false })).toBe(false)
+    expect(shouldStartCanvasPointerPan({ button: 0 }, { primaryButtonPans: true })).toBe(true)
+    expect(isCanvasPointerPanActive({ buttons: 4 }, { primaryButtonPans: false })).toBe(true)
+    expect(isCanvasPointerPanActive({ buttons: 1 }, { primaryButtonPans: false })).toBe(false)
+    expect(isCanvasPointerPanActive({ buttons: 1 }, { primaryButtonPans: true })).toBe(true)
   })
 })

@@ -32,6 +32,7 @@ afterEach(() => {
 beforeEach(() => {
   useEditorStore.setState({
     canvasView: 'design',
+    canvasMode: 'select',
     runScripts: false,
   } as Parameters<typeof useEditorStore.setState>[0])
 })
@@ -41,6 +42,7 @@ afterEach(() => {
   // into subsequent test files (the Zustand store is a global singleton).
   useEditorStore.setState({
     canvasView: 'design',
+    canvasMode: 'select',
     runScripts: false,
   } as Parameters<typeof useEditorStore.setState>[0])
 })
@@ -95,6 +97,32 @@ describe('CanvasModeToggle', () => {
     render(<CanvasModeToggle scriptStatus="idle" onRefreshScripts={NOOP} />)
     fireEvent.click(screen.getByTestId('canvas-mode-toggle-design'))
     expect(useEditorStore.getState().canvasView).toBe('design')
+  })
+
+  it('hovering the Design tab opens the tool flyout and picks the Hand tool', async () => {
+    render(<CanvasModeToggle scriptStatus="idle" onRefreshScripts={NOOP} />)
+    const design = screen.getByTestId('canvas-mode-toggle-design')
+    fireEvent.pointerEnter(design.parentElement!, { pointerType: 'mouse' })
+    fireEvent.click(await screen.findByTestId('canvas-tool-pan'))
+
+    expect(useEditorStore.getState().canvasMode).toBe('pan')
+    expect(design.getAttribute('data-canvas-tool')).toBe('pan')
+    expect(screen.queryByTestId('canvas-tool-pan')).toBeNull()
+    // Focus stays in the canvas chrome so H, V and Escape keep working.
+    expect(document.activeElement).toBe(design)
+  })
+
+  it('pressing the Design tab in design view opens the flyout, for pointers that cannot hover', () => {
+    render(<CanvasModeToggle scriptStatus="idle" onRefreshScripts={NOOP} />)
+    fireEvent.click(screen.getByTestId('canvas-mode-toggle-design'))
+    expect(screen.getByTestId('canvas-tool-select').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('canvas-tool-pan').getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('offers no tools in live view', () => {
+    act(() => useEditorStore.getState().setCanvasView('live'))
+    render(<CanvasModeToggle scriptStatus="idle" onRefreshScripts={NOOP} />)
+    expect(screen.getByTestId('canvas-mode-toggle-design').hasAttribute('aria-haspopup')).toBe(false)
   })
 
   it('the Run-scripts toggle reflects + drives store.runScripts', () => {

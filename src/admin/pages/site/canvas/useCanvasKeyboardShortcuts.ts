@@ -12,6 +12,7 @@
  * 500+ line canvas component.
  */
 
+import { useEffect, useEffectEvent, type RefObject } from 'react'
 import { useEditorStore } from '@site/store/store'
 import type { ActiveDocument } from '@site/store/slices/uiSlice'
 import { getKeybindingForCommand } from '@admin/spotlight/keybindings'
@@ -121,6 +122,14 @@ function runClipboardShortcut(
   return false
 }
 
+/** Return to the Select tool; false when it was already active. */
+function putHandToolDown(): boolean {
+  const { canvasMode, setCanvasMode } = useEditorStore.getState()
+  if (canvasMode !== 'pan') return false
+  setCanvasMode('select')
+  return true
+}
+
 /** Returns the canvas keydown handler. */
 export function useCanvasKeyboardShortcuts(
   deps: CanvasKeyboardShortcutsDeps,
@@ -164,6 +173,8 @@ export function useCanvasKeyboardShortcuts(
     // must run before the selectedNodeId guard so pressing Escape while in
     // VC mode with nothing selected still returns to the page canvas.
     if (event.key === 'Escape') {
+      // A press inside a frame can also bubble here through the React portal.
+      if (putHandToolDown()) return
       clearSelection()
       if (activeDocument?.kind === 'visualComponent') {
         setActiveDocument(null)
@@ -203,4 +214,88 @@ export function useCanvasKeyboardShortcuts(
       pasteNode,
     })
   }
+}
+
+function isCanvasKeyEvent(event: KeyboardEvent, canvasRoot: HTMLElement | null): boolean {
+  if (!canvasRoot) return false
+  if (event.target instanceof Element && canvasRoot.contains(event.target)) return true
+  return canvasRoot.contains(document.activeElement)
+}
+
+interface CanvasDocumentShortcutsDeps {
+  canvasRef: RefObject<HTMLElement | null>
+  /** False in live view and on read-only canvases. */
+  enabled: boolean
+  requestDeleteNode: (nodeId: string) => void
+  deleteNodes: (nodeIds: string[]) => void
+  clearSelection: () => void
+}
+
+/**
+ * Canvas shortcuts handled as native `document` listeners. Keystrokes from a
+ * focused design frame reach the parent as clones dispatched on `document`
+ * (see `useIframeInputRelay`), which never pass through the canvas root's
+ * React `onKeyDown`. Both act whenever the event target or the focused element
+ * sits inside the canvas:
+ *   - Escape puts the Hand tool down, keeping the selection.
+ *   - Delete / Backspace deletes the selection.
+ */
+export function useCanvasDocumentShortcuts({
+  canvasRef,
+  enabled,
+  requestDeleteNode,
+  deleteNodes,
+  clearSelection,
+}: CanvasDocumentShortcutsDeps): void {
+  const requestDeleteSelection = useEffectEvent((
+    currentSelectedNodeId: string,
+    currentIds: readonly string[],
+  ) => {
+    if (currentIds.length > 1) {
+      deleteNodes([...currentIds])
+      clearSelection()
+    } else {
+      requestDeleteNode(currentSelectedNodeId)
+    }
+  })
+
+  const handToolActive = useEditorStore((s) => s.canvasMode === 'pan')
+  useEffect(() => {
+    if (!handToolActive) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !isCanvasKeyEvent(event, canvasRef.current)) return
+      if (!putHandToolDown()) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    // Capture runs ahead of the canvas root's React handler, so the same press
+    // does not also clear the selection.
+    document.addEventListener('keydown', onKeyDown, { capture: true })
+    return () => document.removeEventListener('keydown', onKeyDown, { capture: true })
+  }, [handToolActive, canvasRef])
+
+  useEffect(() => {
+    if (!enabled) return
+    const deleteBinding = getKeybindingForCommand('layers.delete')
+    if (!deleteBinding) return
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      if (useEditorStore.getState().activeInlineEdit) return
+      if (!deleteBinding.match(event)) return
+      if (!isCanvasKeyEvent(event, canvasRef.current)) return
+
+      const state = useEditorStore.getState()
+      const currentSelectedNodeId = state.selectedNodeId
+      if (!currentSelectedNodeId) return
+
+      event.preventDefault()
+      event.stopPropagation()
+
+      requestDeleteSelection(currentSelectedNodeId, state.selectedNodeIds)
+    }
+
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [enabled, canvasRef])
 }

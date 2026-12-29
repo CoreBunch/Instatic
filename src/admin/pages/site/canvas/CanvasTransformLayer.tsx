@@ -15,6 +15,7 @@ import type { TemplateRenderDataContext } from '@core/templates/dynamicBindings'
 import { BreakpointFrame } from './BreakpointFrame'
 import { CanvasFrameSkeletonFrame } from '@admin/shared/CanvasFrameSkeleton'
 import type { InjectableRuntimeScript } from './useRuntimeScriptBuild'
+import { CANVAS_PAN_SURFACE_PROPS } from './canvasPanInput'
 import styles from './CanvasTransformLayer.module.css'
 
 interface CanvasTransformLayerProps {
@@ -52,6 +53,7 @@ export function CanvasTransformLayer({
     <div
       ref={ref}
       data-testid="canvas-transform-layer"
+      {...CANVAS_PAN_SURFACE_PROPS}
       // GPU promotion (will-change) is applied imperatively + transiently by
       // useCanvas during active gestures — not permanently — to avoid wrapping
       // the whole subtree into one oversized layer backing that leaves content

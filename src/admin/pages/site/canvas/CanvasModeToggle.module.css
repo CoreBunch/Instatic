@@ -142,6 +142,32 @@
     cursor: progress;
 }
 
+/* Design tab as tool picker: the corner mark says it holds more tools. */
+.toolPicker {
+    display: inline-flex;
+}
+
+.tabWithFlyout {
+    position: relative;
+}
+
+.tabWithFlyout::after {
+    content: "";
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 4px;
+    height: 4px;
+    background: currentColor;
+    clip-path: polygon(100% 0, 100% 100%, 0 100%);
+    opacity: 0.7;
+}
+
+.toolLabel {
+    flex: 1;
+    text-align: left;
+}
+
 /* Run-scripts toggle: tint by build status so the author can tell at a glance
    whether the injected scripts are live, rebuilding, or errored. */
 .tab[data-script-status="ready"] {
