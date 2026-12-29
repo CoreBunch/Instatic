@@ -14,8 +14,9 @@ interface PointerPanState {
 
 interface PointerPanOptions {
   /**
-   * The primary button pans instead of selecting: Space is held, or the Hand
-   * tool (`canvasMode === 'pan'`) is active.
+   * The primary button pans from the press itself: Space is held, or the Hand
+   * tool (`canvasMode === 'pan'`) is active. With the Select tool a press only
+   * becomes a pan once it moves; see `canBecomeSelectToolPan`.
    */
   primaryButtonPans: boolean
 }
@@ -58,6 +59,39 @@ export function isCanvasPointerPanActive(
     (event.buttons & MIDDLE_MOUSE_BUTTON_MASK) !== 0 ||
     (primaryButtonPans && (event.buttons & PRIMARY_MOUSE_BUTTON_MASK) !== 0)
   )
+}
+
+/**
+ * How far a Select tool press must travel before it stops being a click and
+ * pans the canvas. Wide enough to absorb the wobble of a pen tap.
+ */
+const SELECT_TOOL_PAN_THRESHOLD_PX = 6
+
+/**
+ * Whether a Select tool press may turn into a pan by being dragged. Touch is
+ * left out: a finger on the canvas belongs to the pinch gesture.
+ */
+export function canBecomeSelectToolPan(event: { button: number; pointerType: string }): boolean {
+  return event.button === PRIMARY_MOUSE_BUTTON && event.pointerType !== 'touch'
+}
+
+export function exceedsSelectToolPanThreshold(
+  start: { x: number; y: number },
+  current: { x: number; y: number },
+): boolean {
+  return Math.hypot(current.x - start.x, current.y - start.y) >= SELECT_TOOL_PAN_THRESHOLD_PX
+}
+
+/**
+ * Marks the canvas elements a plain left-drag may pan from: the transform
+ * layer, the frame wrappers and the frames. Toolbars, handles, menus and plugin
+ * overlays sit inside the canvas root too and keep their own drags.
+ */
+export const CANVAS_PAN_SURFACE_PROPS = { 'data-canvas-pan-surface': '' } as const
+
+export function isCanvasPanSurface(target: EventTarget | null, canvasRoot: Element | null): boolean {
+  if (!(target instanceof Element)) return false
+  return target === canvasRoot || target.hasAttribute('data-canvas-pan-surface')
 }
 
 export function isMiddleMousePointerPan(event: PointerPanState): boolean {

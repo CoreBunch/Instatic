@@ -36,6 +36,7 @@ import { useEditorPermissions } from '@site/editorPermissionsContext'
 import { useEditorStore } from '@site/store/store'
 import { clientPointToEditorDoc } from './canvasDomGeometry'
 import { closestReadonlyRegion } from './readonlyRegion'
+import { CANVAS_PAN_SURFACE_PROPS } from './canvasPanInput'
 import styles from './BreakpointFrame.module.css'
 
 interface BreakpointFrameProps {
@@ -153,6 +154,7 @@ export function BreakpointFrame({
       data-active-breakpoint={isActive}
       data-breakpoint-dimmed={isDimmed ? 'true' : undefined}
       data-testid={`canvas-frame-${breakpoint.id}`}
+      {...CANVAS_PAN_SURFACE_PROPS}
       style={bpStyle}
     >
       {/* Frame chrome row — breakpoint label.
@@ -160,7 +162,7 @@ export function BreakpointFrame({
           override target, which only makes sense when the caller can edit
           styles or structure. */}
       {breakpointChromeVisible && (
-        <div className={styles.labelRow}>
+        <div className={styles.labelRow} {...CANVAS_PAN_SURFACE_PROPS}>
           <Button
             variant="ghost"
             size="sm"

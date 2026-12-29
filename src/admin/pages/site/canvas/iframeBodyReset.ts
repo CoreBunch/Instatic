@@ -55,9 +55,13 @@ const CANVAS_CHROME_CSS = [
   '  user-select: text !important;',
   '  -webkit-user-select: text !important;',
   '}',
-  // Hand tool (useIframeInputRelay sets the flag): every press pans the canvas.
+  // Pan cursors (useIframeInputRelay sets the flags): grab while the Hand tool
+  // is active, grabbing while any pan is in flight.
   'html[data-instatic-canvas-tool="pan"], html[data-instatic-canvas-tool="pan"] * {',
   '  cursor: grab !important;',
+  '}',
+  'html[data-instatic-canvas-panning], html[data-instatic-canvas-panning] * {',
+  '  cursor: grabbing !important;',
   '}',
   '*:focus, *:focus-visible {',
   '  outline: none !important;',
@@ -70,6 +74,13 @@ export function setIframeCanvasToolFlag(iframeDoc: Document, handToolActive: boo
   const html = iframeDoc.documentElement
   if (handToolActive) html.dataset.instaticCanvasTool = 'pan'
   else delete html.dataset.instaticCanvasTool
+}
+
+/** Flag a design frame's `<html>` while a pan that started over it is in flight. */
+export function setIframeCanvasPanningFlag(iframeDoc: Document, panning: boolean): void {
+  const html = iframeDoc.documentElement
+  if (panning) html.dataset.instaticCanvasPanning = ''
+  else delete html.dataset.instaticCanvasPanning
 }
 
 export function applyIframeBodyReset(

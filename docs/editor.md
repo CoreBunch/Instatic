@@ -339,7 +339,7 @@ The store is composed of **14 slices**, each created by a factory in `store/slic
 |------------------------|----------------------------------------------------------------------------|
 | `siteSlice`            | `SiteDocument` (pages, nodes, breakpoints, settings, classes, files). The page tree itself. |
 | `selectionSlice`       | `selectedNodeId`, `hoveredNodeId`                                          |
-| `canvasSlice`          | Zoom, pan, `activeBreakpointId`, `activeConditionId`, `canvasMode` ('select'|'pan' — `pan` is the Hand tool, flipped by `toggleHandTool`; `activateSelectTool` returns to `select`), `canvasView` ('design'|'live'), `runScripts` |
+| `canvasSlice`          | Zoom, pan, `activeBreakpointId`, `activeConditionId`, `canvasMode` ('select'|'pan' — `pan` is the Hand tool, flipped by `toggleHandTool`, set by `setCanvasMode`), `canvasView` ('design'|'live'), `runScripts` |
 | `uiSlice`              | Site editor panel visibility, unsaved-changes flag, insert picker, `componentizeEditorRequest` |
 | `classSlice`           | Style-rule CRUD, node ↔ class assignment, ambient selector creation         |
 | `filesSlice`           | `SiteFile` CRUD                                                            |
@@ -497,7 +497,7 @@ Canvas-internal values are not CSS tokens — they are raw integers intentionall
 | `CanvasRoot.tsx`                | Top-level canvas mount                                          |
 | `BreakpointFrame.tsx`           | One iframe per active breakpoint                                |
 | `IframeFrameSurface.tsx`        | The iframe element + portal + style injectors                   |
-| `useIframeInputRelay.ts`        | Keyboard + pointer relay out of a frame: shortcut forwarding, Space / middle / Hand tool pans, canvas-drag forwarding |
+| `useIframeInputRelay.ts`        | Keyboard + pointer relay out of a frame: shortcut forwarding, Space / middle / left-drag pans, click suppression after a pan, canvas-drag forwarding |
 | `EditorChromeInjector.tsx`      | Unlayered editor-chrome CSS into each iframe head               |
 | `ClassStyleInjector.tsx`        | Class registry + publisher reset CSS into each iframe head      |
 | `UserStylesheetInjector.tsx`    | User-uploaded CSS into each iframe head                         |

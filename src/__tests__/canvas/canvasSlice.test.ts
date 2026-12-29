@@ -332,13 +332,13 @@ describe('toggleHandTool', () => {
   })
 })
 
-describe('activateSelectTool', () => {
+describe('setCanvasMode', () => {
   it('returns to the Select tool from the Hand tool and stays there', () => {
     useEditorStore.getState().toggleHandTool()
     expect(useEditorStore.getState().canvasMode).toBe('pan')
-    useEditorStore.getState().activateSelectTool()
+    useEditorStore.getState().setCanvasMode('select')
     expect(useEditorStore.getState().canvasMode).toBe('select')
-    useEditorStore.getState().activateSelectTool()
+    useEditorStore.getState().setCanvasMode('select')
     expect(useEditorStore.getState().canvasMode).toBe('select')
   })
 })

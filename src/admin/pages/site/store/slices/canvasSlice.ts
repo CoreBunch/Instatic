@@ -93,8 +93,7 @@ interface CanvasSlice {
   setActivePage: (pageId: string) => void
   /** Switch between the Select tool and the Hand tool. */
   toggleHandTool: () => void
-  /** Return to the Select tool (a no-op when it's already active). */
-  activateSelectTool: () => void
+  setCanvasMode: (mode: CanvasMode) => void
   setCanvasView: (view: CanvasView) => void
   /** Toggle (or set) whether runtime scripts run inside the editable iframes. */
   setRunScripts: (run: boolean) => void
@@ -157,7 +156,7 @@ export const createCanvasSlice: EditorStoreSliceCreator<CanvasSlice> = (set, get
     s.canvasMode = s.canvasMode === 'pan' ? 'select' : 'pan'
   }),
 
-  activateSelectTool: () => set({ canvasMode: 'select' }),
+  setCanvasMode: (mode) => set({ canvasMode: mode }),
 
   setCanvasView: (view) => set({ canvasView: view }),
 

@@ -2,9 +2,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { canvasFrame, createPage, insertNotchModule, openSiteEditor } from './helpers'
 
 /**
- * The Hand tool lets a plain left-drag pan the design canvas. It exists for
- * pen tablets that report as a mouse, so it can't hold Space or a stylus button.
- * Real Chromium is required: the pan starts inside a breakpoint iframe and is
+ * A plain left-drag pans the design canvas: with the Select tool a press that
+ * moves, with the Hand tool every press. Both exist for pen tablets that report
+ * as a mouse, where holding Space or a stylus button is not an option. Real Chromium is required: the pan starts inside a breakpoint iframe and is
  * relayed to the parent canvas, which the unit DOM can't reproduce.
  */
 
@@ -30,8 +30,8 @@ async function tapBelowContent(frameBody: Locator): Promise<void> {
   await frameBody.click({ position: { x: box.width / 2, y: box.height - 40 } })
 }
 
-test.describe('canvas Hand tool', () => {
-  test('a left-drag over a page frame pans the canvas without selecting (SITE-029)', async ({ page }) => {
+test.describe('canvas drag pan and Hand tool', () => {
+  test('click selects, drag pans, and the Hand tool never selects (SITE-029)', async ({ page }) => {
     test.setTimeout(90_000)
 
     const suffix = Date.now().toString(36)
@@ -46,51 +46,65 @@ test.describe('canvas Hand tool', () => {
     await expect(placeholder).toBeVisible()
     const selected = frame.locator('[data-canvas-selected]')
     const frameBody = frame.locator('body')
-    const handTool = page.getByTestId('canvas-hand-tool-toggle')
+    const root = page.getByTestId('canvas-root')
+    const designTab = page.getByTestId('canvas-mode-toggle-design')
 
-    // Select tool: a plain drag over the frame does not pan.
-    const before = await canvasTranslate(page)
-    await dragFromCenter(page, frameBody, 120, 80)
-    expect(await canvasTranslate(page)).toBe(before)
-
-    // Select tool: a tap on the empty page area below the container moves the
-    // selection off it. The Hand tool must not.
+    // Select tool: a click selects, and a tap below the container moves the
+    // selection off it.
     await placeholder.click()
     await expect(selected).toHaveCount(1)
-    const containerId = await selected.getAttribute('data-node-id')
+    const containerId = await selected.getAttribute('data-node-id') ?? ''
     await tapBelowContent(frameBody)
-    await expect(selected).not.toHaveAttribute('data-node-id', containerId ?? '')
+    await expect(selected).not.toHaveAttribute('data-node-id', containerId)
     await placeholder.click()
-    await expect(selected).toHaveAttribute('data-node-id', containerId ?? '')
+    await expect(selected).toHaveAttribute('data-node-id', containerId)
 
-    // Hand tool on: the same drag pans the canvas.
-    await handTool.click()
-    await expect(handTool).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.getByTestId('canvas-root')).toHaveAttribute('data-canvas-tool', 'pan')
+    // Select tool: a drag pans by the distance dragged and leaves the
+    // selection alone; a wobble below the threshold does not pan.
+    const start = await canvasTranslate(page)
+    await dragFromCenter(page, frameBody, 3, 2)
+    expect(await canvasTranslate(page)).toBe(start)
+    await placeholder.click()
+    await dragFromCenter(page, frameBody, 60, 40)
+    await expect.poll(() => canvasTranslate(page)).not.toBe(start)
+    await expect(selected).toHaveAttribute('data-node-id', containerId)
+    await expect(frame.locator('html')).not.toHaveAttribute('data-instatic-canvas-panning')
+
+    // Hovering the Design tab offers both tools; the tab shows the picked one.
+    await designTab.hover()
+    await expect(page.getByTestId('canvas-tool-select')).toHaveAttribute('aria-checked', 'true')
+    await page.getByTestId('canvas-tool-pan').click()
+    await expect(designTab).toHaveAttribute('data-canvas-tool', 'pan')
+    await expect(root).toHaveAttribute('data-canvas-tool', 'pan')
     await expect(frame.locator('html')).toHaveAttribute('data-instatic-canvas-tool', 'pan')
 
+    // Hand tool: a drag pans, a tap selects nothing.
     const beforePan = await canvasTranslate(page)
-    await dragFromCenter(page, frameBody, 120, 80)
+    await dragFromCenter(page, frameBody, -60, -40)
     await expect.poll(() => canvasTranslate(page)).not.toBe(beforePan)
-
-    // Taps select nothing: the container stays selected.
     await tapBelowContent(frameBody)
-    await expect(selected).toHaveAttribute('data-node-id', containerId ?? '')
+    await expect(selected).toHaveAttribute('data-node-id', containerId)
 
-    // H toggles the tool back off from the keyboard.
-    await page.getByTestId('canvas-root').focus()
+    // H toggles straight after picking with the mouse, and also from inside a
+    // frame, where the keystroke starts in the iframe document.
     await page.keyboard.press('h')
-    await expect(handTool).toHaveAttribute('aria-pressed', 'false')
-    await expect(page.getByTestId('canvas-root')).not.toHaveAttribute('data-canvas-tool', 'pan')
+    await expect(designTab).toHaveAttribute('data-canvas-tool', 'select')
     await expect(frame.locator('html')).not.toHaveAttribute('data-instatic-canvas-tool', 'pan')
+    await placeholder.click()
+    await page.keyboard.press('h')
+    await expect(designTab).toHaveAttribute('data-canvas-tool', 'pan')
+
+    // Escape puts the Hand tool down without clearing the selection.
+    await page.keyboard.press('Escape')
+    await expect(designTab).toHaveAttribute('data-canvas-tool', 'select')
+    await expect(selected).toHaveAttribute('data-node-id', containerId)
 
     // V returns to the Select tool, and stays there if pressed again.
     await page.keyboard.press('h')
-    await expect(handTool).toHaveAttribute('aria-pressed', 'true')
+    await expect(designTab).toHaveAttribute('data-canvas-tool', 'pan')
     await page.keyboard.press('v')
-    await expect(handTool).toHaveAttribute('aria-pressed', 'false')
-    await expect(page.getByTestId('canvas-root')).not.toHaveAttribute('data-canvas-tool', 'pan')
+    await expect(designTab).toHaveAttribute('data-canvas-tool', 'select')
     await page.keyboard.press('v')
-    await expect(handTool).toHaveAttribute('aria-pressed', 'false')
+    await expect(designTab).toHaveAttribute('data-canvas-tool', 'select')
   })
 })

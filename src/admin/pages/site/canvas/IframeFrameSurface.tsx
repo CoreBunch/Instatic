@@ -91,6 +91,8 @@ import { applyIframeBodyReset, type IframeInteraction } from './iframeBodyReset'
 import { useIframeInputRelay } from './useIframeInputRelay'
 import { closestReadonlyRegion, isElementLike } from './readonlyRegion'
 import { CanvasDocumentContext, CanvasFrameElementContext } from './CanvasContexts'
+import { useEditorStore } from '@site/store/store'
+import { CANVAS_PAN_SURFACE_PROPS } from './canvasPanInput'
 import styles from './IframeFrameSurface.module.css'
 
 const IFRAME_DOCUMENT_SENTINEL = 'data-instatic-canvas-document'
@@ -441,6 +443,7 @@ export const IframeFrameSurface = forwardRef<IframeFrameSurfaceHandle, IframeFra
           // internally, so they take 100% in both axes.
           style={isLive ? { ...style, width: '100%', height: '100%' } : { ...style, width: `${width}px` }}
           title={`Canvas frame for ${breakpointId}`}
+          {...(isLive ? undefined : CANVAS_PAN_SURFACE_PROPS)}
           {...dataAttrSpread}
           // Allow the same-origin policy so the parent can read/write the
           // iframe's document. `allow-scripts` so authored script modules

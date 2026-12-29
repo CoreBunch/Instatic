@@ -6,6 +6,8 @@ import { RESET_ZOOM } from '@site/canvas/math'
 import { CANVAS_RESET_ZOOM_EVENT } from '@site/canvas/canvasEvents'
 import {
   isCanvasPointerPanActive,
+  canBecomeSelectToolPan,
+  exceedsSelectToolPanThreshold,
   isCanvasSpacePanActive,
   panDeltaFromWheel,
   setCanvasSpacePanActive,
@@ -253,10 +255,10 @@ describe('useCanvas wheel pan sync', () => {
   })
 })
 
-describe('Hand tool canvas pan', () => {
-  function leftDrag(root: Element) {
-    fireEvent.pointerDown(root, { pointerId: 1, button: 0, buttons: 1, clientX: 100, clientY: 100 })
-    fireEvent.pointerMove(root, { pointerId: 1, button: -1, buttons: 1, clientX: 130, clientY: 140 })
+describe('plain left-drag canvas pan', () => {
+  function leftDrag(target: Element, pointerType = 'mouse') {
+    fireEvent.pointerDown(target, { pointerType, pointerId: 1, button: 0, buttons: 1, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(target, { pointerType, pointerId: 1, button: -1, buttons: 1, clientX: 130, clientY: 140 })
   }
 
   it('pans the canvas on a plain left-drag while the Hand tool is active', async () => {
@@ -273,10 +275,37 @@ describe('Hand tool canvas pan', () => {
     expect(translate.y).toBeGreaterThan(0)
   })
 
-  it('does not pan on a plain left-drag with the Select tool', async () => {
+  it('pans on a left-drag with the Select tool too', async () => {
     render(<TestCanvas />)
 
     leftDrag(screen.getByTestId('test-canvas-root'))
+    await act(async () => {
+      await nextAnimationFrame()
+    })
+
+    const translate = parseTranslate(screen.getByTestId('test-transform-layer').style.transform)
+    expect(translate.x).toBeGreaterThan(0)
+    expect(translate.y).toBeGreaterThan(0)
+  })
+
+  it('leaves one-finger touch drags alone with the Select tool', async () => {
+    render(<TestCanvas />)
+
+    leftDrag(screen.getByTestId('test-canvas-root'), 'touch')
+    await act(async () => {
+      await nextAnimationFrame()
+    })
+
+    expect(screen.getByTestId('test-transform-layer').style.transform).toBe('translate(0px, 0px) scale(1)')
+  })
+
+  it('does not pan from controls that sit inside the canvas root', async () => {
+    useEditorStore.getState().toggleHandTool()
+    render(<TestCanvas />)
+    const control = document.createElement('button')
+    screen.getByTestId('test-canvas-root').append(control)
+
+    leftDrag(control)
     await act(async () => {
       await nextAnimationFrame()
     })
@@ -286,6 +315,14 @@ describe('Hand tool canvas pan', () => {
 })
 
 describe('canvas mouse pan input policy', () => {
+  it('keeps a wobbly press a click and turns a real drag into a pan', () => {
+    expect(exceedsSelectToolPanThreshold({ x: 10, y: 10 }, { x: 13, y: 13 })).toBe(false)
+    expect(exceedsSelectToolPanThreshold({ x: 10, y: 10 }, { x: 16, y: 10 })).toBe(true)
+    expect(canBecomeSelectToolPan({ button: 0, pointerType: 'pen' })).toBe(true)
+    expect(canBecomeSelectToolPan({ button: 0, pointerType: 'touch' })).toBe(false)
+    expect(canBecomeSelectToolPan({ button: 2, pointerType: 'mouse' })).toBe(false)
+  })
+
   it('tracks parent and iframe space-pan state independently for iframe pointer relays', () => {
     setCanvasSpacePanActive(document, 'parentDocument', true)
     expect(isCanvasSpacePanActive(document)).toBe(true)

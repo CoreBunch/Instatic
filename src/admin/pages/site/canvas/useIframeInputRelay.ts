@@ -4,16 +4,19 @@
  *
  * Owned by `IframeFrameSurface`; one relay per mounted frame. It covers:
  *   - keyboard shortcut forwarding (and the live-frame history subset),
- *   - Space / middle-button / Hand tool pans that start over the frame,
+ *   - pans that start over the frame (Space, middle button, Hand tool, or a
+ *     Select tool press that is dragged),
  *   - pointer forwarding for parent-doc canvas drags crossing the frame,
- *   - the Hand tool's grab cursor and tap suppression inside the frame.
+ *   - the pan cursors, and swallowing the click a pan or Hand tool tap leaves.
  */
 
 import { useEffect, type RefObject } from 'react'
 import { useEditorStore } from '@site/store/store'
 import { iframeLocalPointToParentClientPoint } from './iframeEventCoordinates'
-import { setIframeCanvasToolFlag } from './iframeBodyReset'
+import { setIframeCanvasPanningFlag, setIframeCanvasToolFlag } from './iframeBodyReset'
 import {
+  canBecomeSelectToolPan,
+  exceedsSelectToolPanThreshold,
   isCanvasSpacePanActive,
   setCanvasSpacePanActive,
   shouldStartCanvasPointerPan,
@@ -45,8 +48,9 @@ export function useIframeInputRelay({ iframeDoc, iframeRef, isLive }: IframeInpu
   // the iframe boundary from inside the iframe back to the parent:
   //
   //   1. A pan that starts over a frame: Space + left-drag (Figma
-  //      convention), middle-drag, or a left-drag while the Hand tool
-  //      (`canvasMode === 'pan'`) is active.
+  //      convention), middle-drag, a left-drag while the Hand tool
+  //      (`canvasMode === 'pan'`) is active, or a Select tool left-press
+  //      that moves past the click threshold.
   //   2. An active canvas drag started outside the iframe (selection
   //      toolbar handle, media panel asset, etc.). The
   //      pointer down fires in the parent, then as the cursor enters an
@@ -61,7 +65,9 @@ export function useIframeInputRelay({ iframeDoc, iframeRef, isLive }: IframeInpu
   // but install it on the iframe document so the iframe knows whether
   // space is currently held. When a pan pointerdown fires, we (a) forward
   // the event so the canvas pan handler sees it, and (b) swallow the
-  // original so it never reaches module selection logic. The pointer
+  // original so it never reaches module selection logic. A Select tool
+  // press is held back instead: untouched if it ends as a click, forwarded
+  // late if it turns into a drag. The pointer
   // listeners run in the capture phase so they beat React's handlers,
   // which listen on the frame's root container below the document.
   useEffect(() => {
@@ -152,13 +158,13 @@ export function useIframeInputRelay({ iframeDoc, iframeRef, isLive }: IframeInpu
     iframeDoc.addEventListener('keydown', onKeyDown)
     iframeDoc.addEventListener('keyup', onKeyUp)
 
+    const parentClientPoint = (e: PointerEvent) => iframeLocalPointToParentClientPoint(
+      iframe.getBoundingClientRect(),
+      { width: iframe.clientWidth, height: iframe.clientHeight },
+      { x: e.clientX || 0, y: e.clientY || 0 },
+    )
     const forwardPointer = (e: PointerEvent, overridePointerId?: number) => {
-      const rect = iframe.getBoundingClientRect()
-      const clientPoint = iframeLocalPointToParentClientPoint(
-        rect,
-        { width: iframe.clientWidth, height: iframe.clientHeight },
-        { x: e.clientX || 0, y: e.clientY || 0 },
-      )
+      const clientPoint = parentClientPoint(e)
       const forwarded = new PointerEvent(e.type, {
         bubbles: true,
         cancelable: true,
@@ -183,16 +189,28 @@ export function useIframeInputRelay({ iframeDoc, iframeRef, isLive }: IframeInpu
       return Number.isFinite(id) ? { pointerId: id } : { pointerId: 0 }
     }
     // True while a pan gesture started inside this iframe is still in
-    // flight (Space + left-drag, middle-drag, or a Hand tool left-drag). We
-    // start a pan on pointerdown when the conditions match and keep
-    // forwarding every subsequent pointermove / pointerup for the same
-    // pointerId until the button comes back up.
+    // flight. We start a pan when the conditions match and keep forwarding
+    // every subsequent pointermove / pointerup for the same pointerId until
+    // the button comes back up.
     // This is the only way to know that a stray pointermove is "part of an
     // active pan" — `e.buttons` is 0 on the final pointerup, and using
     // `e.button === 0` to detect "left is down during move" matches every
     // casual mouse motion (because pointermove always reports `button` as 0).
     // Tracking explicitly is the only correct option.
     let panPointerId: number | null = null
+    // A Select tool press that is still a click until it moves far enough.
+    let pendingPress: PointerEvent | null = null
+    // The browser still sends `click` to the page after a pan's pointerup.
+    let swallowNextClick = false
+    const beginPan = (press: PointerEvent) => {
+      pendingPress = null
+      panPointerId = press.pointerId
+      swallowNextClick = true
+      setIframeCanvasPanningFlag(iframeDoc, true)
+      forwardPointer(press)
+    }
+    const isInlineEditTarget = (e: Event) =>
+      Boolean((e.target as Element | null)?.closest?.('[contenteditable]'))
     const isHandToolActive = () => useEditorStore.getState().canvasMode === 'pan'
     const isPanStartPointer = (e: PointerEvent): boolean => {
       return shouldStartCanvasPointerPan(e, {
@@ -217,14 +235,28 @@ export function useIframeInputRelay({ iframeDoc, iframeRef, isLive }: IframeInpu
         return
       }
 
-      if (e.type === 'pointerdown' && isPanStartPointer(e)) {
-        panPointerId = e.pointerId
-        // Swallow the original so the click doesn't also trigger module
-        // selection while the user is intentionally panning.
-        e.preventDefault()
-        e.stopPropagation()
-        forwardPointer(e)
+      if (e.type === 'pointerdown') {
+        swallowNextClick = false
+        pendingPress = null
+        if (isPanStartPointer(e)) {
+          // Swallow the original so the press doesn't also trigger module
+          // selection while the user is intentionally panning.
+          e.preventDefault()
+          e.stopPropagation()
+          beginPan(e)
+        } else if (canBecomeSelectToolPan(e) && !isInlineEditTarget(e)) {
+          pendingPress = e
+        }
         return
+      }
+
+      if (pendingPress?.pointerId === e.pointerId) {
+        // `buttons` is 0 when the release happened where no pointerup reached us.
+        if (e.type !== 'pointermove' || e.buttons === 0) {
+          pendingPress = null
+        } else if (exceedsSelectToolPanThreshold(parentClientPoint(pendingPress), parentClientPoint(e))) {
+          beginPan(pendingPress)
+        }
       }
 
       if (panPointerId !== null && e.pointerId === panPointerId) {
@@ -237,36 +269,47 @@ export function useIframeInputRelay({ iframeDoc, iframeRef, isLive }: IframeInpu
         if (e.type === 'pointerup' || e.type === 'pointercancel') {
           forwardPointer(e)
           panPointerId = null
+          setIframeCanvasPanningFlag(iframeDoc, false)
           return
         }
       }
     }
-    // The Hand tool never selects or edits: swallow the click / double-click
-    // (inline-edit entry) a press would otherwise deliver to the page, and
-    // block native image/link drags that would cancel the pointer stream.
-    const swallowWhileHandTool = (e: Event) => {
-      if (!isHandToolActive()) return
+    const swallow = (e: Event) => {
       e.preventDefault()
       e.stopPropagation()
+    }
+    // A pan must not end in a selection, and the Hand tool never selects or
+    // edits at all, so its taps and double-clicks are swallowed too.
+    const onClick = (e: Event) => {
+      if (swallowNextClick || isHandToolActive()) swallow(e)
+      swallowNextClick = false
+    }
+    const onDoubleClick = (e: Event) => {
+      if (isHandToolActive()) swallow(e)
+    }
+    // A native image or link drag would cancel the pointer stream mid-pan.
+    const onDragStart = (e: Event) => {
+      if (!isInlineEditTarget(e)) swallow(e)
     }
     iframeDoc.addEventListener('pointerdown', maybeForward, { capture: true })
     iframeDoc.addEventListener('pointermove', maybeForward, { capture: true })
     iframeDoc.addEventListener('pointerup', maybeForward, { capture: true })
     iframeDoc.addEventListener('pointercancel', maybeForward, { capture: true })
-    iframeDoc.addEventListener('click', swallowWhileHandTool, { capture: true })
-    iframeDoc.addEventListener('dblclick', swallowWhileHandTool, { capture: true })
-    iframeDoc.addEventListener('dragstart', swallowWhileHandTool, { capture: true })
+    iframeDoc.addEventListener('click', onClick, { capture: true })
+    iframeDoc.addEventListener('dblclick', onDoubleClick, { capture: true })
+    iframeDoc.addEventListener('dragstart', onDragStart, { capture: true })
     return () => {
       setCanvasSpacePanActive(parentDocument, 'iframe', false)
+      setIframeCanvasPanningFlag(iframeDoc, false)
       iframeDoc.removeEventListener('keydown', onKeyDown)
       iframeDoc.removeEventListener('keyup', onKeyUp)
       iframeDoc.removeEventListener('pointerdown', maybeForward, { capture: true })
       iframeDoc.removeEventListener('pointermove', maybeForward, { capture: true })
       iframeDoc.removeEventListener('pointerup', maybeForward, { capture: true })
       iframeDoc.removeEventListener('pointercancel', maybeForward, { capture: true })
-      iframeDoc.removeEventListener('click', swallowWhileHandTool, { capture: true })
-      iframeDoc.removeEventListener('dblclick', swallowWhileHandTool, { capture: true })
-      iframeDoc.removeEventListener('dragstart', swallowWhileHandTool, { capture: true })
+      iframeDoc.removeEventListener('click', onClick, { capture: true })
+      iframeDoc.removeEventListener('dblclick', onDoubleClick, { capture: true })
+      iframeDoc.removeEventListener('dragstart', onDragStart, { capture: true })
     }
   }, [iframeDoc, iframeRef, isLive])
 }

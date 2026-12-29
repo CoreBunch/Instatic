@@ -29,7 +29,7 @@
     cursor: grab;
 }
 
-.canvas[data-canvas-tool="pan"]:active {
+.canvas[data-canvas-panning] {
     cursor: grabbing;
 }
 

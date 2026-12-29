@@ -73,7 +73,7 @@ export function getPreviewCommands(): Command[] {
         ctx.closeSpotlight()
         try {
           const { useEditorStore } = await import('@site/store/store')
-          useEditorStore.getState().activateSelectTool()
+          useEditorStore.getState().setCanvasMode('select')
         } catch (err) {
           console.error('[spotlight] selectTool failed:', err)
         }
