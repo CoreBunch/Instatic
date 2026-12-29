@@ -83,14 +83,15 @@ test('refuse journal, environment, service access and sibling route drift before
       options.file ?? config,
       options.access ?? true
     )
-  for (const changed of [
-    '{',
-    'null',
-    raw.replace('site', 'routes'),
-    raw.replace(replacement, 'other-name.example.test'),
-    raw.replace('}', ',"other":1}'),
-  ])
-    expect(() => resume({ raw: changed })).toThrow()
+  const journal = JSON.parse(raw)
+  expect(() => resume({ raw: '{' })).toThrow('Unreadable domain change')
+  expect(() => resume({ raw: 'null' })).toThrow('Invalid domain change')
+  expect(() => resume({ raw: JSON.stringify({ ...journal, other: 1 }) })).toThrow('Invalid domain change')
+  for (const changed of [{ phase: 'routes' }, { next: 'other-name.example.test' }]) {
+    expect(() => resume({ raw: JSON.stringify({ ...journal, ...changed }) })).toThrow(
+      'Unexpected configuration during domain recovery'
+    )
+  }
   expect(() => resume({ id: 'two' })).toThrow()
   expect(() => resume({ version: '1.0.1' })).toThrow()
   expect(() => resume({ env: env(previous) + 'INJECTED=true' })).toThrow()
