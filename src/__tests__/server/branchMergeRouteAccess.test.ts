@@ -115,6 +115,61 @@ describe('a branch merge on main and the baked pages', () => {
     }
   })
 
+  it('moving a published entry by a merge or its undo needs publishing rights, and the review names the move', async () => {
+    await publishedEntry('news')
+    const branchId = await fork('Close the story')
+    await updateDataRowTable(h.db, { branchId }, 'n1', 'club')
+    const manager = await h.stepUp((await h.createRoleUser({ name: 'Manager', slug: 'manager', capabilities: ['site.read', 'site.branches.manage'] })).cookie)
+    const plan = await h.cms(`${BRANCHES}/${branchId}/merge`, { cookie: owner })
+    expect(await plan.text()).toContain('"label":"Table","before":"news","after":"club"')
+
+    const refused = await h.cms(`${BRANCHES}/${branchId}/merge`, { method: 'POST', cookie: manager, json: {} })
+    expect(refused.status).toBe(409)
+    expect(await refused.text()).toContain('publishing permissions')
+    expect((await getDataRow(h.db, MAIN_SCOPE, 'n1'))!.tableId).toBe('news')
+
+    await merge(branchId)
+    const undo = await h.cms(`${BRANCHES}/${branchId}/merge/undo`, { method: 'POST', cookie: manager, json: {} })
+    expect(undo.status).toBe(409)
+    expect((await getDataRow(h.db, MAIN_SCOPE, 'n1'))!.tableId).toBe('club')
+  })
+
+  it('bringing a deleted published entry back by an undo needs publishing rights', async () => {
+    await publishedEntry('news')
+    const branchId = await fork('Retire the story')
+    await softDeleteDataRow(h.db, { branchId }, 'n1', null)
+    await merge(branchId)
+    const manager = await h.createRoleUser({ name: 'Manager', slug: 'manager', capabilities: ['site.read', 'site.branches.manage'] })
+    const undo = async (cookie: string) =>
+      (await h.cms(`${BRANCHES}/${branchId}/merge/undo`, { method: 'POST', cookie, json: {} })).status
+    expect(await undo(await h.stepUp(manager.cookie))).toBe(409)
+    expect(await getDataRow(h.db, MAIN_SCOPE, 'n1')).toBeNull()
+    expect(await undo(owner)).toBe(200)
+    expect((await getDataRow(h.db, MAIN_SCOPE, 'n1'))?.status).toBe('published')
+  })
+
+  it('an entry deleted on main and moved on the branch comes back in the table the branch gave it', async () => {
+    await publishedEntry('news')
+    const branchId = await fork('Close the story')
+    await updateDataRowTable(h.db, { branchId }, 'n1', 'club')
+    await softDeleteDataRow(h.db, MAIN_SCOPE, 'n1', null)
+    const res = await h.cms(`${BRANCHES}/${branchId}/merge`, { method: 'POST', cookie: owner, json: { resolutions: { 'row:n1': 'from' } } })
+    expect(res.status).toBe(200)
+    expect((await getDataRow(h.db, MAIN_SCOPE, 'n1'))!.tableId).toBe('club')
+    expect(await leaks('/news/n1')).toBe(false)
+  })
+
+  it('a move the new table refuses ends the merge instead of leaving the entry where it was', async () => {
+    await publishedEntry('news')
+    const branchId = await fork('Close the story')
+    await updateDataRowTable(h.db, { branchId }, 'n1', 'club')
+    await createDataRow(h.db, MAIN_SCOPE, { id: 'other', tableId: 'club', cells: { title: 'Other', slug: 'n1' }, slug: 'n1' }, author)
+    const res = await h.cms(`${BRANCHES}/${branchId}/merge`, { method: 'POST', cookie: owner, json: {} })
+    expect(res.status).toBe(409)
+    expect(await res.text()).toContain('same slug')
+    expect((await getDataRow(h.db, MAIN_SCOPE, 'n1'))!.tableId).toBe('news')
+  })
+
   it('an entry deleted on a branch is not served from its file after the merge', async () => {
     await publishedEntry('news')
     const branchId = await fork('Retire the story')

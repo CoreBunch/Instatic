@@ -36,6 +36,9 @@ import { attachmentArchivePath, type BundleAttachment } from '@core/data/attachm
  * Additionally: table and row visibility use the same predicates as direct
  * row/attachment reads. The transfer capability never grants access to
  * otherwise unreadable content or private attachments.
+ * The draft site shell needs `site.read`, and media files and folders need
+ * `media.read`; without them the bundle leaves those parts out, as it does
+ * for tables.
  * The bundle holds the rows the caller can read: every row of the table
  * families it can open, or only its own rows when it is held to those.
  */
@@ -47,7 +50,7 @@ import { runPublishFlush } from '../../publish/publishFlush'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DbClient } from '../../db/client'
-import { requireCapability } from '../../auth/authz'
+import { requireCapability, userHasCapability } from '../../auth/authz'
 import { getDraftSite } from '../../repositories/site'
 import { listDataTables } from '../../repositories/data/tables'
 import { listProtectedTables } from '../../repositories/data/tableAccess'
@@ -64,7 +67,7 @@ import {
   mediaArchivePath,
   type SiteBundleArchiveManifest,
 } from '@core/data/bundleArchive'
-import { canReadTable, canReadDataRow, rowVisibilityFor } from '../../auth/dataAccess'
+import { canReadTable, canReadDataRow, rowVisibilityFor, seesOnlyOwnRows } from '../../auth/dataAccess'
 import { createStoredZipStream, estimateStoredZipSize, type StoredZipEntry } from '../../archive/storedZip'
 import { isMainScope, resolveBranchScopeById, type BranchScope } from '../../branches/scope'
 
@@ -142,12 +145,15 @@ export async function handleExportRoute(
   const user = await requireCapability(req, db, 'data.export')
   if (user instanceof Response) return user
 
+  const mayReadSite = userHasCapability(user, 'site.read')
+  const mayReadMedia = userHasCapability(user, 'media.read')
+
   // Summary — total counts of the non-table export categories, so the dialog
   // can label and disable categories independent of the current selection.
   if (isSummary) {
     const [media, mediaFolders, redirects] = await Promise.all([
-      countMediaAssetsForExport(db),
-      listExportableMediaFolders(db),
+      mayReadMedia ? countMediaAssetsForExport(db) : 0,
+      mayReadMedia ? listExportableMediaFolders(db) : [],
       listExportableRedirects(db),
     ])
     return jsonResponse({ media, mediaFolders: mediaFolders.length, redirects: redirects.length })
@@ -193,6 +199,10 @@ export async function handleExportRoute(
     includeMediaFolders = url.searchParams.get('includeMediaFolders') !== '0'
     includeRedirects = url.searchParams.get('includeRedirects') !== '0'
   }
+
+  includeSite &&= mayReadSite
+  includeMedia &&= mayReadMedia
+  includeMediaFolders &&= mayReadMedia
 
   const privateFiles = new PrivateArchiveFiles()
   try {
@@ -254,9 +264,9 @@ export async function handleExportRoute(
       const { publication, bytes: runtimeBytes } = await exportBundlePublication(db, exportScope, rows.map((row) => row.id))
       // A published site snapshot holds every page, component and layout. A
       // row that was once a page keeps its link to one after it is moved to a
-      // custom table, so an exporter who cannot open the system tables gets
-      // the versions without their snapshots.
-      if (!canReadTable(user, { system: true })) {
+      // custom table, so only an exporter who may read all of the site gets
+      // the versions with their snapshots.
+      if (!mayReadSite || !canReadTable(user, { system: true }) || seesOnlyOwnRows(user)) {
         publication.snapshots = []
         for (const row of publication.rows) row.versions = row.versions.map((version) => ({ ...version, siteSnapshotId: null }))
       }

@@ -36,6 +36,8 @@ interface DataInspectorProps {
   onSetRowStatus?: (rowId: string, status: 'draft' | 'unpublished') => Promise<DataRow>
   /** Row-level content editing (RowDetail cell editors). */
   canEdit: boolean
+  /** Whether the user may change the built-in fields of pages, components and layouts. */
+  canRestructure: boolean
   /** Schema editing in Table settings — kind-aware (custom vs system manage). */
   canManageSchema: boolean
   canDelete: boolean
@@ -67,6 +69,7 @@ export function DataInspector({
   onPublishRow,
   onSetRowStatus,
   canEdit,
+  canRestructure,
   canManageSchema,
   canDelete,
   activeDraft,
@@ -138,6 +141,7 @@ export function DataInspector({
             onSetRowStatus={onSetRowStatus}
             resolveRow={resolveRow}
             canEdit={canEdit}
+            canRestructure={canRestructure}
             onDraftStateChange={onDraftStateChange}
           />
         ) : (

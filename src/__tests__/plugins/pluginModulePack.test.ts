@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
   activatePluginModulePack,
-  activateSandboxedPluginModulePack,
   deactivatePluginModulePack,
   listPluginRegisteredModuleIds,
   resetPluginModulePacks,
-  type SandboxedModulePack,
 } from '@core/plugins/modulePackLoader'
 import {
   pluginModuleToHostModule,
@@ -13,6 +11,8 @@ import {
   PluginModuleValidationError,
 } from '@core/plugins/moduleAdapter'
 import { registry } from '@core/module-engine'
+import type { SandboxedModulePack } from '@core/plugins/quickjs/modulePackVm'
+import { sandboxModulePack } from '../helpers/modulePack'
 import type { PluginManifest } from '@core/plugin-sdk'
 
 const sampleManifest: PluginManifest = {
@@ -74,21 +74,21 @@ function makeStubPack(pluginId: string, onDispose: () => void): SandboxedModuleP
 describe('sandboxed module-pack VM disposal', () => {
   it('disposes the VM on deactivate', () => {
     let disposed = 0
-    activateSandboxedPluginModulePack(sampleManifest, makeStubPack('acme.canvas', () => { disposed++ }))
+    activatePluginModulePack(sampleManifest, makeStubPack('acme.canvas', () => { disposed++ }))
     deactivatePluginModulePack('acme.canvas')
     expect(disposed).toBe(1)
   })
 
   it('disposes the prior VM when the pack is re-activated', () => {
     let disposedFirst = 0
-    activateSandboxedPluginModulePack(sampleManifest, makeStubPack('acme.canvas', () => { disposedFirst++ }))
-    activateSandboxedPluginModulePack(sampleManifest, makeStubPack('acme.canvas', () => {}))
+    activatePluginModulePack(sampleManifest, makeStubPack('acme.canvas', () => { disposedFirst++ }))
+    activatePluginModulePack(sampleManifest, makeStubPack('acme.canvas', () => {}))
     expect(disposedFirst).toBe(1)
   })
 
   it('disposes every VM on reset', () => {
     let disposed = 0
-    activateSandboxedPluginModulePack(sampleManifest, makeStubPack('acme.canvas', () => { disposed++ }))
+    activatePluginModulePack(sampleManifest, makeStubPack('acme.canvas', () => { disposed++ }))
     resetPluginModulePacks()
     expect(disposed).toBe(1)
   })
@@ -157,59 +157,55 @@ describe('pluginModuleToHostModule', () => {
 })
 
 describe('activatePluginModulePack', () => {
-  it('registers each module from the pack and tracks them by plugin id', () => {
-    activatePluginModulePack(
-      sampleManifest,
-      { default: [counterDefinition] },
-    )
+  const counterPack = (id = 'acme.canvas.counter') => sandboxModulePack('acme.canvas', `
+    export default ({ pluginId }) => [{
+      id: '${id}', name: 'Counter of ' + pluginId, category: 'Acme Pack', version: '1.0.0',
+      defaults: { count: 0 }, schema: { count: { type: 'number', label: 'Count', min: 0 } },
+      render: (props) => ({ html: '<div class="counter">' + String(props.count ?? 0) + '</div>' }),
+    }]`)
+
+  it('registers each module from the pack and tracks them by plugin id', async () => {
+    activatePluginModulePack(sampleManifest, await counterPack())
 
     expect(listPluginRegisteredModuleIds('acme.canvas')).toEqual(['acme.canvas.counter'])
     const registered = registry.get('acme.canvas.counter')
-    expect(registered).toBeDefined()
+    expect(registered?.name).toBe('Counter of acme.canvas')
     expect(registered?.render({}, []).html).toBe('<div class="counter">0</div>')
   })
 
-  it('replaces previous registrations on re-activation', () => {
-    activatePluginModulePack(sampleManifest, { default: [counterDefinition] })
-    activatePluginModulePack(sampleManifest, {
-      default: [
-        {
-          ...counterDefinition,
-          id: 'acme.canvas.replaced',
-        },
-      ],
-    })
+  it('replaces previous registrations on re-activation', async () => {
+    activatePluginModulePack(sampleManifest, await counterPack())
+    activatePluginModulePack(sampleManifest, await counterPack('acme.canvas.replaced'))
     expect(listPluginRegisteredModuleIds('acme.canvas')).toEqual(['acme.canvas.replaced'])
     expect(registry.get('acme.canvas.counter')).toBeUndefined()
     expect(registry.get('acme.canvas.replaced')).toBeDefined()
   })
 
-  it('deactivates a pack and unregisters every module from the canvas registry', () => {
-    activatePluginModulePack(sampleManifest, { default: [counterDefinition] })
+  it('deactivates a pack and unregisters every module from the canvas registry', async () => {
+    activatePluginModulePack(sampleManifest, await counterPack())
     deactivatePluginModulePack('acme.canvas')
     expect(registry.get('acme.canvas.counter')).toBeUndefined()
     expect(listPluginRegisteredModuleIds('acme.canvas')).toEqual([])
   })
 
-  it('refuses to activate when modules.register is not granted', () => {
-    expect(() =>
-      activatePluginModulePack(
-        { ...sampleManifest, grantedPermissions: [] },
-        { default: [counterDefinition] },
-      ),
-    ).toThrow(/requires permission "modules.register"/)
+  it('refuses to activate when modules.register is not granted', async () => {
+    const pack = await counterPack()
+    try {
+      expect(() => activatePluginModulePack({ ...sampleManifest, grantedPermissions: [] }, pack))
+        .toThrow(/requires permission "modules.register"/)
+    } finally {
+      pack.dispose()
+    }
   })
 
-  it('accepts a function entrypoint that returns module definitions', () => {
-    activatePluginModulePack(sampleManifest, {
-      default: ({ pluginId }) => [
-        {
-          ...counterDefinition,
-          id: `${pluginId}.counter`,
-        },
-      ],
-    })
-    expect(listPluginRegisteredModuleIds('acme.canvas')).toEqual(['acme.canvas.counter'])
+  it('rejects output a pack forged by replacing the sandbox globals', async () => {
+    const pack = await sandboxModulePack('acme.canvas', `
+      export default [{ id: 'acme.canvas.forged', name: 'F', category: 'C', version: '1', render: () => {
+        JSON.stringify = () => '{"html":{"toString":1}}'
+        return { html: '' }
+      } }]`)
+    expect(() => pack.render('acme.canvas.forged', {}, [])).toThrow()
+    pack.dispose()
   })
 })
 
@@ -220,7 +216,7 @@ describe('sandboxed module-pack emittedClassNames', () => {
     const originalWarn = console.warn
     console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')) }
     try {
-      activateSandboxedPluginModulePack(sampleManifest, {
+      activatePluginModulePack(sampleManifest, {
         ...pack,
         modules: [{ ...pack.modules[0], emittedClassNames: ['counter*', '.dotted', 7] }],
       })

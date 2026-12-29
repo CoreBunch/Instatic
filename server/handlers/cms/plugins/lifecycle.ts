@@ -25,7 +25,7 @@ import {
   unloadPlugin,
 } from '../../../plugins/runtime'
 import {
-  activateSandboxedPluginModulePack,
+  activatePluginModulePack,
   deactivatePluginModulePack,
 } from '@core/plugins/modulePackLoader'
 import { syncPluginMailTemplates } from '../../../mail/pluginTemplates'
@@ -91,7 +91,7 @@ async function runHook(
     ) {
       try {
         const pack = await loadPluginModulePack(manifest, options.uploadsDir)
-        if (pack) activateSandboxedPluginModulePack(manifest, pack)
+        if (pack) activatePluginModulePack(manifest, pack)
       } catch (err) {
         console.error(`[plugin:${plugin.id}] module pack activate failed`, err)
       }

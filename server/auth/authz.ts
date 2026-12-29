@@ -79,6 +79,11 @@ export function userHasCapability(
   return roleHasCapability(user.capabilities, capability)
 }
 
+/** Both publishing rights: for an operation that can change any page or entry the public sees. */
+export function mayPublishEverything(user: { capabilities: readonly CoreCapability[] }): boolean {
+  return userHasCapability(user, 'pages.publish') && userHasCapability(user, 'content.publish.any')
+}
+
 export function userHasAnyCapability(
   user: { capabilities: readonly CoreCapability[] },
   capabilities: readonly CoreCapability[],

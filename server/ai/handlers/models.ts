@@ -67,7 +67,7 @@ async function handleModels(
       return jsonResponse({ error: 'Credential not found' }, { status: 404 })
     }
     try {
-      resolved = await resolveCredentialForDriver(record)
+      resolved = await resolveCredentialForDriver(db, record)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Credential resolution failed.'
       return jsonResponse({ error: message }, { status: 409 })
@@ -82,6 +82,7 @@ async function handleModels(
           : ('apiKey' as const),
       apiKey: null,
       baseUrl: null,
+      internalAddressAllowed: false,
     }
   }
 

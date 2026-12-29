@@ -62,3 +62,22 @@ test('release waits for both packaged Linux binaries to pass on their native run
     },
   })
 })
+
+test('the jobs that build, check and sign the server downloads run only pinned code', async () => {
+  const workflow = Bun.YAML.parse(await Bun.file('.github/workflows/release.yml').text()) as {
+    jobs: Record<string, { steps: { uses?: string; with?: Record<string, unknown> }[] }>
+  }
+  const pinned = /@[0-9a-f]{40}$/
+  for (const job of ['build-server-artifacts', 'smoke-server-artifacts', 'sign-server-artifacts']) {
+    const actions = workflow.jobs[job].steps.flatMap((step) => step.uses ?? [])
+    expect({ job, movable: actions.filter((uses) => !pinned.test(uses)) }).toEqual({ job, movable: [] })
+  }
+  const bunSetups = Object.values(workflow.jobs).flatMap((job) => job.steps).filter((step) => step.uses?.includes('/setup-bun@'))
+  expect(bunSetups.length).toBeGreaterThan(0)
+  for (const step of bunSetups) {
+    expect(step.uses).toMatch(pinned)
+    expect(step.with?.['bun-version-file']).toBe('package.json')
+  }
+  // setup-bun reads the exact version from here; a range would float.
+  expect((await Bun.file('package.json').json()).packageManager).toMatch(/^bun@\d+\.\d+\.\d+$/)
+})

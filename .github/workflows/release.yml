@@ -9,6 +9,10 @@ permissions:
   contents: write
   packages: write
 
+# A tag of someone else's action can be moved to other code at any time. The
+# jobs that build, smoke test and sign the server downloads therefore pin every
+# action to a commit, and every job here pins setup-bun. Bun itself comes from
+# `packageManager` in package.json. Gated by serverArtifactTargets.test.ts.
 jobs:
   verify:
     name: Verify
@@ -18,7 +22,9 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -196,7 +202,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
 
       - uses: actions/download-artifact@v8
@@ -248,10 +256,13 @@ jobs:
     needs: verify
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
 
       - name: Install dependencies (all platforms' native packages)
         run: bun install --frozen-lockfile --os='*' --cpu='*'
@@ -266,7 +277,7 @@ jobs:
         run: bun scripts/build-cli-artifacts.ts "${GITHUB_REF_NAME#v}"
 
       - name: Stage server downloads for native verification
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-downloads
           path: .tmp/server-artifacts/
@@ -286,10 +297,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
       - run: bun install --frozen-lockfile
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-downloads
           path: .tmp/server-artifacts/
@@ -307,11 +321,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-      - uses: actions/download-artifact@v8
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-downloads
           path: .tmp/server-artifacts/
@@ -319,7 +336,7 @@ jobs:
         env:
           SERVER_RELEASE_ED25519_PEM: ${{ secrets.SERVER_RELEASE_ED25519_PEM }}
         run: bun scripts/sign-server-artifacts.ts "${GITHUB_REF_NAME#v}"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-server-downloads
           path: .tmp/server-artifacts/
@@ -338,7 +355,9 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -368,7 +387,9 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

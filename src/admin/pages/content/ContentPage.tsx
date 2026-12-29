@@ -52,7 +52,7 @@ import {
   canEditAnyContent,
   canEditContentEntry,
   canManageContentCollections,
-  canMoveDataRow,
+  canMoveContentEntry,
   canPublishContentEntry,
   canUseAiChat,
 } from '@admin/access'
@@ -152,8 +152,7 @@ export function ContentPage() {
     ? publicContentPath(workspace.selectedCollection.routeBase, draft.slug)
     : ''
   const canEditSelectedEntry = canEditContentEntry(permissionUser, workspace.selectedEntry)
-  const canMoveRows = canMoveDataRow(permissionUser)
-  const canMoveSelectedEntry = canEditSelectedEntry && canMoveRows
+  const canMoveSelectedEntry = canMoveContentEntry(permissionUser, workspace.selectedEntry)
   const canPublishSelectedEntry = canPublishContentEntry(permissionUser, workspace.selectedEntry)
 
   // Mirror the selected entry's public URL into adminUi so the global
@@ -358,7 +357,7 @@ export function ContentPage() {
   function handleMoveEntryToCollection(entry: DataRow, tableId: string) {
     if (entry.tableId === tableId) return Promise.resolve()
     return withEntryOp(() => workspace.moveEntryToCollection(entry, tableId), {
-      permitted: canMoveRows && canEditContentEntry(permissionUser, entry),
+      permitted: canMoveContentEntry(permissionUser, entry),
       permMsg: 'Your role cannot move this entry',
       fallback: 'Could not move entry',
       rethrow: true,
@@ -509,7 +508,7 @@ export function ContentPage() {
                 canCreateEntry={canCreateEntries}
                 canManageCollections={canManageCollections}
                 canEditEntry={(entry) => canEditContentEntry(permissionUser, entry)}
-                canMoveEntry={(entry) => canMoveRows && canEditContentEntry(permissionUser, entry)}
+                canMoveEntry={(entry) => canMoveContentEntry(permissionUser, entry)}
                 canPublishEntry={(entry) => canPublishContentEntry(permissionUser, entry)}
                 getFeaturedMediaAssetForEntry={mediaPicker.getFeaturedMediaAssetForEntry}
                 onSelectCollection={workspace.selectCollection}

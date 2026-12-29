@@ -12,15 +12,15 @@ import { SQL } from 'bun'
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createDbClient } from '../../../server/db'
 import { pgMigrations } from '../../../server/db/migrations-pg'
 import { sqliteMigrations } from '../../../server/db/migrations-sqlite'
 import { runMigrations } from '../../../server/db/runMigrations'
-import { emptyTarget } from '../../../server/manager/firstCopy'
+import { appliedCopy, emptyTarget } from '../../../server/manager/firstCopy'
 import { exportPostgresToSqlite, importSqliteIntoPostgres } from '../../../server/manager/postgresBridge'
-import { applyPendingRestore, writePendingRestore } from '../../../server/manager/pending'
-import { postgresPreRestorePath, restoreStagingPath } from '../../../server/manager/paths'
+import { applyPendingRestore, writePendingRestore, type PendingRestore } from '../../../server/manager/pending'
+import { postgresPreRestorePath, restoreStagingPath, stagedDatabasePath } from '../../../server/manager/paths'
 
 const POSTGRES_URL = process.env.INSTATIC_TEST_POSTGRES_URL
 
@@ -276,22 +276,111 @@ describe.skipIf(!POSTGRES_URL)('Manager API: SQLite and Postgres', () => {
       db.close()
       return name
     }
-    const stage = async (marker: { undoCopyTaken?: boolean }) => {
+    const createdAt = new Date().toISOString()
+    const mark = () => writePendingRestore(managerDir, { kind: 'snapshot', createdAt, databaseApplied: false })
+    const boot = () => applyPendingRestore({ managerDir, databaseUrl: url, uploadsDir })
+
+    await copyFile(incoming, restoreStagingPath(managerDir))
+    await mark()
+    expect(await boot()).toEqual({ status: 'applied', kind: 'snapshot' })
+    const sql = new SQL(url)
+    try {
+      expect((await sql.unsafe<{ name: string }[]>('select name from site'))[0]?.name).toBe('Restored')
+      expect(siteName(postgresPreRestorePath(managerDir))).toBe('Bridge')
+
+      // The import committed but the marker never recorded it. The next boot
+      // finishes the restore without importing over what was written since,
+      // and must not replace the undo copy with restored data.
+      await sql.unsafe("update site set name = 'Edited since'")
       await copyFile(incoming, restoreStagingPath(managerDir))
-      await writePendingRestore(managerDir, { kind: 'snapshot', createdAt: new Date().toISOString(), databaseApplied: false, ...marker })
+      await mark()
+      expect((await boot()).status).toBe('applied')
+      expect((await sql.unsafe<{ name: string }[]>('select name from site'))[0]?.name).toBe('Edited since')
+      expect(siteName(postgresPreRestorePath(managerDir))).toBe('Bridge')
+    } finally {
+      await sql.close()
+    }
+  }, 30000)
+
+  // Every case copies the whole database several times.
+  describe('after an import that failed', () => {
+    const firstCopy = { operation: 'ab'.repeat(16), id: `tr_${'cd'.repeat(12)}` }
+
+    /** Stage `marker` with a database Postgres refuses, and boot once. */
+    async function failOnce(name: string, marker: Pick<PendingRestore, 'kind' | 'firstCopy' | 'keep'>) {
+      const managerDir = join(root, `${name}-manager`)
+      const uploadsDir = join(root, `${name}-uploads`)
+      const staged = marker.kind === 'transfer' ? stagedDatabasePath(managerDir) : restoreStagingPath(managerDir)
+      await mkdir(dirname(staged), { recursive: true })
+      await mkdir(uploadsDir, { recursive: true })
+      const bad = await seededSqlite(`${name}-bad.db`)
+      const raw = new Database(bad)
+      raw.exec('PRAGMA foreign_keys = OFF')
+      raw.exec("insert into media_folders (id, name, slug, parent_id) values ('orphan', 'Orphan', 'orphan', 'nowhere')")
+      raw.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+      raw.close()
+      await copyFile(bad, staged)
+      const pending: PendingRestore = { createdAt: new Date().toISOString(), databaseApplied: false, ...marker }
+      await writePendingRestore(managerDir, pending)
+      const boot = () => applyPendingRestore({ managerDir, databaseUrl: url, uploadsDir })
+      expect((await boot()).status).toBe('failed')
+      // Whatever stopped the import is gone by the next boot.
+      await copyFile(await seededSqlite(`${name}-good.db`), staged)
+      return { managerDir, pending, boot }
     }
 
-    await stage({})
-    expect(await applyPendingRestore({ managerDir, databaseUrl: url, uploadsDir })).toEqual({ status: 'applied', kind: 'snapshot' })
-    const sql = new SQL(url)
-    expect((await sql.unsafe<{ name: string }[]>('select name from site'))[0]?.name).toBe('Restored')
-    await sql.close()
-    expect(siteName(postgresPreRestorePath(managerDir))).toBe('Bridge')
+    async function onPostgres<T>(run: (sql: SQL) => Promise<T>): Promise<T> {
+      const sql = new SQL(url)
+      try {
+        return await run(sql)
+      } finally {
+        await sql.close()
+      }
+    }
+    const siteNames = () => onPostgres(async (sql) => (await sql.unsafe<{ name: string }[]>('select name from site')).map((row) => row.name))
 
-    // Killed after the import, before the marker recorded it: the next boot
-    // imports again and must not replace the undo copy with restored data.
-    await stage({ undoCopyTaken: true })
-    expect((await applyPendingRestore({ managerDir, databaseUrl: url, uploadsDir })).status).toBe('applied')
-    expect(siteName(postgresPreRestorePath(managerDir))).toBe('Bridge')
+    async function emptyPostgres(): Promise<void> {
+      await wipePostgres(url)
+      const { db } = createDbClient(url)
+      await runMigrations(db, pgMigrations)
+      await db.close()
+    }
+
+    it('a first copy does not replace a site that was filled in the meantime', async () => {
+      await emptyPostgres()
+      const { managerDir, boot } = await failOnce('filled', { kind: 'transfer', keep: [], firstCopy })
+      await onPostgres((sql) => sql.unsafe("insert into site (id, name) values ('default', 'Filled since')"))
+
+      expect(await boot()).toEqual({ status: 'failed', reason: 'First-copy destination is no longer empty.' })
+      expect(await siteNames()).toEqual(['Filled since'])
+      expect(await appliedCopy(managerDir)).toBeNull()
+    }, 30000)
+
+    it('a first copy still goes through while the destination is empty, and finishes when only the marker was lost', async () => {
+      await emptyPostgres()
+      const { managerDir, pending, boot } = await failOnce('retried', { kind: 'transfer', keep: [], firstCopy })
+      expect((await boot()).status).toBe('applied')
+      expect(await siteNames()).toEqual(['Bridge'])
+
+      // Killed between the commit and the marker update: the destination is
+      // no longer empty because this very copy filled it.
+      await rm(join(managerDir, 'first-copy.json'))
+      await writePendingRestore(managerDir, pending)
+      expect((await boot()).status).toBe('applied')
+      expect(await appliedCopy(managerDir)).toEqual(firstCopy)
+    }, 30000)
+
+    it('a restore keeps an undo copy of the data it really replaces', async () => {
+      await wipePostgres(url)
+      await importSqliteIntoPostgres(url, await seededSqlite('undo-before.db'))
+      const { managerDir, boot } = await failOnce('undo', { kind: 'snapshot' })
+      await onPostgres((sql) => sql.unsafe("update site set name = 'Edited since'"))
+
+      expect((await boot()).status).toBe('applied')
+      expect(await siteNames()).toEqual(['Bridge'])
+      const undo = new Database(postgresPreRestorePath(managerDir), { readonly: true })
+      expect(undo.query('select name from site').all()).toEqual([{ name: 'Edited since' }])
+      undo.close()
+    }, 30000)
   })
 })

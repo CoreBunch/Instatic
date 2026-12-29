@@ -53,7 +53,7 @@ Instatic is a self-hosted CMS with a built-in visual editor. One Bun process ser
 
 The same process serves visitors, admins, the API, the streaming agent endpoint, and uploads. Two kinds of work that would otherwise block the main thread are pushed into `Bun.Worker`s:
 
-- **Plugin server entrypoints** run inside a per-plugin `Bun.Worker` that hosts a QuickJS-WASM sandbox. The host process never imports plugin server code. A crash in one plugin worker only affects that plugin; the host respawns it with a crash budget (`server/plugins/host/crashRecovery.ts`). Canvas module packs are evaluated through `server/plugins/modulePackVm.ts` on the server and as ESM in the browser editor.
+- **Plugin server entrypoints** run inside a per-plugin `Bun.Worker` that hosts a QuickJS-WASM sandbox. The host process never imports plugin server code. A crash in one plugin worker only affects that plugin; the host respawns it with a crash budget (`server/plugins/host/crashRecovery.ts`). Canvas module packs are evaluated in a QuickJS-WASM VM through `src/core/plugins/quickjs/modulePackVm.ts`, on the server and in the browser editor alike.
 - **Image-variant generation** (`sharp` resize + WebP encode + BlurHash) runs in a small pool of `Bun.Worker`s. A 4 MP JPEG is ~200–500 ms of CPU per upload; offloading it keeps visitor requests and the admin API responsive when an admin (or a future first-party feature) uploads images in bulk.
 
 There is no message queue, no managed service surface. Scaling out is a horizontal-Postgres play: both schedulers (plugin tick + scheduled-publish tick) share a leader-election primitive at `server/db/advisoryLock.ts` (`withSchedulerLeaderLock`) that wraps `pg_try_advisory_lock` so multiple instances behind a load balancer don't double-fire scheduled work. SQLite mode is single-instance by definition; there is no lock there and the tick always runs.
@@ -282,7 +282,7 @@ Key properties:
 Plugins are zip packages containing a `plugin.json` manifest and bundled entrypoints. The CLI usually authors that zip from `instatic-plugin.config.ts`. Sandboxed plugin code runs through a per-plugin Bun worker that hosts **QuickJS-WASM**:
 
 - Server entrypoints load through `server/plugins/pluginWorker.ts`, `server/plugins/host/workerPool.ts`, and `server/plugins/quickjs/vm.ts`
-- Canvas module packs load as ESM in the browser editor and through `server/plugins/modulePackVm.ts` on the server
+- Canvas module packs run in a QuickJS-WASM VM through `src/core/plugins/quickjs/modulePackVm.ts`, on the server and in the browser editor alike
 - Editor entrypoints and app-kind admin pages run unsandboxed in the admin window and require `editor.code`
 - Author-facing API lives in `src/core/plugin-sdk/`
 - Host-side runtime (install, activate, deactivate, uninstall) lives in `src/core/plugins/`

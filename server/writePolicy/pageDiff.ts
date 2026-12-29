@@ -188,9 +188,13 @@ function diffNodeProps(
   const propKeys = new Set([...Object.keys(previous.props), ...Object.keys(next.props)])
   for (const propKey of propKeys) {
     if (deepEqual(previous.props[propKey], next.props[propKey])) continue
-    const kind = propChangeKind(previous.moduleId, propKey)
-    requireChange(capabilities, kind, `${nodePath}.props.${propKey}`, 'prop changed')
+    requireChange(capabilities, propChangeKind(previous.moduleId, propKey), `${nodePath}.props.${propKey}`, 'prop changed')
   }
+}
+
+/** The capability a write to this prop needs, for callers that check before there is a diff. */
+export function propChangeCapability(moduleId: string, propKey: string): CoreCapability {
+  return CAP_FOR_KIND[propChangeKind(moduleId, propKey)]
 }
 
 function propChangeKind(moduleId: string, propKey: string): PageChangeKind {

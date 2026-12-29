@@ -4,7 +4,6 @@ import { createDataRow } from '../../repositories/data'
 import { authorizeMcpContentTool } from './contentAuthorization'
 import { contentWriteTools } from '../tools/content/writeTools'
 import { MAIN_SCOPE } from '../../branches/scope'
-import { MAIN_SCOPE } from '../../branches/scope'
 
 describe('MCP content row authorization', () => {
   let harness: CapabilityTestHarness
@@ -29,6 +28,23 @@ describe('MCP content row authorization', () => {
 
   afterEach(async () => {
     await harness.cleanup()
+  })
+
+  it('holds pages to the site capabilities on top of the content ones', async () => {
+    await createDataRow(harness.db, MAIN_SCOPE, { id: 'page-1', tableId: 'pages', cells: { title: 'Page' }, slug: 'page' }, ownerId)
+    const content = ['content.create', 'content.edit.any', 'content.publish.any', 'data.system.tables.read'] as const
+    const run = (tool: string, input: unknown, extra: readonly ('site.structure.edit' | 'pages.publish')[] = []) =>
+      authorizeMcpContentTool(harness.db, ownerId, [...content, ...extra], tool, input, MAIN_SCOPE)
+    const cases = [
+      ['content_create_document', { tableId: 'pages' }, 'site.structure.edit'],
+      ['content_delete_document', { documentId: 'page-1' }, 'site.structure.edit'],
+      ['content_set_document_fields', { documentId: 'page-1', fields: { title: 'X' } }, 'site.structure.edit'],
+      ['content_set_document_status', { documentId: 'page-1', status: 'published' }, 'pages.publish'],
+    ] as const
+    for (const [tool, input, needed] of cases) {
+      await expect(run(tool, input)).rejects.toThrow('not permitted')
+      await run(tool, input, [needed])
+    }
   })
 
   it('does not let an own-only connector borrow its owner browser\'s any-row authority', async () => {
@@ -111,6 +127,25 @@ describe('MCP content row authorization', () => {
       MAIN_SCOPE,
     )).resolves.toBeUndefined()
   })
+
+  it('needs the edit right to take an entry down, and the publish right to put it live', async () => {
+    const row = await createDataRow(harness.db, MAIN_SCOPE, {
+      id: 'live-document', tableId: 'posts', cells: { title: 'Live' }, slug: 'live-document',
+    }, foreignUserId)
+    const run = (status: string, capability: 'content.publish.any' | 'content.edit.any') => authorizeMcpContentTool(
+      harness.db, ownerId, [capability, 'data.system.tables.read'],
+      'content_set_document_status', { documentId: row.id, status }, MAIN_SCOPE,
+    )
+    for (const status of ['draft', 'unpublished']) {
+      await expect(run(status, 'content.publish.any')).rejects.toThrow('not permitted')
+      await run(status, 'content.edit.any')
+    }
+    for (const status of ['published', 'scheduled']) {
+      await expect(run(status, 'content.edit.any')).rejects.toThrow('not permitted')
+      await run(status, 'content.publish.any')
+    }
+  })
+
   it('applies the table-family check to every relayed content tool', async () => {
     const post = await createDataRow(harness.db, MAIN_SCOPE, {
       id: 'system-post',

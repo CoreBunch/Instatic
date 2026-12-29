@@ -17,7 +17,7 @@ import {
   encodeBodyBytes,
 } from '../protocol/bodyEncoding'
 import { withoutSessionCookies } from '../../sessionCookies'
-import { BUN_SOCKET_IP_HEADER } from '../../auth/security'
+import { BUN_SOCKET_IP_HEADER, PRIVATE_SITE_HEADER } from '../../auth/security'
 import { namesMemberAppToken } from '../../members/apps/protocol'
 import type {
   SerializedRequest,
@@ -109,6 +109,7 @@ export async function serializeRouteRequest(
   // Addresses travel only as `ctx.ip` (see CLIENT_ADDRESS_HEADERS): a raw
   // header here would bypass both the proxy trust and `visitors.ip`.
   for (const name of CLIENT_ADDRESS_HEADERS) delete headers[name]
+  delete headers[PRIVATE_SITE_HEADER]
 
   const bodyBytes = request.method !== 'GET'
     ? new Uint8Array(await request.arrayBuffer())

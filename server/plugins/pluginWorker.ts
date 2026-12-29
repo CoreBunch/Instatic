@@ -50,8 +50,8 @@ import type {
   WorkerToMainMessage,
 } from './protocol/messages'
 import { createPluginVm, type PluginVm } from './quickjs/vm'
-import { PluginCallBudgetError, vmStackOf } from './quickjs/eval'
-import { wrapEsmAsGlobal } from './quickjs/esmShim'
+import { PluginCallBudgetError, vmStackOf } from '@core/plugins/quickjs/eval'
+import { wrapEsmAsGlobal } from '@core/plugins/quickjs/esmShim'
 
 // ---------------------------------------------------------------------------
 // Per-plugin in-worker registry — just the VM handle.

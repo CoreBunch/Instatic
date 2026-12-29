@@ -1,6 +1,6 @@
 /**
  * Locks the behavior of the ONE ESM→global shim shared by both QuickJS
- * sandboxes (`server/plugins/quickjs/esmShim.ts`).
+ * sandboxes (`src/core/plugins/quickjs/esmShim.ts`).
  *
  * Before unification the full-plugin worker and the module-pack VM each kept a
  * private copy that DIVERGED: the worker handled `export function/const/let`
@@ -15,7 +15,7 @@
  * global) and inspects what the shim attached.
  */
 import { describe, expect, it } from 'bun:test'
-import { wrapEsmAsGlobal } from '../../../server/plugins/quickjs/esmShim'
+import { wrapEsmAsGlobal } from '@core/plugins/quickjs/esmShim'
 
 type Sandbox = Record<string, unknown>
 

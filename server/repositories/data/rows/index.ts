@@ -20,7 +20,7 @@ export {
   listDataRows,
   listDataRowIdSlugs,
   listDataRowSeqs,
-  listDataRowTableFamilies,
+  listStoredRowPlaces,
   listChangedDataRowRefsSince,
   getDataRow,
   getDataRowMany,

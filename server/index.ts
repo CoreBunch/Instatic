@@ -7,7 +7,7 @@ import { runMigrations } from './db/runMigrations'
 import { syncSystemRoles } from './repositories/roles'
 import { readServerConfig } from './config'
 import { configureNpmRegistryUrl } from './registry/config'
-import { DEV_ORIGIN_ALLOWLIST, configurePublicOrigins, configureTrustedProxyCidrs, stampSocketIp, stampUnixSocketIp } from './auth/security'
+import { DEV_ORIGIN_ALLOWLIST, configurePublicOrigins, configureTrustedProxyCidrs, stampPrivateSite, stampSocketIp, stampUnixSocketIp } from './auth/security'
 import { applySecurityHeaders } from './securityHeaders'
 import { startConversationPurgeTick } from './ai/boot'
 import { unsupportedBunWarning } from './bunVersion'
@@ -172,6 +172,7 @@ async function respond(req: Request, server: Bun.Server<unknown>, privateSite: b
   // TCP attribution always starts with the actual peer.
   if (config.socket) stampUnixSocketIp(req, !privateSite && config.trustUnixProxy)
   else stampSocketIp(req, server.requestIP(req)?.address ?? null)
+  if (privateSite) stampPrivateSite(req)
 
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {

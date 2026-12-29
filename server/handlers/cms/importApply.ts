@@ -76,6 +76,17 @@ export interface ApplySiteBundleInput {
    * import overwrites keeps its stored access rule and `seo` cell.
    */
   mayChangePageStructure: boolean
+  /**
+   * The importer may change what the public sees. The routes check before the
+   * upload is read; a row can go live while it is, so an overwrite checks
+   * again against the rows it is about to replace.
+   */
+  mayPublish?: boolean
+}
+
+/** Whether overwriting a live row takes it offline or moves it to another table. */
+export function changesLiveRow(row: Pick<DataRow, 'status' | 'tableId'>, liveTableId: string): boolean {
+  return row.status !== 'published' || row.tableId !== liveTableId
 }
 
 export interface AppliedSiteBundle {
@@ -591,11 +602,15 @@ async function applySiteBundleLocked(
 
         // Rows: upsert all; track inserted vs replaced via the pre-fetched set
         for (const row of bundle.rows) {
-          const landing = landingPublication(scope, row, restoredLive, existingRows.get(row.id))
+          const existing = existingRows.get(row.id)
+          if (isMainScope(scope) && !input.mayPublish && existing?.status === 'published' && changesLiveRow(row, existing.tableId)) {
+            throw new BundlePublicationError('A row in this import was published in the meantime. Changing where or whether it is served requires page and content publishing permissions')
+          }
+          const landing = landingPublication(scope, row, restoredLive, existing)
           await upsertDataRow(tx, scope, rowImportInput(row, guardedCells(row), landing.publication))
           importedRowIds.add(row.id)
           if (landing.importedAsDraft) rowsImportedAsDraft++
-          const previousTableId = existingRows.get(row.id)?.tableId
+          const previousTableId = existing?.tableId
           if (previousTableId === undefined) {
             createdCollabRows.get(row.tableId)?.add(row.id)
           } else if (previousTableId !== row.tableId) {

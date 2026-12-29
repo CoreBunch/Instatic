@@ -1,4 +1,5 @@
 import type { DataRow, DataTable } from '@core/data/schemas'
+import { holdsSiteDocuments } from '@core/data/systemTableGuard'
 import type { CmsCurrentUser } from '@core/persistence'
 import type { CoreCapability } from '@core/capabilities'
 import type { AdminWorkspace } from './workspace'
@@ -126,6 +127,19 @@ export function canEditContentEntry(user: CmsCurrentUser | null, row: DataRow | 
   return canEditAnyContent(user) || (ownsDataRow(user, row) && hasCapability(user, 'content.edit.own'))
 }
 
+/**
+ * Pages, components and layouts are rows, but changing one is a site edit:
+ * the server also asks for `site.structure.edit` to change, move or delete
+ * it, and `pages.publish` to change whether it is public.
+ */
+export function canRestructureRowsOf(user: CmsCurrentUser | null, table: Pick<DataTable, 'system' | 'kind'>): boolean {
+  return !holdsSiteDocuments(table) || hasCapability(user, 'site.structure.edit')
+}
+
+export function canPublishRowsOf(user: CmsCurrentUser | null, table: Pick<DataTable, 'system' | 'kind'>): boolean {
+  return !holdsSiteDocuments(table) || hasCapability(user, 'pages.publish')
+}
+
 export function canPublishContentEntry(user: CmsCurrentUser | null, row: DataRow | null): boolean {
   return hasCapability(user, 'content.publish.any') ||
     (ownsDataRow(user, row) && hasCapability(user, 'content.publish.own'))
@@ -170,9 +184,13 @@ export function canManageTable(user: CmsCurrentUser | null, table: Pick<DataTabl
   return hasCapability(user, table.system ? 'data.system.tables.manage' : 'data.custom.tables.manage')
 }
 
-/** Caller can move a row from one table to another (`PATCH /rows/:id/table`). */
-export function canMoveDataRow(user: CmsCurrentUser | null): boolean {
-  return hasCapability(user, 'data.rows.move')
+/**
+ * Caller can move an entry to another table (`PATCH /rows/:id/table`). A
+ * public one is published where it lands, so it takes publishing rights too.
+ */
+export function canMoveContentEntry(user: CmsCurrentUser | null, row: DataRow | null): boolean {
+  const isPublic = row?.status === 'published' || row?.status === 'scheduled'
+  return hasCapability(user, 'data.rows.move') && canEditContentEntry(user, row) && (!isPublic || canPublishContentEntry(user, row))
 }
 
 /** Caller can export a SiteBundle and read the import preview. */
@@ -335,4 +353,13 @@ export function workspacePath(workspace: AdminWorkspace): string {
     case 'account':
       return '/admin/account'
   }
+}
+
+/**
+ * Whoever decides where the site's mail goes receives every reset link, so
+ * the server lets only the owner change it. `null` (no session, tests) is
+ * unrestricted, as elsewhere in this file.
+ */
+export function canChangeMailDelivery(user: CmsCurrentUser | null): boolean {
+  return user === null || user.role.slug === 'owner'
 }

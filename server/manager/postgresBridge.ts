@@ -41,6 +41,15 @@ const IMPORT_LOCK_TIMEOUT = '30s'
 
 const MIGRATIONS_TABLE = 'schema_migrations'
 
+/**
+ * An import names itself in the comment on the migrations table: written in
+ * the import's own transaction, gone when the next import rebuilds the table,
+ * and no change to the schema both engines share.
+ */
+const IMPORT_COMMENT_PREFIX = 'instatic-import:'
+/** The id goes into DDL, which takes no parameters. */
+const IMPORT_ID_SHAPE = /^[a-f0-9]{64}$/
+
 interface PgColumn {
   name: string
   /** `format_type` output, e.g. `jsonb`, `timestamp with time zone`. */
@@ -184,12 +193,16 @@ function migrationsUpTo(all: Migration[], appliedIds: string[]): Migration[] {
  * SQLite file. Runs in ONE transaction, schema changes included, so a
  * failure leaves the database exactly as it was.
  *
+ * `importId` is committed with the data, so {@link lastImportId} can tell
+ * afterwards whether this import took effect, however the process ended.
+ *
  * Only tables this server owns are dropped, emptied or altered: a database
  * shared with another application keeps that application's tables, rows and
  * constraints, and an import that would break something depending on ours
  * fails instead.
  */
-export async function importSqliteIntoPostgres(databaseUrl: string, sqliteFile: string): Promise<void> {
+export async function importSqliteIntoPostgres(databaseUrl: string, sqliteFile: string, importId?: string): Promise<void> {
+  if (importId !== undefined && !IMPORT_ID_SHAPE.test(importId)) throw new Error('[manager] invalid import id')
   // Integers are read as bigint so a 64-bit value crosses without rounding.
   // Not opened read-only: a file whose header says WAL (a plain copy of a
   // live database) cannot be read by a connection that may not create the
@@ -308,9 +321,29 @@ export async function importSqliteIntoPostgres(databaseUrl: string, sqliteFile: 
         const mode = !key.deferrable ? 'not deferrable' : key.deferred ? 'deferrable initially deferred' : 'deferrable initially immediate'
         await tx.unsafe(`alter table ${quoteIdent(key.table)} alter constraint ${quoteIdent(key.name)} ${mode}`)
       }
+      if (importId !== undefined) {
+        await tx.unsafe(`comment on table ${MIGRATIONS_TABLE} is '${IMPORT_COMMENT_PREFIX}${importId}'`)
+      }
     })
   } finally {
     source.close()
+    await sql.close()
+  }
+}
+
+/** The `importId` of the import that built this database, or null. */
+export async function lastImportId(databaseUrl: string): Promise<string | null> {
+  const sql = new SQL(databaseUrl)
+  try {
+    const rows = await sql.unsafe<{ comment: string | null }[]>(`
+      select obj_description(c.oid, 'pg_class') as "comment"
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = current_schema() and c.relkind = 'r' and c.relname = '${MIGRATIONS_TABLE}'
+    `)
+    const comment = rows[0]?.comment
+    return comment?.startsWith(IMPORT_COMMENT_PREFIX) ? comment.slice(IMPORT_COMMENT_PREFIX.length) : null
+  } finally {
     await sql.close()
   }
 }

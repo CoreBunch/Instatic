@@ -144,7 +144,7 @@ export const CAPABILITY_META: Record<CoreCapability, CapabilityMeta> = {
   },
   'mail.manage': {
     label: 'Manage email',
-    description: 'Open the Email workspace: add connectors, choose the sender, edit email templates, and read the delivery activity.',
+    description: 'Open the Email workspace: edit email templates, send tests, and read the delivery activity. Connectors, the sender, and the password reset and invitation emails stay with the owner.',
   },
   'members.read': {
     label: 'View members',

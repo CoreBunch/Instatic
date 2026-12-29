@@ -124,7 +124,7 @@ check.
 transfer) that has not been applied yet and removes what was staged for it.
 Live data is not touched. `404 no-pending-restore` when nothing is staged.
 
-`revokeSessions` clears browser sessions, MCP OAuth codes and tokens, and paired CLI credentials and pending approvals from the restored copy. Service account definitions remain available for pairing. A snapshot predates every sign-out and revocation made
+`revokeSessions` clears browser sessions, MCP OAuth codes and tokens, branch preview links, and paired CLI credentials and pending approvals from the restored copy. Links in pending admin invitations expire; the invited people can be invited again. Service account definitions remain available for pairing. A snapshot predates every sign-out and revocation made
 since it was taken, so restoring it unchanged would make those credentials
 valid again; with the default, everyone signs in again after a restore.
 
@@ -171,8 +171,10 @@ Nothing live is touched until commit.
 For an initial deployment, Instatic Server includes `firstCopyOperation` on
 the manifest. This is the 32-character lowercase hexadecimal installation ID.
 The Manager requires matching encryption fingerprints, refuses a different
-in-flight operation and checks for an empty target on open, at commit and
-before the first database swap. A site with no active owner can still contain
+in-flight operation and checks for an empty target on open, at commit and on
+every boot that is about to put the new database in place. The boot check runs
+again after a failed attempt, because the server ran in between and may have
+been filled. A site with no active owner can still contain
 data, so `needsSetup` alone is insufficient. A first copy requires a claimed
 source and always revokes sessions. Transfer summaries carry the operation
 ID until restart. The Manager records the applied transfer and operation in
@@ -249,7 +251,8 @@ Body `{ "restart"?: boolean, "revokeSessions"?: boolean }`, both default
    (`422 bad-database`), and re-checks its `schema_migrations` against known
    ids (`409 schema-newer`);
 3. with `revokeSessions`, deletes the credentials this server issued from the
-   staged database, including browser sessions, MCP OAuth codes and tokens, and CLI credentials and approvals;
+   staged database, including browser sessions, MCP OAuth codes and tokens, branch preview
+   links, and CLI credentials and approvals, and expires admin invitation links;
 4. holds the automations and unfinished broadcasts in it, always;
 5. writes the pending-restore marker (see Apply);
 6. responds `202 { "staged": true, "restarting": true }` and exits.
@@ -284,8 +287,12 @@ process. Instead:
      `-wal`, `-shm` and `-journal` siblings are removed, and the new file is
      renamed into place. The marker is then rewritten with
      `databaseApplied: true`;
-   - uploads (transfers only): files not in the transfer's manifest are
-     removed, then the staged files are moved into place;
+   - uploads (transfers only): files the previous site had that are not in
+     the transfer's manifest are removed, then the staged files are moved into
+     place. The files to remove are listed in the marker (`strays`) just before
+     the database goes in, so a retry never removes one that was uploaded
+     after a failed attempt. A file written after the database went in
+     (`databaseAppliedAt`) is kept instead of being replaced by the staged one;
    - the marker and the staging area are deleted.
 4. Normal boot continues: migrations run forward if the server is newer than
    the data.
@@ -353,8 +360,15 @@ differ, so every value crosses as text and is cast in SQL. So a local SQLite
 site can be pushed to a Postgres server and pulled back, and a snapshot taken
 on one engine restores on the other.
 
+The import's transaction also records which restore it was, in the comment on
+`schema_migrations` (`instatic-import:<id>`). A run that ended after the
+commit but before the marker was updated is recognised by it on the next
+boot, which carries on with the uploads instead of importing again over
+whatever was written since.
+
 The undo copy on Postgres is `<manager dir>/pre-restore.db`. It is taken
-once per restore and is best effort: if the old database cannot be written
+before every import attempt, so after a failed one it holds the data the
+retry really replaces. It is best effort: if the old database cannot be written
 out (it is unreadable, or the disk is full), the restore still runs and no
 undo copy is kept. An import waits at most 30 seconds for another session
 holding a lock on a table (an open `psql`, a running `pg_dump`); past that it

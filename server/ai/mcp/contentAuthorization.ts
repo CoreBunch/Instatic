@@ -19,7 +19,10 @@ import {
   canEditDataRow,
   canPublishDataRow,
   canReadDataRow,
+  canRestructureDataRow,
+  canRetractDataRow,
   loadReadableTable,
+  mayRestructure,
   resolveRowAccess,
   type DataPrincipal,
   type RowCheck,
@@ -28,21 +31,29 @@ import {
 type ContentToolRule =
   /** Acts on one document: the row check that operation needs. */
   | { on: 'document'; check: RowCheck }
-  /** Acts on one collection: the principal must be able to open that table. */
-  | { on: 'collection' }
+  /** Acts on one document, and the check depends on the status it is given. */
+  | { on: 'status' }
+  /** Acts on one collection: the principal must be able to open that table, and to add rows if it `creates` one. */
+  | { on: 'collection'; creates?: true }
 
 const CONTENT_TOOL_RULES: ReadonlyMap<string, ContentToolRule> = new Map<string, ContentToolRule>([
-  ['content_create_document', { on: 'collection' }],
+  ['content_create_document', { on: 'collection', creates: true }],
   ['content_set_active_collection', { on: 'collection' }],
   ['content_set_active_document', { on: 'document', check: canReadDataRow }],
-  ['content_delete_document', { on: 'document', check: canEditDataRow }],
-  ['content_set_document_field', { on: 'document', check: canEditDataRow }],
-  ['content_set_document_fields', { on: 'document', check: canEditDataRow }],
+  ['content_delete_document', { on: 'document', check: canRestructureDataRow }],
+  ['content_set_document_field', { on: 'document', check: canRestructureDataRow }],
+  ['content_set_document_fields', { on: 'document', check: canRestructureDataRow }],
   ['content_set_document_author', { on: 'document', check: canEditDataRow }],
-  ['content_set_document_status', { on: 'document', check: canPublishDataRow }],
+  ['content_set_document_status', { on: 'status' }],
 ])
 
-function inputId(input: unknown, key: 'documentId' | 'tableId'): string {
+/** Putting an entry live needs the publish right; taking it back to draft or unpublishing it is an edit, as on the HTTP routes. */
+function statusCheck(input: unknown): RowCheck {
+  const status = inputString(input, 'status')
+  return status === 'published' || status === 'scheduled' ? canPublishDataRow : canRetractDataRow
+}
+
+function inputString(input: unknown, key: 'documentId' | 'tableId' | 'status'): string {
   const value = input !== null && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined
   if (typeof value !== 'string') throw new Error(`Validated content tool input is missing ${key}.`)
   return value
@@ -62,13 +73,17 @@ export async function authorizeMcpContentTool(
   const principal: DataPrincipal = { id: userId, capabilities }
 
   if (rule.on === 'collection') {
-    const tableId = inputId(input, 'tableId')
-    if (!await loadReadableTable(db, scope, tableId, principal)) throw new Error(`Collection ${tableId} not found.`)
+    const tableId = inputString(input, 'tableId')
+    const table = await loadReadableTable(db, scope, tableId, principal)
+    if (!table) throw new Error(`Collection ${tableId} not found.`)
+    if (rule.creates && !mayRestructure(principal, table)) {
+      throw new Error(`Tool ${toolName} is not permitted for collection ${tableId}.`)
+    }
     return
   }
 
-  const documentId = inputId(input, 'documentId')
-  const access = await resolveRowAccess(db, scope, documentId, principal, rule.check)
+  const documentId = inputString(input, 'documentId')
+  const access = await resolveRowAccess(db, scope, documentId, principal, rule.on === 'status' ? statusCheck(input) : rule.check)
   if (access.kind === 'not-found') throw new Error(`Document ${documentId} not found.`)
   if (access.kind === 'forbidden') {
     throw new Error(`Tool ${toolName} is not permitted for document ${documentId}.`)

@@ -37,6 +37,7 @@ import type {
   UpdateCredentialInput,
 } from './types'
 import { isUniqueViolation } from '../../db/errors'
+import { findUserById } from '../../repositories/users'
 import type { AiAuthMode, AiProviderId } from '../runtime/types'
 import type { AiResolvedCredential } from '../drivers/types'
 
@@ -178,6 +179,7 @@ export async function readCredentialForUser(
  *   - The auth_mode + shape are inconsistent (data corruption).
  */
 export async function resolveCredentialForDriver(
+  db: DbClient,
   record: CredentialRecord,
 ): Promise<AiResolvedCredential> {
   const currentFingerprint = await getMasterKeyFingerprint()
@@ -220,7 +222,14 @@ export async function resolveCredentialForDriver(
     authMode: record.authMode,
     apiKey,
     baseUrl: record.baseUrl,
+    internalAddressAllowed: record.baseUrl !== null && await belongsToOwner(db, record),
   }
+}
+
+/** Whether the credential's user is the owner today, not when it was saved. */
+async function belongsToOwner(db: DbClient, record: CredentialRecord): Promise<boolean> {
+  const user = await findUserById(db, record.userId)
+  return user?.role.slug === 'owner'
 }
 
 // ---------------------------------------------------------------------------

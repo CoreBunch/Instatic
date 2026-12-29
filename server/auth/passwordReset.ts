@@ -13,7 +13,7 @@
  * The tokens live in `server/repositories/passwordResets.ts`.
  */
 import type { DbClient } from '../db/client'
-import { registerMailTemplate } from '@core/mail'
+import { ADMIN_MAIL_GROUP, registerMailTemplate } from '@core/mail'
 import { queueMailInBackground, trackBackgroundTask } from '../mail/background'
 import { getMailDefaults } from '../mail/defaults'
 import { mailLinkOrigin } from '../mail/linkOrigin'
@@ -30,7 +30,7 @@ registerMailTemplate({
   key: PASSWORD_RESET_MAIL_KEY,
   label: 'Reset admin password',
   description: 'Sent when someone asks for a password reset on the admin sign-in page.',
-  group: 'Admin',
+  group: ADMIN_MAIL_GROUP,
   variables: [
     {
       name: 'link',

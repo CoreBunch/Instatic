@@ -3,7 +3,7 @@
  *
  * Every `vm.run*` dispatch crosses the boundary through persistent function
  * handles (`ctx.callFunction` + `ctx.newString` — see `callResolved` in
- * `server/plugins/quickjs/eval.ts`), NOT by splicing the payload into a JS
+ * `src/core/plugins/quickjs/eval.ts`), NOT by splicing the payload into a JS
  * source string. These tests pin the contract that matters for that path:
  * any JSON-serializable payload — including strings full of quotes,
  * backslashes, template-literal syntax, source-breaking separators, and

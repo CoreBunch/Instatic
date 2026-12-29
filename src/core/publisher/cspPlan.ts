@@ -159,6 +159,26 @@ export function rewriteCspMeta(html: string, mutate: (plan: CspPlan) => void): s
 }
 
 /**
+ * Put the document's own policy back after something rewrote the document.
+ *
+ * `trusted` is the document as the host built it, `rewritten` what came back.
+ * A `<meta>` policy only holds when the parser meets it before any code, and
+ * searching rewritten markup for the tag cannot prove that (it may sit in a
+ * comment, or below a script). So the head must be untouched up to and
+ * including the tag; otherwise a doctype of our own and the tag go first,
+ * where nothing the rewrite left can precede them.
+ */
+export function restoreCspMeta(trusted: string, rewritten: string): string {
+  const match = CSP_META_PATTERN.exec(trusted)
+  if (!match) return rewritten
+  if (rewritten.startsWith(trusted.slice(0, match.index + match[0].length))) return rewritten
+  // HTML's own whitespace, not `\s`: any other character ahead of the tag
+  // opens the body, and a policy in the body is ignored.
+  const rest = rewritten.replace(/^[\t\n\f\r ]*<!doctype[^>]*>/i, '')
+  return `<!DOCTYPE html>\n${match[0]}${rest}`
+}
+
+/**
  * Insert `block` directly after the document's CSP `<meta>` tag. Returns `null`
  * when the document has none.
  *

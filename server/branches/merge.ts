@@ -274,6 +274,8 @@ export interface ApplyMergeInput {
   direction: MergeDirection
   resolutions: Readonly<Record<string, MergeResolution>>
   actorUserId: string | null
+  /** Whether the actor holds the publishing rights (`WriteContext.mayPublish`). */
+  mayPublish?: boolean
   /** The uploads root, so a merge into main can drop baked pages. */
   uploadsDir?: string
 }
@@ -307,8 +309,8 @@ export async function applyBranchMerge(db: DbClient, input: ApplyMergeInput): Pr
     const mirrorOntoFrom = input.direction === 'merge'
     const intoNotices: WriteNotices = { rows: [], shell: false }
     const fromNotices: WriteNotices = { rows: [], shell: false }
-    const intoCtx: WriteContext = { actorUserId: input.actorUserId, notices: intoNotices }
-    const fromCtx: WriteContext = { actorUserId: input.actorUserId, notices: fromNotices }
+    const intoCtx: WriteContext = { actorUserId: input.actorUserId, mayPublish: input.mayPublish === true, notices: intoNotices }
+    const fromCtx: WriteContext = { actorUserId: input.actorUserId, mayPublish: input.mayPublish === true, notices: fromNotices }
     let merge: BranchMergeRecord | null = null
 
     await db.transaction(async (tx) => {
@@ -388,6 +390,8 @@ export interface UndoMergeInput {
   branchId: string
   direction: MergeDirection
   actorUserId: string | null
+  /** Whether the actor holds the publishing rights (`WriteContext.mayPublish`). */
+  mayPublish?: boolean
   /** The uploads root, so an undo on main can drop baked pages. */
   uploadsDir?: string
 }
@@ -425,8 +429,8 @@ export async function undoBranchMerge(db: DbClient, input: UndoMergeInput): Prom
     const fromNow = mirrorOntoFrom ? await collectBranchEntities(db, from) : null
     const intoNotices: WriteNotices = { rows: [], shell: false }
     const fromNotices: WriteNotices = { rows: [], shell: false }
-    const intoCtx: WriteContext = { actorUserId: input.actorUserId, notices: intoNotices }
-    const fromCtx: WriteContext = { actorUserId: input.actorUserId, notices: fromNotices }
+    const intoCtx: WriteContext = { actorUserId: input.actorUserId, mayPublish: input.mayPublish === true, notices: intoNotices }
+    const fromCtx: WriteContext = { actorUserId: input.actorUserId, mayPublish: input.mayPublish === true, notices: fromNotices }
     let restored = 0
     await db.transaction(async (tx) => {
       const bases: BranchBase[] = []

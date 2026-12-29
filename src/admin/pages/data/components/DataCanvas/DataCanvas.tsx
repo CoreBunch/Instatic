@@ -57,6 +57,7 @@ interface DataCanvasProps {
   canCreate: boolean
   canEdit: boolean
   canDelete: boolean
+  canSetStatus: boolean
   canExport: boolean
 }
 
@@ -84,6 +85,7 @@ export function DataCanvas({
   canCreate,
   canEdit,
   canDelete,
+  canSetStatus,
   canExport,
 }: DataCanvasProps) {
   // Tables still loading — render the layout skeleton (toolbar + chip
@@ -134,7 +136,7 @@ export function DataCanvas({
         onOpenInSiteEditor={onOpenInSiteEditor}
         onOpenRow={onOpenRow}
         onDeleteRow={canDelete ? onDeleteRow : undefined}
-        onSetRowStatus={canEdit ? onSetRowStatus : undefined}
+        onSetRowStatus={canSetStatus ? onSetRowStatus : undefined}
         onExportRows={canExport ? onExportRows : undefined}
       />
     </section>

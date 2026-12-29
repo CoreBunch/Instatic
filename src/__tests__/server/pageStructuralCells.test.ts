@@ -15,7 +15,7 @@ import { resetForTests } from '../../../server/publish/renderCache'
 import { createDataRow, getDataRow, listDataRows } from '../../../server/repositories/data'
 import { listDataTables } from '../../../server/repositories/data/tables'
 import { keepPageStructuralCells, newPageStructuralCells } from '../../../server/writePolicy/pageStructuralCells'
-import { createCapabilityTestHarness, type CapabilityTestHarness } from '../helpers/capabilityHarness'
+import { createCapabilityTestHarness, expectForbidden, type CapabilityTestHarness } from '../helpers/capabilityHarness'
 
 const STORED: PageSeo = { description: 'Stored', robots: 'index, follow' }
 const ATTEMPT: PageSeo = { description: 'Attempt', robots: 'noindex' }
@@ -104,22 +104,20 @@ describe('row write paths', () => {
     expect(await storedSeo()).toEqual(STORED)
   })
 
-  it('creating a page through the rows API needs structure rights to carry head settings', async () => {
-    // The editor-managed page fields cannot be set here; an extra cell can.
-    const create = async (cookie: string) => {
-      const res = await h.cms('/admin/api/cms/data/tables/pages/rows', { method: 'POST', cookie, json: { cells: { seo: ATTEMPT } } })
-      expect(res.status).toBeLessThan(300)
-      const { row } = await res.json() as { row: { id: string } }
-      return (await getDataRow(h.db, MAIN_SCOPE, row.id))?.cells.seo
-    }
+  it('creating a page through the rows API needs structure rights', async () => {
+    const create = (cookie: string) =>
+      h.cms('/admin/api/cms/data/tables/pages/rows', { method: 'POST', cookie, json: { cells: { seo: ATTEMPT } } })
     const writer = await h.createRoleUser({
       name: 'Writer', slug: 'writer', capabilities: ['content.create', 'content.edit.any', 'data.system.tables.read'],
     })
     const builder = await h.createRoleUser({
       name: 'Builder', slug: 'builder', capabilities: ['content.create', 'content.edit.any', 'data.system.tables.read', 'site.structure.edit'],
     })
-    expect(await create(writer.cookie)).toBeUndefined()
-    expect(await create(builder.cookie)).toEqual(ATTEMPT)
+    await expectForbidden(await create(writer.cookie))
+    const created = await create(builder.cookie)
+    expect(created.status).toBe(201)
+    const { row } = await created.json() as { row: { id: string } }
+    expect((await getDataRow(h.db, MAIN_SCOPE, row.id))?.cells.seo).toEqual(ATTEMPT)
   })
 
   it('a bundle import of a new page id drops head settings without structure rights', async () => {

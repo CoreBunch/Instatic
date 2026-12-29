@@ -543,6 +543,7 @@ applyPublishedHtmlPipeline(renderedOutput, db)
     ├─→ Stamp form page tokens onto CMS-native <form> tags (`stampFormPageTokens`)
     ├─→ Inject per-module published JS: one `<script src="/_instatic/module-js/<id>.js?v=<contentHash>" defer data-instatic-module-js="<id>">` per moduleId in the page's injection set (render-emitted ∪ hole-subtree ∩ site jsMap), sorted; CSP script-src → 'self' iff ≥ 1 tag
     ├─→ Run `publish.html` filters in registration order with `{ siteId, pageId, slug, path }` (plugins transform the HTML string)
+    ├─→ Put the page's CSP `<meta>` back first if a filter moved or changed it (`restoreCspMeta`)
     ├─→ Emit `publish.after` hook
     └─→ Return final HTML
 ```

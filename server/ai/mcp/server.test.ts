@@ -10,6 +10,8 @@ import { resolveBridgeToolResult } from '../runtime'
 import { buildMcpServer } from './server'
 import { createEditorBridgeStream } from './editorBridge'
 import { MAIN_SCOPE } from '../../branches/scope'
+import { saveDraftSite } from '../../repositories/site'
+import { makeSite } from '../../../src/__tests__/fixtures'
 
 const decoder = new TextDecoder()
 
@@ -40,6 +42,7 @@ async function freshDb(): Promise<DbClient> {
     insert into users (id, email, email_normalized, display_name, password_hash, role_id)
     values ('u1', 'u1@example.com', 'u1@example.com', 'User One', 'x', 'owner')
   `
+  await saveDraftSite(db, MAIN_SCOPE, makeSite())
   return db
 }
 
@@ -168,6 +171,24 @@ describe('mcp server', () => {
       siteReader.read().catch(() => {}),
       contentReader.read().catch(() => {}),
     ])
+  })
+
+  it('refuses a site call beyond the grant before it reaches the open editor', async () => {
+    const userId = 'u1-narrow-grant'
+    const controller = new AbortController()
+    const reader = createEditorBridgeStream(userId, 'site', controller.signal)!.getReader()
+    await readUntil(reader, (event) => event.type === 'bridgeReady')
+    const client = await connectClient(db, ['ai.chat', 'ai.tools.write', 'site.structure.edit'], userId)
+    // Nobody answers the bridge, so a relayed call would hang rather than return.
+    const result = await client.callTool({
+      name: 'site_insert_html',
+      arguments: { parentId: 'root', html: '<style>body{color:red}</style>' },
+    })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toContain('site.style.edit')
+    await client.close()
+    controller.abort()
+    await reader.read().catch(() => {})
   })
 
   it('returns an MCP tool error when the live editor bridge disconnects mid-call', async () => {

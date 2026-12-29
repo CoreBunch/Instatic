@@ -20,6 +20,7 @@ import type {
   AiStreamRequest,
 } from './types'
 import { runToolLoop } from './http/toolLoop'
+import { fetchProvider } from './http/providerFetch'
 import { makeChatCompletionsAdapter, normalizeOpenAiBaseUrl } from './http/chatCompletions'
 
 const SUPPORTED_AUTH_MODES: AiAuthMode[] = ['baseUrl']
@@ -46,7 +47,7 @@ export const openaiCompatibleDriver: AiProvider = {
 
   async listModels(creds: AiResolvedCredential, signal?: AbortSignal) {
     if (creds.authMode !== 'baseUrl' || !creds.baseUrl) return []
-    return fetchOpenAiCompatibleModels(creds.baseUrl, creds.apiKey, signal)
+    return fetchOpenAiCompatibleModels(creds, creds.baseUrl, signal)
   },
 
   async *stream(req: AiStreamRequest): AsyncIterable<AiStreamEvent> {
@@ -86,14 +87,14 @@ const ModelsResponseSchema = Type.Object(
  * credential Test button treats an empty live catalogue as a failed test.
  */
 async function fetchOpenAiCompatibleModels(
+  creds: AiResolvedCredential,
   baseUrl: string,
-  apiKey: string | null,
   signal?: AbortSignal,
 ): Promise<AiProviderModel[]> {
   try {
     const headers: Record<string, string> = {}
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`
-    const res = await fetch(`${normalizeOpenAiBaseUrl(baseUrl)}/v1/models`, { headers, signal })
+    if (creds.apiKey) headers.Authorization = `Bearer ${creds.apiKey}`
+    const res = await fetchProvider(creds, `${normalizeOpenAiBaseUrl(baseUrl)}/v1/models`, { headers, signal })
     if (!res.ok) return []
     const parsed = parseValue(ModelsResponseSchema, await res.json())
     return parsed.data.map((m) => ({

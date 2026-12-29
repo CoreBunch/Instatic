@@ -28,6 +28,16 @@ const FROZEN_IDENTITY_KEYS = [
 ] as const satisfies readonly (keyof UpdateDataTableInput)[]
 
 /**
+ * Whether a table's rows are the site itself (pages, components, layouts)
+ * rather than content. What such a row holds, whether it exists and whether
+ * it is public are site decisions, so a content capability alone does not
+ * cover them.
+ */
+export function holdsSiteDocuments(table: Pick<DataTable, 'system' | 'kind'>): boolean {
+  return table.system === true && table.kind !== 'postType'
+}
+
+/**
  * Whether a built-in field is protected while creating a structural system
  * record through the generic row endpoint. Existing records remain editable.
  */
@@ -35,7 +45,7 @@ function isBuiltInValueCreateLocked(
   table: Pick<DataTable, 'system' | 'kind'>,
   field: Pick<DataField, 'builtIn'>,
 ): boolean {
-  return field.builtIn === true && table.system === true && table.kind !== 'postType'
+  return field.builtIn === true && holdsSiteDocuments(table)
 }
 
 /**

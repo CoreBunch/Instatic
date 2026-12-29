@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createDbClient, type DbClient } from '../../../server/db'
@@ -16,11 +16,14 @@ import { runMigrations } from '../../../server/db/runMigrations'
 import { vacuumInto } from '../../../server/manager/database'
 import { tryServeManager } from '../../../server/manager/handler'
 import { readManagerConfig } from '../../../server/manager/config'
-import { applyPendingRestore, hasPendingRestore, type ApplyOutcome } from '../../../server/manager/pending'
-import { hashCachePath, pendingMarkerPath, preRestorePath, restoreStagingPath, transferStatePath } from '../../../server/manager/paths'
+import { applyPendingRestore, hasPendingRestore, writePendingRestore, type ApplyOutcome } from '../../../server/manager/pending'
+import { hashCachePath, pendingMarkerPath, preRestorePath, restoreStagingPath, stagedDatabasePath, transferStatePath } from '../../../server/manager/paths'
 import { FileHashCache, moveFile } from '../../../server/manager/fsUtil'
 import { dropTransferCache } from '../../../server/manager/transfers'
 import { LOGIN_LINK_TTL_MS, createLoginLink, redeemLoginLink } from '../../../server/manager/loginLinks'
+import { hashPreviewToken, issueBranchPreviewLink } from '../../../server/branches/previewLinks'
+import { resolveBranchPreviewToken } from '../../../server/repositories/branchPreviews'
+import { createUserInvitationToken, storeUserInvitation, userInvitationIsLive } from '../../../server/repositories/userInvitations'
 import { createUser } from '../../../server/repositories/users'
 import { listAuditEvents } from '../../../server/repositories/audit'
 import { SESSION_COOKIE_NAME, hashPassword } from '../../../server/auth/tokens'
@@ -336,6 +339,70 @@ describe('Manager API — transfers', () => {
     expect((await target.reboot()).status).toBe('applied')
     expect((await (await target.call('GET', '/info')).json()).firstCopy).toEqual({ operation: firstCopyOperation, id: transfer.id })
     expect((await target.call('POST', '/transfers', { body })).status).toBe(409)
+  })
+
+  it('checks the destination again after a first copy whose database swap broke off', async () => {
+    const target = await instance()
+    const staged = await instance()
+    await staged.db`insert into site (name) values (${'Copied'})`
+    await staged.db.unsafe(`vacuum into '${target.dbFile}.incoming'`)
+    // The state a failed swap leaves: the new database beside the live one.
+    await mkdir(dirname(stagedDatabasePath(target.managerDir)), { recursive: true })
+    await writePendingRestore(target.managerDir, {
+      kind: 'transfer', createdAt: new Date().toISOString(), databaseSwapStarted: true, databaseApplied: false,
+      keep: [], firstCopy: { operation: firstCopyOperation, id: `tr_${'cd'.repeat(12)}` },
+    })
+    const names = async () => (await target.db<{ name: string }>`select name from site`).rows.map((row) => row.name)
+
+    // The server came up on the old database and someone set the site up.
+    await target.db`insert into site (name) values (${'Filled since'})`
+    expect(await target.reboot()).toEqual({ status: 'failed', reason: 'First-copy destination is no longer empty.' })
+    expect(await names()).toEqual(['Filled since'])
+
+    // Cut short between its two renames there is no live database to protect.
+    await target.db.close()
+    for (const suffix of ['', '-wal', '-shm']) await rm(`${target.dbFile}${suffix}`, { force: true })
+    expect((await applyPendingRestore({
+      managerDir: target.managerDir, databaseUrl: target.databaseUrl, uploadsDir: target.uploadsDir,
+    })).status).toBe('applied')
+    await target.reboot().catch(() => undefined)
+    expect(await names()).toEqual(['Copied'])
+  })
+
+  it('keeps files uploaded after an attempt that applied the database but not the files', async () => {
+    const source = await instance()
+    await setMarker(source, 'pushed')
+    await writeUpload(source, 'media/same.txt', 'same')
+    await writeUpload(source, 'media/pushed.txt', 'pushed')
+    await writeUpload(source, 'media/again.txt', 'staged')
+    const push = await buildPush(source)
+    const target = await instance()
+    await writeUpload(target, 'media/same.txt', 'same')
+    await writeUpload(target, 'media/stray.txt', 'stray')
+    const transfer = await (await target.call('POST', '/transfers', { body: JSON.stringify(push.manifest) })).json()
+    const path = `/transfers/${transfer.id}`
+    await target.call('PUT', `${path}/database?offset=0`, { body: push.database })
+    await target.call('PUT', `${path}/files/media/pushed.txt?offset=0`, { body: push.files.get('media/pushed.txt') as Uint8Array<ArrayBuffer> })
+    await target.call('PUT', `${path}/files/media/again.txt?offset=0`, { body: push.files.get('media/again.txt') as Uint8Array<ArrayBuffer> })
+    expect((await target.call('POST', `${path}/commit`)).status).toBe(202)
+
+    // The uploads folder cannot be written: the file step fails.
+    const media = join(target.uploadsDir, 'media')
+    await chmod(media, 0o555)
+    try {
+      expect((await target.reboot()).status).toBe('failed')
+    } finally {
+      await chmod(media, 0o755)
+    }
+    expect(await readMarker(target)).toBe('pushed')
+    await writeUpload(target, 'media/added.txt', 'added')
+    await writeUpload(target, 'media/again.txt', 'newer')
+
+    expect((await target.reboot()).status).toBe('applied')
+    expect(await readFile(join(media, 'added.txt'), 'utf8')).toBe('added')
+    expect(await readFile(join(media, 'pushed.txt'), 'utf8')).toBe('pushed')
+    expect(await readFile(join(media, 'again.txt'), 'utf8')).toBe('newer')
+    expect(existsSync(join(media, 'stray.txt'))).toBe(false)
   })
 
   it('pushes a full instance: only missing files upload, the swap happens on restart', async () => {
@@ -743,6 +810,39 @@ describe('Manager API — snapshot restore and credentials', () => {
     expect((await site.call('POST', `/snapshots/${snapshot.id}/restore`)).status).toBe(202)
     expect(await site.reboot()).toEqual({ status: 'applied', kind: 'snapshot' })
     expect(await sessionCount(site)).toBe(0)
+  })
+
+  it('does not bring back a branch preview link that was revoked after the snapshot', async () => {
+    const site = await instance()
+    const { token } = await issueBranchPreviewLink(site.db, { branchId: 'main', createdByUserId: null })
+    const branch = () => resolveBranchPreviewToken(site.db, hashPreviewToken(token))
+    expect(await branch()).toBe('main')
+    const snapshot = await (await site.call('POST', '/snapshots')).json()
+    await issueBranchPreviewLink(site.db, { branchId: 'main', createdByUserId: null })
+    expect(await branch()).toBeNull()
+
+    expect((await site.call('POST', `/snapshots/${snapshot.id}/restore`)).status).toBe(202)
+    expect((await site.reboot()).status).toBe('applied')
+    expect(await branch()).toBeNull()
+  })
+
+  it('does not bring back an admin invitation link that was replaced after the snapshot', async () => {
+    const site = await instance()
+    const invite = async () => {
+      const { token, tokenHash, expiresAt } = await createUserInvitationToken()
+      await storeUserInvitation(site.db, { email: 'new@example.test', roleId: 'admin', passwordHash: '!', tokenHash, expiresAt })
+      return token
+    }
+    const old = await invite()
+    const snapshot = await (await site.call('POST', '/snapshots')).json()
+    await invite()
+    expect(await userInvitationIsLive(site.db, old)).toBe(false)
+
+    expect((await site.call('POST', `/snapshots/${snapshot.id}/restore`)).status).toBe(202)
+    expect((await site.reboot()).status).toBe('applied')
+    expect(await userInvitationIsLive(site.db, old)).toBe(false)
+    // The person is still pending and can be invited again.
+    expect(await userInvitationIsLive(site.db, await invite())).toBe(true)
   })
 
   it('keeps sessions only when the caller asks for that explicitly', async () => {

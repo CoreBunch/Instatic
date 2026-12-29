@@ -69,6 +69,16 @@ presence is not a doc write, so viewers are visible peers.
 
 The `own / any` split is the standard CMS workflow: a contributor can edit/publish their own posts; an editor (`content.edit.any`, `content.publish.any`) can manage everyone's.
 
+**Pages, components and layouts are rows too, but they are the site.** On the row routes and for MCP connectors they need the site capability on top of the `content.*` one (`server/auth/dataAccess.ts`). Posts and custom tables are unaffected.
+
+| On a page, component or layout | Also needs |
+|---|---|
+| Create, delete, move to another table, restore a version, change a built-in field | `site.structure.edit` |
+| Publish or schedule | `pages.publish` and step-up |
+| Cancel a schedule, change status or publish date | `pages.publish` |
+| Move a published or scheduled row in or out of these tables | `pages.publish` and step-up as well |
+| Change a custom field added to the table | nothing more |
+
 **Reading rows comes with the table.** A caller who can open a table family (`data.*.tables.read` or `.manage`) reads every row of its tables, with no `content.*` right needed. The one narrowing: a caller holding `content.edit.own` or `content.publish.own` and none of `content.edit.any` / `content.publish.any` / `content.manage` reads only the rows it owns (`seesOnlyOwnRows` in `server/auth/dataAccess.ts`). Editing, publishing and creating still need their `content.*` right. A service account or MCP connector acts with its grant cut down to its owner's capabilities (`delegatedCapabilities`); when the owner is own-only and the grant leaves the `own` right out, the token gets no table capability, so narrowing a grant never reads more than the owner.
 
 ### Data workspace (schema + raw rows + bundles)
@@ -81,9 +91,9 @@ The Data workspace is split from the Content workspace: Content owns row-level e
 | `data.custom.tables.manage`   | Create, rename, delete **custom** tables; add/rename/delete fields; change primary field, route base. **Step-up gated** — changes public URL surface. | Owner, Admin |
 | `data.system.tables.read`     | See + open the four **system** tables (`posts`/`pages`/`components`/`layouts`) and read their rows, drafts included (read-only). | Owner, Admin |
 | `data.system.tables.manage`   | On a system table: add/edit/remove **custom** fields and set the primary field. The table's identity (name, slug, route base, labels, kind) and its **built-in fields** are frozen for everyone — `assertSystemTableUpdateAllowed` rejects those edits server-side. Built-in field *values* on the structural system tables (pages/components/layouts) are read-only in the grid; `posts` built-ins stay editable. | Owner, Admin |
-| `data.rows.move`       | `PATCH /data/rows/:id/table` — move a row to a different table (changes its public URL because route base differs per table). The caller must be able to edit the row and to open the destination table's family. | Owner, Admin |
-| `data.export`          | `GET /export` and `POST /import/preview` (read-only bundle ops). Tables and rows follow what the caller can read (`canReadTable`, `rowVisibilityFor`, `canReadDataRow`: all rows of the families it can open, or only its own for an own-only caller). A table family the caller cannot open is left out of the export (and refused in a preview), and `data.export` does not grant read access to private attachments or otherwise unreadable content. Published site snapshots are exported only to a caller who can open the system tables. | Owner, Admin |
-| `data.import`          | `POST /import` (write). **`replace` strategy ALSO requires `content.manage` AND step-up.** Bundles carrying a site shell ALSO require `site.structure.edit`. The importer must be able to open the family of every table the import lands in: each table the bundle carries, the table each row names, and the current table of any local row it overwrites. `replace` needs both families. A bundle that creates a table, or changes or deletes the schema of one that exists, ALSO needs that family's manage capability. | Owner, Admin |
+| `data.rows.move`       | `PATCH /data/rows/:id/table` — move a row to a different table (changes its public URL because route base differs per table). The caller must be able to edit the row and to open the destination table's family, and, for a published or scheduled row, to publish it in both tables (`canPublishDataRow`): it is served at its new address at once, under that table's access rule. | Owner, Admin |
+| `data.export`          | `GET /export` and `POST /import/preview` (read-only bundle ops). Tables and rows follow what the caller can read (`canReadTable`, `rowVisibilityFor`, `canReadDataRow`: all rows of the families it can open, or only its own for an own-only caller). A table family the caller cannot open is left out of the export (and refused in a preview), and `data.export` does not grant read access to private attachments or otherwise unreadable content. Published site snapshots are exported only to a caller with `site.read` who can open the system tables and reads every row, not only its own. The site shell is left out without `site.read`, media without `media.read`. | Owner, Admin |
+| `data.import`          | `POST /import` (write). **`replace` strategy ALSO requires `content.manage` AND step-up.** Bundles carrying a site shell ALSO require `site.structure.edit`. The importer must be able to open the family of every table the import lands in: each table the bundle carries, the table each row names, and the current table of any local row it overwrites. `replace` needs both families. A bundle that creates a table, or changes or deletes the schema of one that exists, ALSO needs that family's manage capability. Media ALSO needs `media.write`, `media.replace` where it lands on a stored file, and `media.delete` when a `replace` empties the files or folders. | Owner, Admin |
 
 ### Media (granular split)
 
@@ -139,7 +149,7 @@ This applies to both creating users and changing an existing user's role.
 
 | Capability       | Grants                                                              | Roles         |
 |------------------|---------------------------------------------------------------------|---------------|
-| `mail.manage`    | The Email workspace (`/admin/api/cms/mail/*`): connectors, defaults, templates, test sends, activity. Adding or removing a connector, replacing its secret and changing the defaults also need step-up. | Owner, Admin |
+| `mail.manage`    | The Email workspace (`/admin/api/cms/mail/*`): connectors, defaults, templates, test sends, activity. Editing a template also needs step-up. Adding or removing a connector, replacing its secret, changing the defaults and changing the password reset and invitation emails are the owner's alone, whatever capabilities a role has. | Owner, Admin |
 
 ### Members
 

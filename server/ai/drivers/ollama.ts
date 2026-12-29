@@ -30,6 +30,7 @@ import type {
   AiStreamRequest,
 } from './types'
 import { runToolLoop } from './http/toolLoop'
+import { fetchProvider } from './http/providerFetch'
 import { makeChatCompletionsAdapter, trimSlash } from './http/chatCompletions'
 
 const SUPPORTED_AUTH_MODES: AiAuthMode[] = ['baseUrl']
@@ -143,7 +144,7 @@ async function fetchOllamaModels(
   const baseUrl = creds.baseUrl
   if (!baseUrl) return FALLBACK_MODELS
   try {
-    const res = await fetch(`${trimSlash(baseUrl)}/api/tags`, {
+    const res = await fetchProvider(creds, `${trimSlash(baseUrl)}/api/tags`, {
       headers: ollamaHeaders(creds.apiKey),
       signal,
     })
@@ -190,7 +191,7 @@ async function fetchOllamaDeclaredCapabilities(
   signal?: AbortSignal,
 ): Promise<string[] | null> {
   if (!creds.baseUrl) return null
-  const res = await fetch(`${trimSlash(creds.baseUrl)}/api/show`, {
+  const res = await fetchProvider(creds, `${trimSlash(creds.baseUrl)}/api/show`, {
     method: 'POST',
     headers: ollamaHeaders(creds.apiKey, true),
     body: JSON.stringify({ model: modelId }),

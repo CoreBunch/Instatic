@@ -32,6 +32,7 @@ interface RowDetailProps {
   /** Resolve a row id to a row object for display in relation cells. */
   resolveRow: (rowId: string) => DataRow | null
   canEdit: boolean
+  canRestructure: boolean
   onDraftStateChange?: (state: DataRowDraftState | null) => void
 }
 
@@ -174,6 +175,7 @@ function DataRowForm({
   onSaveRow,
   resolveRow,
   canEdit,
+  canRestructure,
   onOpenEditor,
   onDraftStateChange,
 }: {
@@ -183,6 +185,7 @@ function DataRowForm({
   onSaveRow: (rowId: string, cells: DataRowCells) => Promise<DataRow>
   resolveRow: (rowId: string) => DataRow | null
   canEdit: boolean
+  canRestructure: boolean
   /** Forwarded to PageTreeCell — opens the visual editor for this row. */
   onOpenEditor?: () => void
   onDraftStateChange?: (state: DataRowDraftState | null) => void
@@ -235,6 +238,11 @@ function DataRowForm({
             View only. Editing entries here is not part of your role.
           </p>
         )}
+        {canEdit && !canRestructure && (
+          <p className={styles.readOnlyNote} role="note">
+            You can edit the custom fields. The built-in ones need permission to edit the site's structure.
+          </p>
+        )}
         {table.fields.map((field) => (
           <div key={field.id} className={styles.formGroup}>
             {field.type !== 'repeater' && (
@@ -251,7 +259,7 @@ function DataRowForm({
               onChange={(next) => draft.setCell(field.id, next)}
               onCommit={() => void draft.flush()}
               context="detail"
-              readOnly={!canEdit}
+              readOnly={!canEdit || (!canRestructure && field.builtIn === true)}
               rowId={row.id}
               tables={tables}
               resolveRelationTarget={resolveRow}
@@ -322,6 +330,7 @@ export function RowDetail({
   onSetRowStatus: _onSetRowStatus,
   resolveRow,
   canEdit,
+  canRestructure,
   onDraftStateChange,
 }: RowDetailProps): ReactElement {
   const showHeader = table.kind === 'postType' || table.kind === 'page' || table.kind === 'component'
@@ -377,6 +386,7 @@ export function RowDetail({
         onSaveRow={onSaveRow}
         resolveRow={resolveRow}
         canEdit={canEdit}
+        canRestructure={canRestructure}
         onOpenEditor={formOpenEditor}
         onDraftStateChange={onDraftStateChange}
       />

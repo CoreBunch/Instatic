@@ -21,6 +21,7 @@ import type { AiBrowserBridge, AiTool, AiToolOutput } from '../runtime/types'
 import { executeAiTool } from '../drivers/http/execTool'
 import { mcpToolsForCapabilities } from './registry'
 import { authorizeMcpContentTool } from './contentAuthorization'
+import { authorizeMcpSiteTool } from './siteAuthorization'
 import { getEditorBridgeBranch, getEditorBridgeForUser, type EditorBridgeScope } from './editorBridge'
 import { runPublishFlush } from '../../publish/publishFlush'
 import { MAIN_SCOPE } from '../../branches/scope'
@@ -156,30 +157,27 @@ export function buildMcpServer(ctx: McpServerContext): Server {
         })
       }
       const browserScope: EditorBridgeScope = tool.scope
-      const live = getEditorBridgeForUser(ctx.userId, browserScope)
-      if (!live) {
+      if (!getEditorBridgeForUser(ctx.userId, browserScope)) {
         return project({
           isError: true,
           content: [{ type: 'text', text: NO_WORKSPACE_MESSAGE[browserScope] }],
         })
       }
-      bridge = browserScope === 'content'
-        ? {
-            callBrowser: async (toolName, input) => {
-              await authorizeMcpContentTool(
-                ctx.db,
-                ctx.userId,
-                ctx.capabilities,
-                toolName,
-                input,
-                { branchId: getEditorBridgeBranch(ctx.userId, browserScope) ?? MAIN_SCOPE.branchId },
-              )
-              const current = getEditorBridgeForUser(ctx.userId, browserScope)
-              if (!current) throw new Error(NO_WORKSPACE_MESSAGE[browserScope])
-              return current.callBrowser(toolName, input)
-            },
+      // The browser acts with the owner's session, so the connector's own
+      // grant is checked here, before the call reaches it.
+      bridge = {
+        callBrowser: async (toolName, input) => {
+          const branch = { branchId: getEditorBridgeBranch(ctx.userId, browserScope) ?? MAIN_SCOPE.branchId }
+          if (browserScope === 'content') {
+            await authorizeMcpContentTool(ctx.db, ctx.userId, ctx.capabilities, toolName, input, branch)
+          } else {
+            await authorizeMcpSiteTool(ctx.db, ctx.capabilities, toolName, input, branch)
           }
-        : live
+          const current = getEditorBridgeForUser(ctx.userId, browserScope)
+          if (!current) throw new Error(NO_WORKSPACE_MESSAGE[browserScope])
+          return current.callBrowser(toolName, input)
+        },
+      }
     } else {
       // Headless reads hit the DB directly, but live co-editing persists on an
       // ~800 ms debounce — flush the relay first so a headless read reflects

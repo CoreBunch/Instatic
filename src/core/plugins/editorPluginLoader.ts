@@ -2,7 +2,6 @@ import { listCmsPlugins } from '@core/persistence/cmsPlugins'
 import type {
   EditorPluginModule,
   PluginManifest,
-  PluginModulesEntrypointModule,
 } from '@core/plugin-sdk'
 import { activateEditorPlugin, pluginRuntime } from './runtime'
 import {
@@ -10,11 +9,13 @@ import {
   resetPluginModulePacks,
 } from './modulePackLoader'
 import type { PluginModuleComponentFactory } from './moduleAdapter'
+import type { SandboxedModulePack } from './quickjs/modulePackVm'
 import { pluginCacheKey, withPluginCacheBuster } from './cacheBuster'
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 type ImportEditorModule = (url: string, cacheKey?: string) => Promise<EditorPluginModule>
-type ImportModulePack = (url: string, cacheKey?: string) => Promise<PluginModulesEntrypointModule>
+/** Evaluates the module pack at `url` in a sandbox, never in this window. */
+export type ModulePackLoader = (pluginId: string, url: string) => Promise<SandboxedModulePack>
 
 export interface InstalledEditorPluginActivationFailure {
   pluginId: string
@@ -31,7 +32,8 @@ interface InstalledEditorPluginActivationResult {
 interface ActivateInstalledEditorPluginsOptions {
   fetchImpl?: FetchLike
   importEditorModule?: ImportEditorModule
-  importModulePack?: ImportModulePack
+  /** Injected because `src/core/` does not carry the QuickJS runtime. */
+  loadModulePack: ModulePackLoader
   /**
    * Factory used by the canvas registry to build the React preview
    * component for plugin-provided modules. Required at the editor entry
@@ -81,9 +83,6 @@ const defaultImportEditorModule: ImportEditorModule = async (url, cacheKey) => {
   return normaliseEditorModule(raw)
 }
 
-const defaultImportModulePack: ImportModulePack = async (url, cacheKey) =>
-  await import(/* @vite-ignore */ withPluginCacheBuster(url, cacheKey ?? '')) as PluginModulesEntrypointModule
-
 function joinAssetPath(assetBasePath: string, entrypoint: string): string {
   return `${assetBasePath.replace(/\/+$/g, '')}/${entrypoint.replace(/^\/+/g, '')}`
 }
@@ -96,11 +95,10 @@ function manifestWithGrants(
 }
 
 export async function activateInstalledEditorPlugins(
-  options: ActivateInstalledEditorPluginsOptions = {},
+  options: ActivateInstalledEditorPluginsOptions,
 ): Promise<InstalledEditorPluginActivationResult> {
   const fetchImpl = options.fetchImpl ?? defaultFetch
   const importEditorModule = options.importEditorModule ?? defaultImportEditorModule
-  const importModulePack = options.importModulePack ?? defaultImportModulePack
 
   const result: InstalledEditorPluginActivationResult = {
     activated: [],
@@ -150,11 +148,11 @@ export async function activateInstalledEditorPlugins(
         })
       } else {
         try {
-          const mod = await importModulePack(
-            joinAssetPath(manifest.assetBasePath, manifest.entrypoints.modules),
-            cacheKey,
+          const pack = await options.loadModulePack(
+            plugin.id,
+            withPluginCacheBuster(joinAssetPath(manifest.assetBasePath, manifest.entrypoints.modules), cacheKey),
           )
-          activatePluginModulePack(manifest, mod, options.componentFactory)
+          activatePluginModulePack(manifest, pack, options.componentFactory)
           result.modulePacksLoaded.push(plugin.id)
         } catch (error) {
           result.failed.push({ pluginId: plugin.id, error })

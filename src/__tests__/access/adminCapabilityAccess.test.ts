@@ -16,7 +16,7 @@ import {
   canManageContentCollections,
   canManageDataTables,
   canManageTable,
-  canMoveDataRow,
+  canMoveContentEntry,
   canPublishContentEntry,
   canReadDataTables,
   canReadTable,
@@ -179,6 +179,18 @@ describe('admin capability access helpers', () => {
     expect(canEditContentEntry(contentManager, otherRow)).toBe(true)
     expect(canPublishContentEntry(contentManager, otherRow)).toBe(false)
 
+    // A move also publishes a public entry at its new address.
+    const mover = user('author', ['content.edit.any', 'data.rows.move'])
+    const publishingMover = user('author', ['content.edit.any', 'content.publish.own', 'data.rows.move'])
+    expect(canMoveContentEntry(user('author', ['content.edit.any']), ownRow)).toBe(false)
+    expect(canMoveContentEntry(user('author', ['data.rows.move']), ownRow)).toBe(false)
+    expect(canMoveContentEntry(mover, ownRow)).toBe(true)
+    for (const status of ['published', 'scheduled'] as const) {
+      expect(canMoveContentEntry(mover, { ...ownRow, status })).toBe(false)
+      expect(canMoveContentEntry(publishingMover, { ...ownRow, status })).toBe(true)
+      expect(canMoveContentEntry(publishingMover, { ...otherRow, status })).toBe(false)
+    }
+
     const dataManager = user('data-manager', [
       'data.custom.tables.manage',
       'data.rows.move',
@@ -188,7 +200,6 @@ describe('admin capability access helpers', () => {
     expect(canReadDataTables(dataManager)).toBe(true)
     expect(canManageDataTables(dataManager)).toBe(true)
     expect(canManageContentCollections(dataManager)).toBe(true)
-    expect(canMoveDataRow(dataManager)).toBe(true)
     expect(canExportData(dataManager)).toBe(true)
     expect(canImportData(dataManager)).toBe(true)
     expect(canReadMedia(dataManager)).toBe(false)

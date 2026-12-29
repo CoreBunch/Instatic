@@ -28,6 +28,8 @@ import { MailDeliveryError, type OutgoingMail } from '../../../server/mail/smtpD
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type CmsJson = any
 const ORIGIN = 'http://localhost'
+/** With no public origin configured, only this machine gets links. */
+const LOCAL = '127.0.0.1'
 const DAY = 24 * 60 * 60 * 1000
 const TEXT = { format: 'text', subject: 'News for {member.firstName|you}', preheader: 'Hello', body: 'Hi {member.name|there}, [read it](https://example.com/post).', design: null, fromAddress: '', fromName: '', replyTo: '' } as const
 const ALL = { match: 'all', conditions: [] } as const
@@ -95,7 +97,7 @@ describe('broadcasts and automations', () => {
     return created!.id
   }
   async function api(method: string, path: string, body?: object, status?: number): Promise<CmsJson> {
-    const res = await h.cms(`/admin/api/cms/mail/${path}`, { method, cookie, ...(body ? { json: body } : {}) })
+    const res = await h.cms(`/admin/api/cms/mail/${path}`, { method, cookie, peer: LOCAL, ...(body ? { json: body } : {}) })
     const json = await readJson<CmsJson>(res)
     if (status !== undefined) expect([res.status, json]).toEqual([status, expect.anything()])
     return json
@@ -758,7 +760,7 @@ describe('broadcasts and automations', () => {
   it('lets only someone who manages members save, copy or switch on an automation that changes tags', async () => {
     const editor = await h.createRoleUser({ name: 'Newsletter', slug: 'newsletter', capabilities: ['mail.manage'] })
     const confirmed = await h.stepUp(editor.cookie)
-    const as = async (path: string, method: string, json?: object) => (await h.cms(`/admin/api/cms/mail/${path}`, { method, cookie: confirmed, ...(json ? { json } : {}) })).status
+    const as = async (path: string, method: string, json?: object) => (await h.cms(`/admin/api/cms/mail/${path}`, { method, cookie: confirmed, peer: LOCAL, ...(json ? { json } : {}) })).status
     const tagged: AutomationCreate = { ...automation(), steps: [{ id: 't', type: 'tag', op: 'add', tag: 'vip' }] }
     const { id, revision } = (await api('POST', 'automations', tagged, 201)).automation
     expect(await as('automations', 'POST', tagged)).toBe(403)

@@ -246,7 +246,7 @@ if (stepUp) return stepUp
 
 ## Step-up auth
 
-Sensitive actions (delete user, revoke another device, sign out all devices, change owner email, regenerate MFA, mutate Data table schemas, replace-import a site bundle) call `requireStepUp(req, db, user)` in `server/auth/authz.ts`, passing the user the handler already resolved. When `users.step_up_auth_mode = 'required'`, the current session must have `sessions.step_up_expires_at > now()`. The default policy is required with a 15-minute window; Confirm sensitive actions on the account overview can change the mode to `disabled` or set `users.step_up_window_minutes` to 5, 15, 30, or 60.
+Sensitive actions (delete user, revoke another device, sign out all devices, change owner email, regenerate MFA, mutate Data table schemas, replace-import a site bundle, publish or schedule a page) call `requireStepUp(req, db, user)` in `server/auth/authz.ts`, passing the user the handler already resolved. When `users.step_up_auth_mode = 'required'`, the current session must have `sessions.step_up_expires_at > now()`. The default policy is required with a 15-minute window; Confirm sensitive actions on the account overview can change the mode to `disabled` or set `users.step_up_window_minutes` to 5, 15, 30, or 60.
 
 The account confirmation policy endpoint (`PATCH /admin/api/cms/me/security/step-up`) calls `requireStepUp(req, db, user, { policy: 'always' })`, so changing the policy itself still requires a fresh password even when normal sensitive-action step-up is disabled.
 
@@ -363,7 +363,7 @@ Audit events: `user.invite` (issued or reissued, with the role and the delivery)
 
 Someone who cannot sign in asks for a link on the sign-in page ("Forgot password?"). The link goes to the account's address and opens `/admin/reset-password`, where a new password is set. Code: `server/auth/passwordReset.ts` (availability, email), `server/repositories/passwordResets.ts` (tokens), `server/handlers/cms/passwordReset.ts` (endpoints), `src/admin/preauth/` (`ForgotPasswordForm`, `PasswordResetPage`).
 
-**Only when email really goes out.** `passwordResetAvailable(db, req)` is true when a connector and a sender address are set (`mailDeliveryMode(...) === 'send'`) and there is an origin a link can be trusted to use (`mailLinkOrigin`: the configured public origin, or the request's own address for a loopback request). Development capture does not count: a captured email never reaches the person locked out. `GET /setup/status` carries the answer as `passwordResetAvailable`; while it is false the sign-in page shows "Forgot password?" disabled, with a tooltip saying outgoing email is not set up.
+**Only when email really goes out.** `passwordResetAvailable(db, req)` is true when a connector and a sender address are set (`mailDeliveryMode(...) === 'send'`) and there is an origin a link can be trusted to use (`mailLinkOrigin`: the configured public origin, or the request's own address for a loopback request or one on the private site listener; an unknown peer gets none). Development capture does not count: a captured email never reaches the person locked out. `GET /setup/status` carries the answer as `passwordResetAvailable`; while it is false the sign-in page shows "Forgot password?" disabled, with a tooltip saying outgoing email is not set up.
 
 | Endpoint | Does |
 |---|---|

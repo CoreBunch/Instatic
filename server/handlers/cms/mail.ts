@@ -19,6 +19,11 @@
  * and templates decide what surrounds it, so changing any of them asks for
  * step-up: a hijacked session must not be able to repoint or reword the
  * site's mail.
+ *
+ * Whoever receives a reset link can sign in as its account, the owner's
+ * included. So the changes that decide where mail goes, and the wording of
+ * the emails that open admin accounts, are the owner's alone: `mail.manage`
+ * must not be a way around "only the owner can modify the owner account".
  */
 import type { DbClient } from '../../db/client'
 import type { AuthUser } from '../../repositories/users'
@@ -27,6 +32,7 @@ import { configuredPublicOrigin } from '../../auth/security'
 import { badRequest, jsonResponse, readValidatedBody } from '../../http'
 import { createAuditEvent } from '../../repositories/audit'
 import {
+  ADMIN_MAIL_GROUP,
   MailConnectorInputSchema,
   MailConnectorSecretInputSchema,
   MailConnectorSpeedInputSchema,
@@ -104,6 +110,21 @@ export async function gate(req: Request, db: DbClient, stepUp: boolean): Promise
   return (await requireStepUp(req, db, user)) ?? user
 }
 
+/** The gate for changes that decide where mail goes: see the file header. */
+async function ownerGate(req: Request, db: DbClient): Promise<AuthUser | Response> {
+  const user = await requireCapability(req, db, 'mail.manage')
+  if (user instanceof Response) return user
+  if (user.role.slug !== 'owner') {
+    return jsonResponse({ error: 'Only the owner can change how the site sends email' }, { status: 403 })
+  }
+  return (await requireStepUp(req, db, user)) ?? user
+}
+
+/** The gate for changing a template: the owner's alone when it opens an admin account. */
+function templateGate(req: Request, db: DbClient, key: string): Promise<AuthUser | Response> {
+  return getMailTemplateDefinition(key)?.group === ADMIN_MAIL_GROUP ? ownerGate(req, db) : gate(req, db, true)
+}
+
 /** A delivery failure as a response: a safe sentence for the ones we understand. */
 export function deliveryFailure(err: unknown): Response {
   if (
@@ -137,7 +158,7 @@ async function handleOverview(req: Request, db: DbClient): Promise<Response> {
 }
 
 async function handleCreateConnector(req: Request, db: DbClient): Promise<Response> {
-  const user = await gate(req, db, true)
+  const user = await ownerGate(req, db)
   if (user instanceof Response) return user
   const input = await readValidatedBody(req, MailConnectorInputSchema)
   if (!input) return badRequest('Invalid connector')
@@ -160,7 +181,7 @@ async function handleCreateConnector(req: Request, db: DbClient): Promise<Respon
 }
 
 async function handleDeleteConnector(req: Request, db: DbClient, params: RouteParams): Promise<Response> {
-  const user = await gate(req, db, true)
+  const user = await ownerGate(req, db)
   if (user instanceof Response) return user
   const connector = await getMailConnector(db, params.id)
   if (!connector || !(await deleteMailConnector(db, params.id))) return notFound('Connector')
@@ -176,7 +197,7 @@ async function handleDeleteConnector(req: Request, db: DbClient, params: RoutePa
 }
 
 async function handleSetSecret(req: Request, db: DbClient, params: RouteParams): Promise<Response> {
-  const user = await gate(req, db, true)
+  const user = await ownerGate(req, db)
   if (user instanceof Response) return user
   const input = await readValidatedBody(req, MailConnectorSecretInputSchema)
   if (!input) return badRequest('Invalid secret')
@@ -233,7 +254,7 @@ async function handleTestConnector(req: Request, db: DbClient, params: RoutePara
 }
 
 async function handleSaveDefaults(req: Request, db: DbClient): Promise<Response> {
-  const user = await gate(req, db, true)
+  const user = await ownerGate(req, db)
   if (user instanceof Response) return user
   const input = await readValidatedBody(req, MailDefaultsSchema)
   if (!input) return badRequest('Invalid mail defaults')
@@ -262,7 +283,7 @@ async function handleListTemplates(req: Request, db: DbClient): Promise<Response
 }
 
 async function handleSaveTemplate(req: Request, db: DbClient, params: RouteParams): Promise<Response> {
-  const user = await gate(req, db, true)
+  const user = await templateGate(req, db, params.key)
   if (user instanceof Response) return user
   if (!getMailTemplateDefinition(params.key)) return notFound('Template')
   const body = await readValidatedBody(req, MailTemplateInputSchema)
@@ -285,7 +306,7 @@ async function handleSaveTemplate(req: Request, db: DbClient, params: RouteParam
 }
 
 async function handleTemplateSending(req: Request, db: DbClient, params: RouteParams): Promise<Response> {
-  const user = await gate(req, db, true)
+  const user = await templateGate(req, db, params.key)
   if (user instanceof Response) return user
   if (!getMailTemplateDefinition(params.key)) return notFound('Template')
   const input = await readValidatedBody(req, MailTemplateSendingSchema)
@@ -303,7 +324,7 @@ async function handleTemplateSending(req: Request, db: DbClient, params: RoutePa
 }
 
 async function handleResetTemplate(req: Request, db: DbClient, params: RouteParams): Promise<Response> {
-  const user = await gate(req, db, true)
+  const user = await templateGate(req, db, params.key)
   if (user instanceof Response) return user
   if (!getMailTemplateDefinition(params.key)) return notFound('Template')
   await resetMailTemplate(db, params.key)

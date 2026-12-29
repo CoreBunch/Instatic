@@ -30,6 +30,8 @@ describe('admin user invitations', () => {
   let ownerId: string
   const email = 'invited@example.com'
   const password = 'a-new-password-for-the-invite'
+  /** With no public origin configured, only this machine gets links. */
+  const LOCAL = '127.0.0.1'
 
   beforeEach(async () => {
     h = await createCapabilityTestHarness()
@@ -44,7 +46,7 @@ describe('admin user invitations', () => {
   })
 
   function invite(delivery: 'link' | 'email' = 'link', roleId = 'client', cookie = owner, to = email) {
-    return h.cms('/admin/api/cms/users/invite', { method: 'POST', cookie, json: { email: to, delivery, roleId } })
+    return h.cms('/admin/api/cms/users/invite', { method: 'POST', cookie, peer: LOCAL, json: { email: to, delivery, roleId } })
   }
   function tokenOf(link: string): string {
     return new URLSearchParams(new URL(link).hash.slice(1)).get('invite') ?? ''
@@ -69,7 +71,7 @@ describe('admin user invitations', () => {
     await saveMailDefaults(h.db, { defaultConnectorId: connector.id, fromAddress: 'sender@example.com', fromName: '', replyTo: '' }, ownerId)
   }
   async function offered(): Promise<{ link: boolean; email: boolean }> {
-    const res = await h.cms('/admin/api/cms/users', { cookie: owner })
+    const res = await h.cms('/admin/api/cms/users', { cookie: owner, peer: LOCAL })
     return (await readJson<{ invitations: { link: boolean; email: boolean } }>(res)).invitations
   }
 

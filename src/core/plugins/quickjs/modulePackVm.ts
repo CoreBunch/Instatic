@@ -1,17 +1,16 @@
 /**
- * Plugin module pack sandbox — server-side.
+ * Plugin module pack sandbox, shared by the server (publishing) and the editor
+ * (canvas previews). Each host brings its own compiled QuickJS module; nothing
+ * else about the sandbox differs between them.
  *
  * Plugins that declare `entrypoints.modules` ship a bundle whose default
  * export is an array of `PluginModuleDefinition` objects (or a function
  * returning one). Each definition has a `render(props, children) => { html, css }`
  * that the publisher invokes per canvas node during page generation.
  *
- * Before this module existed, the host loaded module packs via
- * `await import(dataUrl)` — running the bundle in-host with full Bun/Node
- * privileges. That was a complete RCE bypass: a malicious plugin could put
- * its payload in `entrypoints.modules` and skip the server-entrypoint
- * sandbox entirely. This file closes that hole by running the module pack
- * inside a QuickJS-WASM context exactly like server entrypoints.
+ * A pack must never be loaded with `import()`: on the server that runs it with
+ * full Bun privileges, and in the admin window with the operator's session,
+ * neither of which `modules.register` grants.
  *
  * What runs inside the VM:
  *   - The pack's bundled JS (wrapped to attach to `globalThis.__module_pack`)
@@ -31,63 +30,62 @@
  * compile per call.
  */
 
-import type { QuickJSHandle } from 'quickjs-emscripten'
-import { MODULE_PACK_BOOTSTRAP_SOURCE } from './quickjs/bootstrap/generated/modulePackBootstrap'
-import { getWasmModule } from './quickjs/vm'
+import type { QuickJSHandle, QuickJSWASMModule } from 'quickjs-emscripten-core'
+import { Type, parseValue, type Static } from '@core/utils/typeboxHelpers'
+import type { PluginEditorRuntime, PluginModuleDependencies } from '@core/plugin-sdk'
+import { MODULE_PACK_BOOTSTRAP_SOURCE } from './generated/modulePackBootstrap'
 import {
   DEFAULT_MEMORY_LIMIT_BYTES,
   DEFAULT_STACK_SIZE_BYTES,
   MODULE_PACK_EVAL_TIMEOUT_MS,
-} from './quickjs/limits'
-import { callStringSync, evalStringSync, withSyncDeadline } from './quickjs/eval'
-import { wrapEsmAsGlobal } from './quickjs/esmShim'
+} from './limits'
+import { callStringSync, evalStringSync, withSyncDeadline } from './eval'
+import { wrapEsmAsGlobal } from './esmShim'
 
 // ---------------------------------------------------------------------------
-// Public types
+// What crosses out of the VM. The pack shares the VM's globals with the
+// bootstrap, so what comes back is checked rather than trusted.
 // ---------------------------------------------------------------------------
 
-/**
- * Render output — must match `PluginRenderOutput` in the SDK. We restate it
- * here so this file stays free of the SDK dependency graph; mismatches would
- * be caught by the type system at the call site.
- */
-interface ModulePackRenderOutput {
-  html: string
-  css?: string
-  js?: string
-}
+const RenderOutputSchema = Type.Object({
+  html: Type.String(),
+  css: Type.Optional(Type.String()),
+  js: Type.Optional(Type.String()),
+})
+type ModulePackRenderOutput = Static<typeof RenderOutputSchema>
+
+const JsonObjectSchema = Type.Record(Type.String(), Type.Unknown())
 
 /**
- * Module metadata as it exits the VM. Mirrors `PluginModuleDefinition` minus
- * the function fields (`render`, `preview`) — those live inside the VM and
- * are invoked through `vm.render(...)` / `vm.preview(...)`.
- *
- * `dependencies` and `editorRuntime` are both JSON-serializable shapes
- * declared by plugin modules (see `PluginModuleDependencies` /
- * `PluginEditorRuntime` in the SDK). They cross the VM boundary so the host
- * can write deps into the site's package.json and wire up the editor
- * iframe preview's import map.
+ * Module metadata as it exits the VM: `PluginModuleDefinition` minus the
+ * functions (`render`, `preview`), which stay inside and are called through
+ * `pack.render(...)` / `pack.preview(...)`.
  */
-interface SerializedModuleDefinition {
-  id: string
-  name: string
-  description?: string
-  category: string
-  version: string
-  defaults: Record<string, unknown>
-  schema: Record<string, unknown>
-  canHaveChildren?: boolean
-  htmlTag?: string
-  /** As authored; validated host-side by `readEmittedClassNames`. */
-  emittedClassNames?: unknown
-  hasPreview: boolean
-  dependencies?: Record<string, string | { version: string; dev?: boolean }>
-  editorRuntime?: { sandbox?: { source: string; minHeight?: number } }
-}
+const SerializedModulesSchema = Type.Array(Type.Object({
+  id: Type.String(),
+  // Required by the SDK's types, but a pack written without them has always
+  // loaded: one module that leaves them out must not take the pack down.
+  name: Type.String({ default: '' }),
+  description: Type.Optional(Type.String()),
+  category: Type.String({ default: '' }),
+  version: Type.String({ default: '' }),
+  defaults: JsonObjectSchema,
+  schema: JsonObjectSchema,
+  canHaveChildren: Type.Optional(Type.Boolean()),
+  htmlTag: Type.Optional(Type.String()),
+  /** As authored; validated by `readEmittedClassNames`. */
+  emittedClassNames: Type.Optional(Type.Unknown()),
+  hasPreview: Type.Boolean(),
+  dependencies: Type.Optional(Type.Unsafe<PluginModuleDependencies>(JsonObjectSchema)),
+  editorRuntime: Type.Optional(Type.Unsafe<PluginEditorRuntime>(Type.Object({
+    sandbox: Type.Optional(Type.Object({ source: Type.String(), minHeight: Type.Optional(Type.Number()) })),
+  }))),
+}))
 
-export interface ModulePackVm {
+/** A module pack running in its own VM. */
+export interface SandboxedModulePack {
   readonly pluginId: string
-  readonly modules: ReadonlyArray<SerializedModuleDefinition>
+  readonly modules: Static<typeof SerializedModulesSchema>
   render(moduleId: string, props: Record<string, unknown>, children: string[]): ModulePackRenderOutput
   preview(moduleId: string, props: Record<string, unknown>, children: string[]): ModulePackRenderOutput
   dispose(): void
@@ -120,12 +118,12 @@ const BOOTSTRAP_SOURCE = `'use strict';\n` + MODULE_PACK_BOOTSTRAP_SOURCE
  * caller (lifecycle handler) should mark the plugin's `lifecycleStatus` as
  * `error` and surface the message.
  */
-export async function createModulePackVm(args: {
+export function createModulePackVm(args: {
+  wasm: QuickJSWASMModule
   pluginId: string
   packSource: string
-}): Promise<ModulePackVm> {
-  const wasm = await getWasmModule()
-  const ctx = wasm.newContext()
+}): SandboxedModulePack {
+  const ctx = args.wasm.newContext()
 
   // Apply per-VM resource limits before any plugin code runs.
   // setMemoryLimit / setMaxStackSize bind to the runtime; each newContext()
@@ -165,7 +163,7 @@ export async function createModulePackVm(args: {
       MODULE_PACK_EVAL_TIMEOUT_MS,
       'modulepack-eval.js',
     )
-    const modules = JSON.parse(modulesJson) as SerializedModuleDefinition[]
+    const modules = parseValue(SerializedModulesSchema, JSON.parse(modulesJson))
 
     const pluginId = args.pluginId
 
@@ -180,7 +178,7 @@ export async function createModulePackVm(args: {
           [moduleId, JSON.stringify(props), JSON.stringify(children)],
           MODULE_PACK_EVAL_TIMEOUT_MS,
         )
-        return JSON.parse(result) as ModulePackRenderOutput
+        return parseValue(RenderOutputSchema, JSON.parse(result))
       },
 
       preview(moduleId, props, children) {
@@ -190,7 +188,7 @@ export async function createModulePackVm(args: {
           [moduleId, JSON.stringify(props), JSON.stringify(children)],
           MODULE_PACK_EVAL_TIMEOUT_MS,
         )
-        return JSON.parse(result) as ModulePackRenderOutput
+        return parseValue(RenderOutputSchema, JSON.parse(result))
       },
 
       dispose() {

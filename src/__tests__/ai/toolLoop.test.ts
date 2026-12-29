@@ -81,7 +81,7 @@ function makeRequest(bridge: AiBrowserBridge, serverCalls: unknown[]): AiStreamR
     tools: [echoTool, paintTool],
     modelId: 'claude-sonnet-4-6',
     modelCapabilities: { toolCalling: true, visionInput: true, toolResultImages: true, promptCache: true, streaming: true },
-    credentials: { id: 'cr', providerId: 'anthropic', authMode: 'apiKey', apiKey: 'sk-test', baseUrl: null },
+    credentials: { id: 'cr', providerId: 'anthropic', authMode: 'apiKey', apiKey: 'sk-test', baseUrl: null, internalAddressAllowed: false },
     signal: new AbortController().signal,
     bridge,
     toolContextBase: {

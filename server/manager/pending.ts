@@ -22,17 +22,23 @@
  *    the marker records when that swap has begun.
  *  - On Postgres the database step is one transaction instead of a file
  *    swap: the staged SQLite file is imported by `postgresBridge`, and the
- *    undo copy is the previous database written out as a SQLite file.
+ *    undo copy is the previous database written out as a SQLite file. The
+ *    transaction also records which restore it was, so a later boot knows
+ *    whether it committed without relying on the marker.
+ *  - A failed apply is followed by a running server, so the live data may have
+ *    changed by the next boot. Until the new database is in place, every
+ *    attempt checks a first copy's destination again.
  *  - A failure never aborts boot. It is recorded for `/info`, the marker
  *    stays, and the server starts: an unreachable server in a restart loop
  *    cannot be repaired by its manager, a reachable one can.
  */
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { Type, safeParseValue, type Static } from '@core/utils/typeboxHelpers'
 import { checkpointDatabase, sqlitePathOf } from './database'
-import { exportPostgresToSqlite, importSqliteIntoPostgres } from './postgresBridge'
+import { exportPostgresToSqlite, importSqliteIntoPostgres, lastImportId } from './postgresBridge'
 import { managerLayoutProblem } from './config'
 import { createDbClient } from '../db'
 import { CopyReceipt, emptyTarget, recordCopy } from './firstCopy'
@@ -57,20 +63,22 @@ const PendingRestoreSchema = Type.Object({
    * already finished, not that there was nothing to swap.
    */
   databaseSwapStarted: Type.Optional(Type.Boolean()),
-  /**
-   * Postgres only: set once the undo copy of the previous database has been
-   * taken (or found impossible). A run killed right after the import must
-   * not take it again, or the undo copy would hold the restored data.
-   */
-  undoCopyTaken: Type.Optional(Type.Boolean()),
   /** Set once the staged database has become the live one. */
   databaseApplied: Type.Boolean(),
+  /** When that was, in ms. An upload written later is newer than the staged one. */
+  databaseAppliedAt: Type.Optional(Type.Number()),
   firstCopy: Type.Optional(CopyReceipt),
   /**
    * Transfers only: every relative upload path that must exist afterwards.
-   * Anything else under the uploads root is removed.
+   * Anything else the previous site left under the uploads root is removed.
    */
   keep: Type.Optional(Type.Array(Type.String())),
+  /**
+   * Transfers only: the files to remove, listed just before the new database
+   * goes in. A file that appears later was added to the new site by a server
+   * that ran after a failed attempt, and is not ours to remove.
+   */
+  strays: Type.Optional(Type.Array(Type.String())),
 })
 
 export type PendingRestore = Static<typeof PendingRestoreSchema>
@@ -144,6 +152,45 @@ export async function applyPendingRestore(options: ApplyPendingOptions): Promise
   }
 }
 
+/** Names one staged restore, for the record its Postgres import leaves. */
+function restoreId(pending: PendingRestore): string {
+  return createHash('sha256').update(JSON.stringify([pending.kind, pending.createdAt, pending.firstCopy?.id])).digest('hex')
+}
+
+/**
+ * Stop a first copy whose destination was filled since it was staged. The
+ * host can restart long after staging, and a failed attempt leaves a running
+ * server behind.
+ */
+async function assertFirstCopyTargetEmpty(databaseUrl: string, uploadsDir: string): Promise<void> {
+  const { db } = createDbClient(databaseUrl)
+  try {
+    if (!(await emptyTarget(db, uploadsDir))) throw new Error('First-copy destination is no longer empty.')
+  } finally {
+    await db.close()
+  }
+}
+
+/** Record in the marker which uploads belong to the site being replaced. */
+async function listStrays(pending: PendingRestore, { managerDir, uploadsDir }: ApplyPendingOptions): Promise<void> {
+  if (pending.kind !== 'transfer' || !pending.keep) return
+  const keep = new Set(pending.keep)
+  pending.strays = (await walkFiles(uploadsDir, managerDir)).map((file) => file.path).filter((path) => !keep.has(path))
+  await writePendingRestore(managerDir, pending)
+}
+
+async function recordDatabaseApplied(managerDir: string, pending: PendingRestore): Promise<void> {
+  pending.databaseApplied = true
+  pending.databaseAppliedAt = Date.now()
+  await writePendingRestore(managerDir, pending)
+}
+
+/** Whether a file was written after `time`. Without a time or a file, no. */
+async function writtenAfter(path: string, time: number | undefined): Promise<boolean> {
+  const info = await lstat(path).catch(() => null)
+  return time !== undefined && info !== null && info.isFile() && info.mtimeMs > time
+}
+
 async function apply(options: ApplyPendingOptions): Promise<ApplyOutcome> {
   const { managerDir, uploadsDir } = options
   const pending = await readPendingRestore(managerDir)
@@ -159,34 +206,26 @@ async function apply(options: ApplyPendingOptions): Promise<ApplyOutcome> {
     return { status: 'discarded', reason: layoutProblem }
   }
 
-  // The host can restart long after staging. Recheck before beginning the
-  // swap, never against a database we already moved into place ourselves.
-  if (pending.firstCopy && !pending.databaseApplied && !pending.databaseSwapStarted && !pending.undoCopyTaken) {
-    const { db } = createDbClient(options.databaseUrl)
-    try {
-      if (!(await emptyTarget(db, uploadsDir))) throw new Error('First-copy destination is no longer empty.')
-    } finally {
-      await db.close()
-    }
-  }
-
   // 1. Database.
   if (!pending.databaseApplied && !dbPath) {
     // Postgres: the staged SQLite file is imported in one transaction, so
-    // there is no half-swapped state to resume. A run killed before the
-    // marker was updated imports the same file again, to the same result;
-    // the staged file stays until the marker is dropped in step 3.
-    const staged = pending.kind === 'snapshot' ? restoreStagingPath(managerDir) : stagedDatabasePath(managerDir)
-    if (!existsSync(staged)) {
-      await discardPendingRestore(managerDir)
-      return { status: 'discarded', reason: 'the staged database was missing' }
-    }
-    // The undo copy, taken once per restore. Best effort: a database too
-    // broken to read is exactly the one a restore is meant to replace. It is
-    // written beside its final name, so a copy that fails halfway never
-    // stands in for a whole one, and an older undo copy is not kept as if it
-    // belonged to this restore.
-    if (!pending.undoCopyTaken) {
+    // there is no half-swapped state to resume. A run that ended between the
+    // commit and the marker update left the import's id in the database: that
+    // import is finished, not repeated over whatever was written since.
+    const importId = restoreId(pending)
+    if ((await lastImportId(options.databaseUrl)) !== importId) {
+      const staged = pending.kind === 'snapshot' ? restoreStagingPath(managerDir) : stagedDatabasePath(managerDir)
+      if (!existsSync(staged)) {
+        await discardPendingRestore(managerDir)
+        return { status: 'discarded', reason: 'the staged database was missing' }
+      }
+      if (pending.firstCopy) await assertFirstCopyTargetEmpty(options.databaseUrl, uploadsDir)
+      // The undo copy, taken again on every attempt: after a failed one the
+      // server ran on this database. Best effort: a database too broken to
+      // read is exactly the one a restore is meant to replace. It is written
+      // beside its final name, so a copy that fails halfway never stands in
+      // for a whole one, and an older undo copy is not kept as if it belonged
+      // to this restore.
       const undo = postgresPreRestorePath(managerDir)
       const incoming = `${undo}.incoming`
       await rm(undo, { force: true })
@@ -195,12 +234,10 @@ async function apply(options: ApplyPendingOptions): Promise<ApplyOutcome> {
       } catch (err) {
         console.warn('[manager] no undo copy was kept:', err instanceof Error ? err.message : err)
       }
-      pending.undoCopyTaken = true
-      await writePendingRestore(managerDir, pending)
+      await listStrays(pending, options)
+      await importSqliteIntoPostgres(options.databaseUrl, staged, importId)
     }
-    await importSqliteIntoPostgres(options.databaseUrl, staged)
-    pending.databaseApplied = true
-    await writePendingRestore(managerDir, pending)
+    await recordDatabaseApplied(managerDir, pending)
   }
   if (!pending.databaseApplied && dbPath) {
     const staged = pending.kind === 'snapshot' ? restoreStagingPath(managerDir) : stagedDatabasePath(managerDir)
@@ -209,6 +246,13 @@ async function apply(options: ApplyPendingOptions): Promise<ApplyOutcome> {
     // live database already set aside, so that file is the restore to finish.
     // Discarding here instead would boot a server whose database is gone.
     const incoming = `${dbPath}.incoming`
+    // A new database still waiting to go in means the live one is not ours
+    // yet, even when an earlier attempt began the swap. No live file at all
+    // is that attempt cut short between its two renames.
+    const waiting = existsSync(staged) || existsSync(incoming)
+    if (pending.firstCopy && waiting && (existsSync(dbPath) || !pending.databaseSwapStarted)) {
+      await assertFirstCopyTargetEmpty(options.databaseUrl, uploadsDir)
+    }
     let swapFinished = false
     if (existsSync(staged)) {
       // Bring the new file into the database's own directory first (a copy
@@ -229,6 +273,7 @@ async function apply(options: ApplyPendingOptions): Promise<ApplyOutcome> {
       swapFinished = true
     }
     if (!swapFinished) {
+      await listStrays(pending, options)
       pending.databaseSwapStarted = true
       await writePendingRestore(managerDir, pending)
       if (existsSync(dbPath)) {
@@ -242,16 +287,18 @@ async function apply(options: ApplyPendingOptions): Promise<ApplyOutcome> {
       await mkdir(dirname(dbPath), { recursive: true })
       await rename(incoming, dbPath)
     }
-    pending.databaseApplied = true
-    await writePendingRestore(managerDir, pending)
+    await recordDatabaseApplied(managerDir, pending)
   }
 
   // 2. Uploads (transfers only). Strays go first, so a staged file never
   // collides with a leftover directory of the same name (or the reverse).
   if (pending.kind === 'transfer' && pending.keep) {
     const keep = new Set(pending.keep.filter(isSafeRelativePath))
-    for (const file of await walkFiles(uploadsDir, managerDir)) {
-      if (!keep.has(file.path)) await rm(resolveRelative(uploadsDir, file.path), { force: true })
+    // Only a marker from a release that did not record the list lacks one.
+    if (!pending.strays) await listStrays(pending, options)
+    for (const path of pending.strays ?? []) {
+      if (!isSafeRelativePath(path) || keep.has(path) || (await passesThroughSymlink(uploadsDir, path))) continue
+      await rm(resolveRelative(uploadsDir, path), { force: true })
     }
     await pruneEmptyDirs(uploadsDir, managerDir)
     const stagedDir = stagedFilesDir(managerDir)
@@ -265,6 +312,9 @@ async function apply(options: ApplyPendingOptions): Promise<ApplyOutcome> {
         continue
       }
       const target = resolveRelative(uploadsDir, file.path)
+      // Replaced by a server that ran after a failed attempt: a page baked
+      // since, or a file uploaded again. What it holds now is the newer one.
+      if (await writtenAfter(target, pending.databaseAppliedAt)) continue
       // A directory where a file must go held only strays; it is gone unless
       // the manifest was inconsistent, which open-time validation rejects.
       await rm(target, { recursive: true, force: true })

@@ -3,13 +3,16 @@
  * is never part of the content: a merge changes drafts, never what is live.
  */
 import { copyRowAttachments, listAttachmentsByRow, replaceRowAttachmentLinks } from '../../repositories/rowAttachments'
-import { physicalId } from '@core/branches'
+import { MAIN_BRANCH_ID, physicalId } from '@core/branches'
 import { encodeCollabDocId } from '@core/collab'
 import { readDisplayTitle } from '@core/data/cells'
 import { buildPostTypeDefaultFields } from '@core/data/fields'
 import type { DataRow, DataRowStatus } from '@core/data/schemas'
 import { Type, type Static } from '@core/utils/typeboxHelpers'
+import type { DbClient } from '../../db/client'
+import type { BranchScope } from '../scope'
 import {
+  findDataRowSlot,
   getDataRow,
   listDataRows,
   saveDataRowDraft,
@@ -20,7 +23,7 @@ import {
 import { parseContent } from '../contentHash'
 import { fieldChanges } from '../fieldChanges'
 import { treeDiff } from '../changeDetail'
-import type { BranchEntityAdapter, BranchEntityOf } from './adapter'
+import { MergeApplyError, type BranchEntityAdapter, type BranchEntityOf, type WriteContext } from './adapter'
 
 const RowContentSchema = Type.Object({
   attachmentIds: Type.Optional(Type.Array(Type.String())),
@@ -88,6 +91,27 @@ function branchStatus(status: DataRowStatus): DataRowStatus {
   return status === 'scheduled' ? 'draft' : status
 }
 
+/**
+ * A row keeps its state through a merge. One that is public on main and moves
+ * to another table, or comes back from the trash, is served from then on under
+ * that table's address and access rule: a publish.
+ */
+function requirePublishRight(scope: BranchScope, ctx: WriteContext, rowId: string, status: string, effect: string): void {
+  const isPublic = status === 'published' || status === 'scheduled'
+  if (scope.branchId === MAIN_BRANCH_ID && isPublic && !ctx.mayPublish) {
+    throw new MergeApplyError(`row:${rowId}`, `${effect}, which requires page and content publishing permissions`)
+  }
+}
+
+/** A row left where it was would be served under the wrong table's rule, so a refused move ends the merge. */
+async function moveRow(tx: DbClient, scope: BranchScope, rowId: string, content: RowContent, ctx: WriteContext): Promise<void> {
+  const moved = await updateDataRowTable(tx, scope, rowId, content.tableId, ctx.actorUserId, { collabInternal: true })
+  if (moved.ok) return
+  throw new MergeApplyError(`row:${rowId}`, moved.reason === 'slug_conflict'
+    ? `"${content.slug}" cannot move to its new table: another entry there has the same slug`
+    : `"${content.slug}" cannot move to its new table: the table no longer exists`)
+}
+
 export const rowAdapter: BranchEntityAdapter<'row', RowContent> = {
   kind: 'row',
   order: () => 3,
@@ -116,14 +140,16 @@ export const rowAdapter: BranchEntityAdapter<'row', RowContent> = {
   describe(before, after, conflicts, tableId) {
     const hasTree = tableId !== null && TREE_TABLES.has(tableId)
     const conflictSet = new Set(conflicts)
+    // A move changes the address and who can open the entry, so the review names it.
+    const moved = before !== null && after !== null && before.tableId !== after.tableId
     const fields = fieldChanges(
-      { ...(before?.cells ?? {}), slug: before?.slug, attachmentIds: before?.attachmentIds },
-      { ...(after?.cells ?? {}), slug: after?.slug, attachmentIds: after?.attachmentIds },
+      { ...(before?.cells ?? {}), slug: before?.slug, attachmentIds: before?.attachmentIds, ...(moved ? { tableId: before.tableId } : {}) },
+      { ...(after?.cells ?? {}), slug: after?.slug, attachmentIds: after?.attachmentIds, ...(moved ? { tableId: after.tableId } : {}) },
       {
         prefix: 'cells.',
-        conflicts: new Set([...conflictSet, ...(conflictSet.has('slug') ? ['cells.slug'] : [])]),
+        conflicts: new Set([...conflictSet, ...['slug', 'tableId'].flatMap((key) => (conflictSet.has(key) ? [`cells.${key}`] : []))]),
         skip: hasTree ? new Set(['body']) : undefined,
-        labels: { ...ROW_LABELS, attachmentIds: 'Private attachments' },
+        labels: { ...ROW_LABELS, attachmentIds: 'Private attachments', tableId: 'Table' },
       },
     )
     return {
@@ -143,10 +169,12 @@ export const rowAdapter: BranchEntityAdapter<'row', RowContent> = {
     const existing = await getDataRow(tx, scope, rowId)
     if (existing) {
       if (existing.tableId !== content.tableId) {
-        await updateDataRowTable(tx, scope, rowId, content.tableId, ctx.actorUserId, { collabInternal: true })
+        requirePublishRight(scope, ctx, rowId, existing.status, `This moves the published entry "${existing.slug}" to another table`)
         ctx.notices.rows.push({ kind: 'delete', tableId: existing.tableId, rowId, changedFieldIds: [] })
       }
       await saveDataRowDraft(tx, scope, rowId, { cells: content.cells, slug: content.slug }, ctx.actorUserId, null, { collabInternal: true })
+      // After the draft, so the new table is checked for the slug it will hold.
+      if (existing.tableId !== content.tableId) await moveRow(tx, scope, rowId, content, ctx)
       await replaceRowAttachmentLinks(tx, scope, rowId, content.attachmentIds ?? [])
       ctx.notices.rows.push({
         kind: 'update',
@@ -156,6 +184,8 @@ export const rowAdapter: BranchEntityAdapter<'row', RowContent> = {
       })
       return
     }
+    const slot = await findDataRowSlot(tx, scope, rowId)
+    if (slot) requirePublishRight(scope, ctx, rowId, slot.status, `This brings the deleted published entry "${content.slug}" back`)
     await upsertDataRowDraft(
       tx,
       scope,
@@ -163,6 +193,8 @@ export const rowAdapter: BranchEntityAdapter<'row', RowContent> = {
       ctx.actorUserId,
       { collabInternal: true },
     )
+    // A row back from the trash is in the table it was deleted from.
+    if (slot && slot.tableId !== content.tableId) await moveRow(tx, scope, rowId, content, ctx)
     await replaceRowAttachmentLinks(tx, scope, rowId, content.attachmentIds ?? [])
     ctx.notices.rows.push({ kind: 'create', tableId: content.tableId, rowId, changedFieldIds: [] })
   },

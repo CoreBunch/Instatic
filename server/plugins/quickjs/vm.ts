@@ -46,7 +46,7 @@ import {
   fetchHandlingMarginMs,
   DEFAULT_STACK_SIZE_BYTES,
   PLUGIN_CALL_BUDGET_MS,
-} from './limits'
+} from '@core/plugins/quickjs/limits'
 import { jsToHandle } from './marshal'
 import { bytesToBase64 } from '../protocol/bodyEncoding'
 import { CRYPTO_RANDOM_BYTES_MAX } from './bootstrap/crypto'
@@ -58,7 +58,7 @@ import {
   notifyVmActivity,
   withSyncDeadline,
   type CallLimits,
-} from './eval'
+} from '@core/plugins/quickjs/eval'
 import type { PluginVm, PluginVmEnv } from './types'
 
 export type { PluginVm, PluginVmEnv } from './types'

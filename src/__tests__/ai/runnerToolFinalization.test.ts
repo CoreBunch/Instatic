@@ -24,6 +24,7 @@ function request(signal: AbortSignal): AiStreamRequest {
       authMode: 'baseUrl',
       apiKey: null,
       baseUrl: 'http://localhost:11434',
+      internalAddressAllowed: true,
     },
     signal,
     bridge: {

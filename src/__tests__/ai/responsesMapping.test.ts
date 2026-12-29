@@ -218,7 +218,7 @@ describe('runToolLoop via openaiDriver (Responses)', () => {
       tools: [echoTool],
       modelId: 'gpt-5.4',
       modelCapabilities: { toolCalling: true, visionInput: true, toolResultImages: false, promptCache: false, streaming: true },
-      credentials: { id: 'cr', providerId: 'openai', authMode: 'apiKey', apiKey: 'sk-test', baseUrl: null },
+      credentials: { id: 'cr', providerId: 'openai', authMode: 'apiKey', apiKey: 'sk-test', baseUrl: null, internalAddressAllowed: false },
       signal: new AbortController().signal,
       bridge,
       toolContextBase: { db: {} as never, userId: 'u1', scope: 'site', conversationId: 'c1', snapshot: {} },
@@ -273,7 +273,7 @@ describe('openrouterDriver', () => {
       tools: [],
       modelId: 'openai/gpt-5.4',
       modelCapabilities: { toolCalling: true, visionInput: true, toolResultImages: false, promptCache: false, streaming: true },
-      credentials: { id: 'cr', providerId: 'openrouter', authMode: 'apiKey', apiKey: 'sk-or-test', baseUrl: null },
+      credentials: { id: 'cr', providerId: 'openrouter', authMode: 'apiKey', apiKey: 'sk-or-test', baseUrl: null, internalAddressAllowed: false },
       signal: new AbortController().signal,
       bridge,
       toolContextBase: {
@@ -340,6 +340,7 @@ describe('openrouterDriver', () => {
       authMode: 'apiKey',
       apiKey: 'sk-or-test',
       baseUrl: null,
+      internalAddressAllowed: false,
     })
 
     expect(models).toEqual([

@@ -7,7 +7,7 @@ import {
   performGatedFetch,
   isBlockedAddress,
 } from '../../../server/plugins/host/network'
-import { DEFAULT_PLUGIN_FETCH_TIMEOUT_MS } from '../../../server/plugins/quickjs/limits'
+import { DEFAULT_PLUGIN_FETCH_TIMEOUT_MS } from '@core/plugins/quickjs/limits'
 import { NetworkFetchInitSchema } from '../../../server/plugins/protocol/schemas/network'
 import type { HostPluginRecord } from '../../../server/plugins/host/types'
 import { PluginRateLimitStore } from '../../../server/plugins/host/pluginRateLimit'

@@ -4,6 +4,7 @@ import { bindDashboardWidgetIconResolver } from '@core/plugins/runtime'
 import { editorPluginModuleComponentFactory } from '@site/canvas/pluginModuleComponentFactory'
 import { resolveDashboardWidgetIcon } from '@admin/pages/dashboard/widgetIcons'
 import { ensurePluginRuntime } from '@admin/pluginRuntimeBootstrap'
+import { loadModulePack } from '@plugins/utils/loadModulePack'
 import { CMS_PLUGINS_CHANGED_EVENT } from '@plugins/utils/pluginEvents'
 import { setEditorActivationFailures } from './editorPluginActivationErrors'
 
@@ -52,6 +53,7 @@ export function useInstalledEditorPlugins(enabled = true): void {
       if (cancelled) return
       const result = await activateInstalledEditorPlugins({
         componentFactory: editorPluginModuleComponentFactory,
+        loadModulePack,
       })
       if (cancelled) return
       // Fan failures out to the activation-errors store so the Plugins admin

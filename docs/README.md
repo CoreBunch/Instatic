@@ -231,7 +231,7 @@ Quick map from "where do I look for X?" to the canonical file:
 | Plugin permission catalog        | `src/core/plugin-sdk/capabilities.ts`                    |
 | Plugin manifest schema + types   | `src/core/plugin-sdk/manifest/schema.ts`                 |
 | Plugin manifest parser           | `src/core/plugins/manifest.ts`                           |
-| Plugin worker + sandbox host     | `server/plugins/pluginWorker.ts`, `server/plugins/host/workerPool.ts`, `server/plugins/quickjs/vm.ts`, `server/plugins/modulePackVm.ts` |
+| Plugin worker + sandbox host     | `server/plugins/pluginWorker.ts`, `server/plugins/host/workerPool.ts`, `server/plugins/quickjs/vm.ts`, `src/core/plugins/quickjs/modulePackVm.ts` |
 | Publisher                        | `src/core/publisher/`                                    |
 | CSS value sanitiser              | `src/core/css-sanitize/sanitiseCssValue.ts`              |
 | TypeBox helpers                  | `src/core/utils/typeboxHelpers.ts`                       |

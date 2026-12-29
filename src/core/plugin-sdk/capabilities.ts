@@ -93,7 +93,7 @@ export const PLUGIN_CAPABILITIES: PluginCapability[] = [
   {
     permission: 'cms.hooks',
     label: 'Subscribe to CMS lifecycle events and filters',
-    description: 'Allows the plugin server entrypoint to listen to publish events and to filter public pages as they are sent. It does not open anything another permission guards: entry events and the entry cells filter reach the plugin only for tables its content access covers, member events and members-only pages only if it may read site members, and previews of unpublished work never.',
+    description: 'Allows the plugin server entrypoint to listen to publish events and to filter public pages as they are sent. A filter can change anything on them, scripts included, except the page security policy. It does not open anything another permission guards: entry events and the entry cells filter reach the plugin only for tables its content access covers, member events and members-only pages only if it may read site members, and previews of unpublished work never.',
     risk: 'high',
     surfaces: ['server', 'cms'],
   },

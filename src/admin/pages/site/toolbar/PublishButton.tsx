@@ -244,7 +244,7 @@ export function PublishButton({
       id: 'schedule-publish',
       label: 'Schedule publish…',
       icon: CalendarSolidIcon,
-      disabled: !activePage || branchGate.onBranch || runtimeErrorCount > 0 || runtimeValidationPending,
+      disabled: !activePage || !enabled || branchGate.onBranch || runtimeErrorCount > 0 || runtimeValidationPending,
       onSelect: () => setScheduleDialogOpen(true),
       testId: 'toolbar-schedule-publish-action',
     },
@@ -310,6 +310,7 @@ export function PublishButton({
             entityLabel="page"
             title={activePage.title}
             onClose={() => setHistoryOpen(false)}
+            siteDocument
           />
         </Suspense>
       )}

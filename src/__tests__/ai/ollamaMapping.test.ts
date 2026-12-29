@@ -169,7 +169,7 @@ function makeRequest(serverCalls: unknown[]): AiStreamRequest {
     tools: [echoTool],
     modelId: 'llama3.3',
     modelCapabilities: { toolCalling: true, visionInput: false, toolResultImages: false, promptCache: false, streaming: true },
-    credentials: { id: 'cr', providerId: 'ollama', authMode: 'baseUrl', apiKey: null, baseUrl: 'http://localhost:11434' },
+    credentials: { id: 'cr', providerId: 'ollama', authMode: 'baseUrl', apiKey: null, baseUrl: 'http://localhost:11434', internalAddressAllowed: true },
     signal: new AbortController().signal,
     bridge,
     toolContextBase: { db: {} as never, userId: 'u1', scope: 'site', conversationId: 'c1', snapshot: {} },
@@ -249,6 +249,7 @@ describe('Ollama live model capabilities', () => {
       authMode: 'baseUrl',
       apiKey: 'proxy-secret',
       baseUrl: 'http://localhost:11434/',
+      internalAddressAllowed: true,
     })
 
     expect(models).toEqual([
@@ -293,6 +294,7 @@ describe('Ollama live model capabilities', () => {
       authMode: 'baseUrl',
       apiKey: 'proxy-secret',
       baseUrl: 'http://localhost:11434/',
+      internalAddressAllowed: true,
     }, 'llama4')
 
     expect(capabilities.visionInput).toBe(false)

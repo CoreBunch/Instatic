@@ -22,6 +22,8 @@ import {
   canManageDataTables,
   canManageTable,
   canPublishContentEntry,
+  canPublishRowsOf,
+  canRestructureRowsOf,
   canReadDataTables,
 } from '@admin/access'
 import type { DataRow, DataRowCells, DataRowStatus } from '@core/data/schemas'
@@ -66,13 +68,19 @@ export function DataPage() {
   const canEditRows = canEditAnyContent(permissionUser)
   const canCreateRows = canCreateContent(permissionUser)
   const canManageCustomTables = canManageDataTables(permissionUser)
-  const canDeleteRows = canEditRows
   const canExport = canExportData(permissionUser)
   const canImport = canImportData(permissionUser)
   // Reading a table's rows comes with the right to open the table.
   const canLoadRows = canReadDataTables(permissionUser)
 
   const workspace = useDataWorkspace({ shouldLoadRows: canLoadRows })
+  const openTable = workspace.selectedTable
+  const canRestructureRows = openTable !== null && canRestructureRowsOf(permissionUser, openTable)
+  const canDeleteRows = canEditRows && canRestructureRows
+  const canChangeRowStatus = canEditRows && openTable !== null && canPublishRowsOf(permissionUser, openTable)
+  function mayPublish(row: DataRow): boolean {
+    return openTable !== null && canPublishRowsOf(permissionUser, openTable) && canPublishContentEntry(permissionUser, row)
+  }
   const setRightPanel = useWorkspaceLayout((s) => s.setRightPanel)
   const openSiteImport = useAdminUi((s) => s.openSiteImport)
   const openSiteExport = useAdminUi((s) => s.openSiteExport)
@@ -134,7 +142,11 @@ export function DataPage() {
   }
 
   async function handleSaveRow(rowId: string, cells: DataRowCells) {
-    return workspace.saveRow(rowId, cells)
+    if (canRestructureRows || openTable === null) return workspace.saveRow(rowId, cells)
+    // Only the custom fields are this user's to change. The built-in ones on
+    // screen may be older than what someone building the site just saved.
+    const custom = new Set(openTable.fields.filter((field) => field.builtIn !== true).map((field) => field.id))
+    return workspace.saveRow(rowId, Object.fromEntries(Object.entries(cells).filter(([key]) => custom.has(key))))
   }
 
   function handleDraftStateChange(state: DataRowDraftState | null) {
@@ -163,11 +175,11 @@ export function DataPage() {
         ? workspace.rows.map((row) => row.id === flushedRow.id ? flushedRow : row)
         : workspace.rows
       const publishableRows = rows.filter((row) =>
-        hasDraftChanges(row) && canPublishContentEntry(permissionUser, row),
+        hasDraftChanges(row) && mayPublish(row),
       )
 
       for (const row of publishableRows) {
-        await workspace.publishRow(row.id)
+        await runStepUp(() => workspace.publishRow(row.id))
       }
 
       setPublishState('published')
@@ -178,6 +190,10 @@ export function DataPage() {
         location: 'data-workspace',
       })
     } catch (err) {
+      if (err instanceof Error && err.message === StepUpCancelledMessage) {
+        setPublishState('idle')
+        return
+      }
       console.error('[DataPage] Publish data failed:', err)
       setPublishState('error')
       pushToast({
@@ -255,7 +271,7 @@ export function DataPage() {
    * 'scheduled' value through without first picking a time.
    */
   async function handleSetRowStatus(rowId: string, status: DataRowStatus): Promise<DataRow> {
-    if (status === 'published') return workspace.publishRow(rowId)
+    if (status === 'published') return runStepUp(() => workspace.publishRow(rowId))
     if (status === 'scheduled') {
       throw new Error('Scheduling requires a target datetime — use the schedule dialog instead')
     }
@@ -266,7 +282,7 @@ export function DataPage() {
   const rowsWithDraftChanges = workspace.rows.filter(hasDraftChanges)
   const activeDraftDirty = activeDraft?.isDirty ?? false
   const hasPublishableChanges = activeDraftDirty || rowsWithDraftChanges.some((row) =>
-    canPublishContentEntry(permissionUser, row),
+    mayPublish(row),
   )
   const isSavingDraft = activeDraft?.isSaving ?? false
   const publishBusy = publishState === 'publishing'
@@ -324,6 +340,7 @@ export function DataPage() {
       onPublishRow={async (rowId) => workspace.publishRow(rowId)}
       onSetRowStatus={async (rowId, status) => workspace.setRowStatus(rowId, status)}
       canEdit={canEditRows}
+      canRestructure={canRestructureRows}
       canManageSchema={canManageSchema}
       canDelete={canDeleteTable}
       activeDraft={activeDraft}
@@ -407,9 +424,10 @@ export function DataPage() {
               selectedRowIds: rowIds,
               initialScope: 'selected',
             })}
-            canCreate={canCreateRows}
+            canCreate={canCreateRows && canRestructureRows}
             canEdit={canEditRows}
             canDelete={canDeleteRows}
+            canSetStatus={canChangeRowStatus}
             canExport={canExport}
           />
         )}

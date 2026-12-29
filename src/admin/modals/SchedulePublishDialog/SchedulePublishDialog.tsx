@@ -23,6 +23,7 @@ import type { DataRow } from '@core/data/schemas'
 import { Dialog } from '@ui/components/Dialog'
 import { Button } from '@ui/components/Button'
 import { DateTimePicker } from '@ui/components/DateTimePicker'
+import { StepUpCancelledMessage, useStepUp } from '@admin/shared/StepUp'
 import { getErrorMessage } from '@core/utils/errorMessage'
 import styles from './SchedulePublishDialog.module.css'
 
@@ -49,6 +50,7 @@ interface SchedulePublishDialogProps {
 // ---------------------------------------------------------------------------
 
 async function schedulePublish(
+  runStepUp: ReturnType<typeof useStepUp>['runStepUp'],
   rowId: string,
   next: Date,
   setBusy: (v: boolean) => void,
@@ -59,10 +61,11 @@ async function schedulePublish(
   setBusy(true)
   setError(null)
   try {
-    const row = await scheduleCmsDataRowPublish(rowId, next.toISOString())
+    const row = await runStepUp(() => scheduleCmsDataRowPublish(rowId, next.toISOString()))
     onScheduled(row)
     onClose()
   } catch (err) {
+    if (err instanceof Error && err.message === StepUpCancelledMessage) return
     console.error('[schedule-dialog] Schedule failed:', err)
     const message = getErrorMessage(err, 'Failed to schedule publish')
     setError(message)
@@ -101,6 +104,7 @@ export function SchedulePublishDialog({
   entityLabel,
   onScheduled,
 }: SchedulePublishDialogProps) {
+  const { runStepUp } = useStepUp()
   const initialValue = currentScheduledAt ? new Date(currentScheduledAt) : null
 
   const [error, setError] = useState<string | null>(null)
@@ -113,7 +117,7 @@ export function SchedulePublishDialog({
       setError('Scheduled time must be in the future.')
       return
     }
-    await schedulePublish(rowId, next, setBusy, setError, onScheduled, onClose)
+    await schedulePublish(runStepUp, rowId, next, setBusy, setError, onScheduled, onClose)
   }
 
   async function handleCancelSchedule() {

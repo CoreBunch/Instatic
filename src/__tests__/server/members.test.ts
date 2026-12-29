@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { createTestDb, type TestDb } from '../helpers/createTestDb'
 import { DEFAULT_MEMBER_SETTINGS, type CurrentMember } from '@core/members'
-import { configurePublicOrigins, resetPublicOrigins, stampSocketIp } from '../../../server/auth/security'
+import { BUN_SOCKET_IP_HEADER, configurePublicOrigins, resetPublicOrigins, stampSocketIp } from '../../../server/auth/security'
 import { handleMemberRequest, safeRedirectPath } from '../../../server/members/handlers'
 import { resetMemberLimits } from '../../../server/members/limits'
 import { flushBackgroundMail } from '../../../server/mail/background'
@@ -76,6 +76,8 @@ class Browser {
     // and `cookie` from an init object, as a browser would.
     const req = new Request(url, { method: 'POST', body })
     headers.forEach((value, name) => req.headers.set(name, value))
+    // With no public origin configured, only this machine gets links.
+    if (!req.headers.has(BUN_SOCKET_IP_HEADER)) stampSocketIp(req, '127.0.0.1')
     const res = await handleMemberRequest(req, this.db, url)
     this.remember(res)
     return res

@@ -59,15 +59,14 @@ import type { AiTool } from '../types'
 // Capability requirements (ANY-OF) — mirror the editor's change-class model
 // (structure / content / style — see server/writePolicy/siteDiff.ts and the
 // `site.structure.edit` gate on PUT /admin/api/cms/pages). Selection-time
-// gating only: persistence is independently re-validated server-side.
-// `site_get_node_html`, `site_read_document`, `site_open_document`, and `site_render_snapshot` are
-// reads/orientation tools backed by the browser snapshot and stay ungated
-// beyond the toolset's own write/read split.
+// gating only: persistence is independently re-validated server-side, and over
+// MCP `server/ai/mcp/siteAuthorization.ts` also checks the input of the tools
+// that can make more than one kind of change. The reads need `site.read`.
 // ---------------------------------------------------------------------------
 
 const SITE_STRUCTURE_CAPS: readonly CoreCapability[] = ['site.structure.edit']
 
-// Prop/label edits are the copy-editor surface; a structural editor may make
+// Prop edits are the copy-editor surface; a structural editor may make
 // them too.
 const SITE_CONTENT_CAPS: readonly CoreCapability[] = [
   'site.content.edit',
@@ -94,6 +93,7 @@ const getNodeHtmlTool: AiTool = {
   name: 'site_get_node_html',
   scope: 'site',
   execution: 'browser',
+  requiredCapabilities: ['site.read'],
   description:
     'Return the current HTML the published page would emit for a node subtree. Use before site_replace_node_html to read existing structure.',
   inputSchema: GetNodeHtmlInputSchema,
@@ -167,7 +167,7 @@ const renameNodeTool: AiTool = {
   name: 'site_rename_node',
   scope: 'site',
   execution: 'browser',
-  requiredCapabilities: SITE_CONTENT_CAPS,
+  requiredCapabilities: SITE_STRUCTURE_CAPS,
   description:
     "Set the node's display label in the DOM tree panel. Editor-only; doesn't affect rendered HTML.",
   inputSchema: RenameNodeInputSchema,
@@ -255,7 +255,7 @@ const patchCodeAssetTool: AiTool = {
   name: 'site_patch_code_asset',
   scope: 'site',
   execution: 'browser',
-  requiredCapabilities: SITE_STRUCTURE_CAPS,
+  requiredCapabilities: SITE_STYLE_CAPS,
   description:
     'Patch an existing script or stylesheet by exact text replacement. Requires the latest `expectedHash` from site_read_code_asset/site_list_code_assets to prevent stale edits. Each replacement must match exactly; if oldText occurs multiple times, either make oldText more specific or set replaceAll:true.',
   inputSchema: PatchCodeAssetInputSchema,
@@ -411,6 +411,7 @@ const renderSnapshotTool: AiTool = {
   name: 'site_render_snapshot',
   scope: 'site',
   execution: 'browser',
+  requiredCapabilities: ['site.read'],
   description:
     "Inspect the rendered canvas. Returns viewport and node geometry, image-load status, overflow/visibility warnings, and key computed styles including color, background image/clip, and WebKit text-mask values. Those computed fields expose cascade failures such as a shorthand resetting `background-clip:text`; compare them with source CSS from site_read_document. When the provider supports image-bearing tool results, a screenshot is also attached. Pass any configured `breakpointId` to render a readiness-aware one-shot frame at that exact width, independent of collapsed/disabled frames or Live mode (defaults to active; unknown ids error). Pass `nodeId` to crop the document to that node while preserving its HTML/body/ancestor paint; omit it for the full page.",
   inputSchema: RenderSnapshotInputSchema,

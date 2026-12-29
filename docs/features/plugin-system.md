@@ -9,7 +9,7 @@ A plugin is a zip package containing a `plugin.json` manifest and one or more bu
 ## TL;DR
 
 - **Package shape:** the CLI reads `instatic-plugin.config.ts` and emits a zip containing `plugin.json` plus entrypoint bundles (`server/index.js`, `editor/index.js`, admin app bundles, `modules/index.js`, `frontend/*.js`, optional `pack/site.json`).
-- **Runtime:** each server plugin has a Bun `Worker` (`server/plugins/pluginWorker.ts`) that owns one QuickJS VM (`server/plugins/quickjs/vm.ts`). The standalone server build bundles the worker as a second entrypoint. After a successful boot activation, the host clears a previous lifecycle error. Canvas module packs run in a separate QuickJS VM on the server (`server/plugins/modulePackVm.ts`) and as ESM in the browser editor. No host APIs leak into QuickJS.
+- **Runtime:** each server plugin has a Bun `Worker` (`server/plugins/pluginWorker.ts`) that owns one QuickJS VM (`server/plugins/quickjs/vm.ts`). The standalone server build bundles the worker as a second entrypoint. After a successful boot activation, the host clears a previous lifecycle error. Canvas module packs run in a separate QuickJS VM, on the server and in the browser editor (`src/core/plugins/quickjs/modulePackVm.ts`). No host APIs leak into QuickJS.
 - **SDK:** every API call goes through `api` — `api.plugin.*` for metadata + logging, `api.cms.*` for routes, storage, hooks, loops, settings, schedule, content, and media; `api.editor.*` for editor extensions; `api.dashboard.*` for dashboard widgets.
 - **Lifecycle:** `install` → `activate` → (optionally `deactivate` / `migrate`) → `uninstall`. Each hook is async-capable and isolated; if one throws, the host rolls back and parks the plugin in `error`.
 - **Permissions:** declared in `instatic-plugin.config.ts` / `plugin.json`, approved by the site owner at install time, enforced by the SDK at runtime. Outbound network also requires a `networkAllowedHosts` allowlist.
@@ -33,9 +33,9 @@ A plugin is a zip package containing a `plugin.json` manifest and one or more bu
 | Lifecycle event schema + types | `src/core/plugins/events.ts`              |
 | Worker host (server entrypoint) | `server/plugins/pluginWorker.ts`, `server/plugins/host/workerPool.ts` |
 | QuickJS VM factory (server entrypoint)| `server/plugins/quickjs/vm.ts`       |
-| Sandbox host (module pack VMs) | `server/plugins/modulePackVm.ts`          |
+| Sandbox host (module pack VMs) | `src/core/plugins/quickjs/modulePackVm.ts`, `src/admin/pages/plugins/utils/loadModulePack.ts` (editor) |
 | VM bootstrap source (typed)    | `server/plugins/quickjs/bootstrap/src/`   |
-| VM bootstrap generated artifacts | `server/plugins/quickjs/bootstrap/generated/` (run `bun run bootstrap:sync`) |
+| VM bootstrap generated artifacts | `server/plugins/quickjs/bootstrap/generated/`, `src/core/plugins/quickjs/generated/` (run `bun run bootstrap:sync`) |
 | Host RPC dispatcher            | `server/plugins/host/apiDispatch.ts`, `server/plugins/host/rpc.ts` |
 | Gated outbound fetch + SSRF guards | `server/plugins/host/network.ts`       |
 | Byte-safe body wire format     | `server/plugins/protocol/bodyEncoding.ts` |
@@ -84,7 +84,7 @@ assets/                  <- static assets shipped in the zip (optional)
 | Bundle | Format | Loaded by |
 |---|---|---|
 | `server/index.js` | IIFE facade assigning `globalThis.__plugin_exports` | Bun worker → QuickJS VM |
-| `modules/index.js` | ESM default export | Browser editor via dynamic import; server QuickJS after `server/plugins/modulePackVm.ts` rewrites the default export to `globalThis.__module_pack` |
+| `modules/index.js` | ESM default export | QuickJS VM, on the server and in the browser editor, after `src/core/plugins/quickjs/modulePackVm.ts` rewrites the default export to `globalThis.__module_pack` |
 | `editor/index.js` | ESM | Unsandboxed admin window via dynamic import |
 | Admin app bundles | ESM | Unsandboxed admin window via `adminPages[].content.kind === "app"` |
 | `frontend/*.js` | ESM | Published pages via manifest-declared `frontend.assets[]` |
@@ -421,6 +421,14 @@ The client-side `EventSource` connection is lazy: it opens on the first subscrib
 
 Plugin server code and canvas module packs run inside QuickJS compiled to WebAssembly. The sandbox is a separate JavaScript engine — it has its own globals, its own runtime, no FFI, no syscalls.
 
+### Module packs in the editor
+
+`modules.register` lets a plugin add modules to the canvas. It does not let the plugin act as the signed-in user, so the editor never `import()`s a module pack. `loadModulePack.ts` fetches the bundle as text and evaluates it in the same VM the publisher uses, with the same memory and time limits. The QuickJS runtime is downloaded with the first pack, not with the admin.
+
+- `render()` and `preview()` have no `window`, `document`, `fetch` or browser storage, in the editor as on the server. A `preview()` that needs one throws, and the canvas shows an empty module and logs the error. For a preview that needs a DOM, use `editorRuntime.sandbox`.
+- The HTML they return is sanitized before it reaches the canvas (`PLUGIN_PREVIEW_CONFIG` in `src/core/sanitize.ts`), because canvas frames share the admin's origin. Scripts, event handlers, script URLs and `srcdoc` are removed; an `<iframe>` is kept with `sandbox="allow-scripts"`. Published output is not affected.
+- Module CSS goes into the canvas frame, never into the admin's own document.
+
 ### What is NOT sandboxed — `editor.code`
 
 Editor entrypoints (`entrypoints.editor`) and app-kind admin pages (`adminPages[].content.kind === "app"`) are **not sandboxed**. The host dynamically `import()`s those bundles into the main admin window, where they run with the same privileges as the admin UI itself: every admin API with the operator's session cookie, browser storage, the full DOM. This is deliberate — editor extensions need real React and real host UI — but it is a categorically different trust level than the QuickJS surfaces.
@@ -469,7 +477,7 @@ Sandbox invariants are gated by `src/__tests__/architecture/plugin-sandbox-invar
 
 ### Resource limits and timeouts
 
-VM and request limits live in `server/plugins/quickjs/limits.ts`; the host-side RPC timeout in `server/plugins/host/workerPool.ts`.
+VM and request limits live in `src/core/plugins/quickjs/limits.ts`; the host-side RPC timeout in `server/plugins/host/workerPool.ts`.
 
 | Limit | Value | Enforced by |
 |---|---|---|
@@ -482,7 +490,7 @@ VM and request limits live in `server/plugins/quickjs/limits.ts`; the host-side 
 | Outbound request | 15 s (`DEFAULT_PLUGIN_FETCH_TIMEOUT_MS`), or the request's `timeout`, never more than the time left in the call less a handling margin | host timer in `performGatedFetch`; covers DNS, every redirect hop and the response body |
 | Worker RPC | 30 s (`DEFAULT_RPC_TIMEOUT_MS`); schedule runs get `maxDurationMs` + 10 s slack | host-side timeout in `requestFromWorker` |
 
-**The eval deadline covers every way plugin code can execute.** Each entry into VM execution — the bootstrap eval, the plugin bundle's top-level eval, every `__run*` dispatch (lifecycle, route, hook, loop, schedule, media), and the pending-jobs pump that runs timer callbacks (`setTimeout`/`setInterval` continuations) — registers a wall-clock deadline in a per-runtime registry (`server/plugins/quickjs/eval.ts`). One persistent interrupt handler aborts the runtime once the clock passes the latest active deadline, so concurrent evals on one context cannot strip each other's protection and a `while (true) {}` anywhere (top level, route handler, timer callback) is interrupted instead of wedging the worker thread.
+**The eval deadline covers every way plugin code can execute.** Each entry into VM execution — the bootstrap eval, the plugin bundle's top-level eval, every `__run*` dispatch (lifecycle, route, hook, loop, schedule, media), and the pending-jobs pump that runs timer callbacks (`setTimeout`/`setInterval` continuations) — registers a wall-clock deadline in a per-runtime registry (`src/core/plugins/quickjs/eval.ts`). One persistent interrupt handler aborts the runtime once the clock passes the latest active deadline, so concurrent evals on one context cannot strip each other's protection and a `while (true) {}` anywhere (top level, route handler, timer callback) is interrupted instead of wedging the worker thread.
 
 **What the plugin author sees on a deadline hit:** the call fails with QuickJS's `interrupted` error — schedule runs record it as `status: 'timeout'`, every other entry point surfaces it as an ordinary error (lifecycle failure, route 500, hook listener log line). Plugins that legitimately need more time should yield back to the host (await host calls, split work across schedule fires) rather than block in a tight loop.
 
@@ -511,7 +519,8 @@ is a build artifact, not the authoring surface.
   marshaling in `boundary.ts`. Host-injected globals (`__hostCall`, `__plugin_meta`,
   …) are declared in `globals.d.ts`.
 - **Bundled** to committed IIFE-string artifacts under
-  `server/plugins/quickjs/bootstrap/generated/` by `scripts/sync-plugin-bootstrap.ts`
+  `server/plugins/quickjs/bootstrap/generated/` (plugin VM) and
+  `src/core/plugins/quickjs/generated/` (module-pack VM) by `scripts/sync-plugin-bootstrap.ts`
   (via `Bun.build`). The shared `boundary.ts` is inlined into both — one
   source-level definition, no divergent inline copies.
 - **Consumed** by `bootstrap/index.ts` (concatenated after the polyfill shims for
@@ -531,11 +540,9 @@ boundary is unavoidable; the authoring surface is not.
 
 ### VM lifecycle and disposal
 
-Each `activateSandboxedPluginModulePack` call constructs one QuickJS context via `createModulePackVm` and registers it in `packsByPlugin` (`src/core/plugins/modulePackLoader.ts`). The emscripten runtime backing the QuickJS WASM is **not reclaimed by JS GC** — explicit disposal is mandatory.
+Each module pack runs in one QuickJS context built by `createModulePackVm`; `activatePluginModulePack` registers it in `packsByPlugin` (`src/core/plugins/modulePackLoader.ts`). The emscripten runtime backing the QuickJS WASM is **not reclaimed by JS GC** — explicit disposal is mandatory.
 
-`deactivatePluginModulePack` disposes the tracked VM (if any) before unregistering modules, and before installing the replacement on re-activation. `resetPluginModulePacks` (called on server reload) disposes every live VM. Without this discipline each activate/upgrade/restart cycle leaks one native context for the host-process lifetime.
-
-The browser editor path (`activatePluginModulePack`) evaluates the pack in the browser's own JS engine and registers no VM, so `packsByPlugin` stays empty on that path and dispose is a no-op.
+`deactivatePluginModulePack` disposes the tracked VM (if any) before unregistering modules, and before installing the replacement on re-activation. `resetPluginModulePacks` (called on server reload) disposes every live VM. Without this discipline each activate/upgrade/restart cycle leaks one native context for the lifetime of the server process or admin window.
 
 ### Disk-path containment
 
@@ -1021,6 +1028,8 @@ const name = await api.cms.hooks.emit('sync.done', { /* … */ })
 Adding a host event or filter means adding its name to `HostEventName` / `HostFilterName` in `src/core/plugins/hookBus.ts`, which does not compile until its rule is in the table. **The types enforce who a send is for**: `hookBus.emit` and `applyFilter` are overloaded by the kind of name, so a guarded host event (`GuardedHostEvent`: the entry and member events) and the cells filter REQUIRE a recipient check, a publish event and `publish.html` require a recipient check or the literal `'everyone'`, and only a plugin's own `plugin.*` event goes to every listener with no argument. Through the bus's own type, an alias, a helper that takes the bus, or an explicit `undefined` does not compile. A value typed more loosely than the bus (for example `{ emit(event: string, payload: unknown): Promise<void> }`) does get past the compiler, so the bus checks again when it runs: a guarded event or the cells filter without a recipient function throws, and so does a publish event or `publish.html` that names neither a check nor `'everyone'`. A missing recipient never means everyone. `GUARDED_EVENTS_MATCH_THEIR_RULES` in `hookRules.ts` fails to compile if the list of guarded names and the rule table disagree. **The gate test covers what types cannot.** `plugin-hook-rules.test.ts` then checks the call sites in `server/`: every name passed as a string literal to `hookBus.emit` / `applyFilter` has a rule; a literal name whose rule is per table or per permission is passed with a recipient check (the third argument of `emit`, the fourth of `applyFilter`); an `emit` whose name is not a literal passes one too, except the handler for plugin-emitted `plugin.*` events; per-table names are sent only from `server/publish/contentEvents.ts`; and `hookBus.filter` is called only by the two registration handlers that check first. It reads source text: a bus reached through another variable name is outside it.
 
 Every filter handler returns the same runtime value type it received. `src/core/plugins/hookBus.ts` checks each result before passing it to the next handler; a mismatched result keeps the previous value and logs the offending plugin ID. For example, `publish.html` returns a string and `content.entry.cells` returns an object, never `null`.
+
+A `publish.html` filter cannot change the page's Content-Security-Policy. When the returned document no longer starts with the head the host wrote, up to and including its CSP `<meta>`, `restoreCspMeta` (`src/core/publisher/cspPlan.ts`) puts a doctype and that `<meta>` before everything the filter returned. The policy is about where scripts come from, not which plugin wrote them: on a page whose policy allows the site's own files, a filter can add a `<script>` that points at one. Grant `cms.hooks` only to a plugin trusted with the pages. To load a script or style from a plugin, declare it in `frontend.assets[]`.
 
 `publish.html` handlers receive `{ pluginId, siteId, pageId, slug, path }`. `pageId` and `slug` identify the page document that was rendered; on an entry route they are the entry template's, the same for every entry. `path` is the page's canonical public pathname, so it differs per entry: `/` for the home page, `/about` for a page, `/posts/hello-world` for an entry. It always starts with `/`, has no trailing slash (except `/` itself) and no query string, and is percent-encoded the way a browser's `location.pathname` is (`/posts/caf%C3%A9`). The renderer derives it from what was rendered (`RendererOutput.path` in `server/publish/publicRenderer.ts`), never from the request line, so a bake, a live render and `republishAll` report the same value for one page, and `/about/` or `/about?utm=1` still report `/about`. The site's 404 page reports `/404` for every missed address. `path` is a pathname, not a URL: a plugin that needs an absolute canonical or `og:url` joins it to `api.cms.site.publicUrl()`.
 
@@ -1837,7 +1846,8 @@ export default definePlugin({
   - `server/plugins/quickjs/bootstrap/src/` — bootstrap TypeScript source (authored, typed, lintable)
   - `server/plugins/quickjs/bootstrap/generated/` — committed bootstrap artifacts (regenerate with `bun run bootstrap:sync`)
   - `scripts/sync-plugin-bootstrap.ts` — bundler that writes the generated artifacts
-  - `server/plugins/modulePackVm.ts` — module pack VM constructor
+  - `src/core/plugins/quickjs/modulePackVm.ts` — module pack VM constructor, shared by server and editor
+  - `src/admin/pages/plugins/utils/loadModulePack.ts` — loads a pack into that VM in the editor
   - `src/core/plugins/modulePackLoader.ts` — module pack lifecycle coordinator (activate, deactivate, reset, VM tracking)
   - `server/plugins/package.ts` — install / `assertSandboxSafe`
   - `server/plugins/scheduler.ts` — scheduled job dispatcher

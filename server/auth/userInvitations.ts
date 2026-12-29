@@ -13,7 +13,7 @@
  * The tokens live in `server/repositories/userInvitations.ts`.
  */
 import type { DbClient } from '../db/client'
-import { registerMailTemplate } from '@core/mail'
+import { ADMIN_MAIL_GROUP, registerMailTemplate } from '@core/mail'
 import { getMailDefaults } from '../mail/defaults'
 import { mailLinkOrigin } from '../mail/linkOrigin'
 import { mailDeliveryMode } from '../mail/send'
@@ -28,7 +28,7 @@ registerMailTemplate({
   key: USER_INVITATION_MAIL_KEY,
   label: 'Admin user invitation',
   description: 'Sent when someone is invited to sign in to the admin.',
-  group: 'Admin',
+  group: ADMIN_MAIL_GROUP,
   variables: [
     {
       name: 'link',

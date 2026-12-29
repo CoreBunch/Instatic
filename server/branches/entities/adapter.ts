@@ -61,6 +61,8 @@ export interface WriteNotices {
 
 export interface WriteContext {
   actorUserId: string | null
+  /** The actor may publish: a merge that moves a public row to another table, or brings a deleted one back, needs it. */
+  mayPublish: boolean
   notices: WriteNotices
 }
 

@@ -6,7 +6,7 @@ const realFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = realFetch })
 
 function creds(baseUrl: string | null): AiResolvedCredential {
-  return { id: 'c1', providerId: 'openai-compatible', authMode: 'baseUrl', apiKey: 'k', baseUrl }
+  return { id: 'c1', providerId: 'openai-compatible', authMode: 'baseUrl', apiKey: 'k', baseUrl, internalAddressAllowed: true }
 }
 
 describe('openai-compatible driver', () => {

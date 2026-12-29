@@ -73,7 +73,7 @@ import { MergeApplyError, MergeConflictsUnresolvedError, MergeUndoError,
 import { runPublishFlush } from '../../publish/publishFlush'
 import { expectedOrigin } from '../../auth/security'
 import { getActiveBranchPreview, revokeBranchPreviews } from '../../repositories/branchPreviews'
-import { requireCapability, requireStepUp } from '../../auth/authz'
+import { mayPublishEverything, requireCapability, requireStepUp } from '../../auth/authz'
 import { badRequest, forbidden, jsonResponse, methodNotAllowed, readValidatedBody } from '../../http'
 import { createAuditEvent } from '../../repositories/audit'
 import { branchExists, getBranch, listBranches, renameBranch } from '../../repositories/branches'
@@ -243,6 +243,7 @@ async function handleMergeApply(
       direction,
       resolutions: body.resolutions ?? {},
       actorUserId: user.id,
+      mayPublish: mayPublishEverything(user),
       ...(options.uploadsDir ? { uploadsDir: options.uploadsDir } : {}),
     })
   } catch (err) {
@@ -610,6 +611,7 @@ async function handleMergeUndo(
       branchId,
       direction,
       actorUserId: user.id,
+      mayPublish: mayPublishEverything(user),
       ...(options.uploadsDir ? { uploadsDir: options.uploadsDir } : {}),
     })
   } catch (err) {

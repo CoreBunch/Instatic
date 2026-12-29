@@ -60,6 +60,8 @@ export type SanitizerConfig = Config & {
    * belongs to, and only with a value it may take.
    */
   _scopedAttributes?: true
+  /** Keep `data:` images, which cannot run script. */
+  _allowDataImages?: true
 }
 
 export type DOMPurifyRuntime = {
@@ -132,6 +134,11 @@ function installAttributeHook(purifier: DOMPurifyRuntime): DOMPurifyRuntime {
           node.setAttribute?.('rel', 'noopener noreferrer')
         }
       }
+      if (node.tagName === 'IFRAME') {
+        // Only profiles that add the tag get here. An opaque origin: the frame
+        // cannot reach the page that embeds it, whatever it loads.
+        node.setAttribute?.('sandbox', 'allow-scripts')
+      }
       if (node.tagName === 'IMG') {
         const src = node.getAttribute?.('src') ?? ''
         const scheme = urlScheme(src)
@@ -140,7 +147,8 @@ function installAttributeHook(purifier: DOMPurifyRuntime): DOMPurifyRuntime {
         const normalized = normalizeUrlForParsing(src)
         const absoluteHttp = (scheme === 'http:' || scheme === 'https:') && /^https?:\/\//i.test(normalized)
         const relative = scheme === null && !normalized.startsWith('//')
-        if (normalized.includes('\\') || !(config._externalImagesOnly ? absoluteHttp : absoluteHttp || relative)) {
+        const dataImage = config._allowDataImages === true && /^data:image\//i.test(normalized)
+        if (!dataImage && (normalized.includes('\\') || !(config._externalImagesOnly ? absoluteHttp : absoluteHttp || relative))) {
           node.removeAttribute?.('src')
         }
         if (config._externalImagesOnly) {
@@ -277,6 +285,22 @@ export const RICHTEXT_CONTENT_CONFIG: SanitizerConfig = {
   ],
   _newTabForExternalLinksOnly: true,
   _scopedAttributes: true,
+}
+
+/**
+ * Canvas preview of a plugin module. The canvas shares the admin's origin, so
+ * a script or event handler in this HTML would run with the operator's
+ * session. Everything that only affects the look of the preview is kept,
+ * embeds included (each in a sandboxed frame).
+ */
+export const PLUGIN_PREVIEW_CONFIG: SanitizerConfig = {
+  ADD_TAGS: ['iframe'],
+  ADD_ATTR: ['target', 'allowfullscreen', 'frameborder'],
+  FORBID_ATTR: ['srcdoc'],
+  // Keeps a <style> the markup starts with.
+  FORCE_BODY: true,
+  _newTabForExternalLinksOnly: true,
+  _allowDataImages: true,
 }
 
 /**

@@ -10,7 +10,7 @@ Email a site sends to its members: one email to many (**broadcasts**), emails th
 - **Consent is separate from the account.** `marketing` email goes only to members whose `mail_preferences` row says `subscribed`. No row means never asked, which is not a yes. `service` email, a broadcast to all members included, goes to every active member with a confirmed address. See "Who gets it".
 - **One planner.** Every email to a member is a `mail_deliveries` row first. A unique index per broadcast and member, and per automation step and member, is what makes sending safe to repeat.
 - **Rendered when it leaves.** Consent, suppression, tags and the campaign's state are checked again at that moment.
-- **Capability:** `mail.manage`. Scheduling, resuming and switching on also need step-up. An automation that gives or takes away member tags also needs `members.manage` to save, copy or switch on, because a tag can open restricted pages; pausing it does not. So does subscribing members.
+- **Capability:** `mail.manage`. Scheduling, resuming and switching on also need step-up. An automation that gives or takes away member tags also needs `members.manage` to save, copy or switch on, because a tag can open restricted pages; pausing it does not. So does subscribing members. The connector and the site's own sender are the owner's alone ([email.md](email.md)); the sender of broadcasts and automations is not, because no sign-in or reset link goes out with it.
 
 ---
 

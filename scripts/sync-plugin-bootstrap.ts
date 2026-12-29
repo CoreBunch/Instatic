@@ -11,7 +11,9 @@
  *   - `server/plugins/quickjs/bootstrap/src/pluginRuntime.ts`   (full plugin VM)
  *   - `server/plugins/quickjs/bootstrap/src/modulePackRuntime.ts` (module-pack VM)
  * each to a single self-contained IIFE string via `Bun.build`, and emits them
- * as committed artifacts under `server/plugins/quickjs/bootstrap/generated/`.
+ * as committed artifacts: the plugin VM's beside its host in
+ * `server/plugins/quickjs/bootstrap/generated/`, the module-pack VM's in
+ * `src/core/plugins/quickjs/generated/`, because the editor runs that one too.
  * The host reads those constants and evaluates them in the VM
  * (`vm.ts` for the full plugin, `modulePackVm.ts` for module packs).
  *
@@ -39,14 +41,13 @@ import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dir, '..')
 const SRC_DIR = join(ROOT, 'server/plugins/quickjs/bootstrap/src')
-const GENERATED_DIR = join(ROOT, 'server/plugins/quickjs/bootstrap/generated')
 
 interface BootstrapArtifact {
   /** Entry .ts file, relative to SRC_DIR. */
   entry: string
   /** Exported constant name in the generated file. */
   constName: string
-  /** Committed output file, relative to GENERATED_DIR. */
+  /** Committed output file, relative to the repo root. */
   outFile: string
 }
 
@@ -54,12 +55,12 @@ const ARTIFACTS: BootstrapArtifact[] = [
   {
     entry: 'pluginRuntime.ts',
     constName: 'PLUGIN_BOOTSTRAP_SOURCE',
-    outFile: 'pluginBootstrap.ts',
+    outFile: 'server/plugins/quickjs/bootstrap/generated/pluginBootstrap.ts',
   },
   {
     entry: 'modulePackRuntime.ts',
     constName: 'MODULE_PACK_BOOTSTRAP_SOURCE',
-    outFile: 'modulePackBootstrap.ts',
+    outFile: 'src/core/plugins/quickjs/generated/modulePackBootstrap.ts',
   },
 ]
 
@@ -139,14 +140,14 @@ async function main(): Promise<number> {
   if (check) {
     const stale: string[] = []
     for (const { outFile, content } of built) {
-      const path = join(GENERATED_DIR, outFile)
+      const path = join(ROOT, outFile)
       const current = existsSync(path) ? readFileSync(path, 'utf8') : ''
       if (current !== content) stale.push(outFile)
     }
     if (stale.length > 0) {
       console.error(
         `[bootstrap:check] generated bootstrap is stale:\n` +
-          stale.map((f) => `    - generated/${f}`).join('\n') +
+          stale.map((f) => `    - ${f}`).join('\n') +
           `\n\n  Run \`bun run bootstrap:sync\` to regenerate.\n`,
       )
       return 1
@@ -156,11 +157,10 @@ async function main(): Promise<number> {
   }
 
   for (const { outFile, content } of built) {
-    writeFileSync(join(GENERATED_DIR, outFile), content)
+    writeFileSync(join(ROOT, outFile), content)
   }
   console.error(
-    `[sync-plugin-bootstrap] wrote ${built.length} artifact(s) to ` +
-      `server/plugins/quickjs/bootstrap/generated/.`,
+    `[sync-plugin-bootstrap] wrote ${built.length} artifact(s).`,
   )
   return 0
 }

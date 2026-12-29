@@ -29,6 +29,10 @@
  *     data.system.tables.manage  — add custom fields + set primary field on a
  *                                  system table (identity + built-ins frozen)
  *
+ * Pages, components and layouts are rows too, but they are the site. Changing
+ * what one is takes `site.structure.edit` and changing whether it is public
+ * takes `pages.publish`, on top of the content capability, as in the editor.
+ *
  * A principal is anything that carries a user id and a capability set: the
  * session user on an HTTP request, or the connector identity behind an AI
  * tool call. Row predicates never need more than that.
@@ -39,6 +43,7 @@ import type { DbClient } from '../db/client'
 import type { BranchScope } from '../branches/scope'
 import { getDataRow, getDataTable } from '../repositories/data'
 import type { DataRow, DataTable } from '@core/data/schemas'
+import { holdsSiteDocuments } from '@core/data/systemTableGuard'
 
 export interface DataPrincipal {
   id: string
@@ -188,13 +193,36 @@ export function canEditDataRow(principal: DataPrincipal, row: OwnedDataRow): boo
     (ownsDataRow(principal, row) && userHasCapability(principal, 'content.edit.own'))
 }
 
-export function canPublishDataRow(principal: DataPrincipal, row: OwnedDataRow): boolean {
-  return userHasCapability(principal, 'content.publish.any') ||
-    (ownsDataRow(principal, row) && userHasCapability(principal, 'content.publish.own'))
+type TableFamily = Pick<DataTable, 'system' | 'kind'>
+
+/** Whether the principal may add, remove and rewrite the rows a table holds, as far as the table goes. */
+export function mayRestructure(principal: DataPrincipal, table: TableFamily): boolean {
+  return !holdsSiteDocuments(table) || userHasCapability(principal, 'site.structure.edit')
 }
 
-/** A row-level permission predicate: `canReadDataRow`, `canEditDataRow`, or `canPublishDataRow`. */
-export type RowCheck = (principal: DataPrincipal, row: OwnedDataRow) => boolean
+/** Row check for removing, moving, restoring or wholly rewriting a row. */
+export function canRestructureDataRow(principal: DataPrincipal, row: OwnedDataRow, table: TableFamily): boolean {
+  return canEditDataRow(principal, row) && mayRestructure(principal, table)
+}
+
+function mayChangePublication(principal: DataPrincipal, table: TableFamily): boolean {
+  return !holdsSiteDocuments(table) || userHasCapability(principal, 'pages.publish')
+}
+
+/** Row check for taking a row offline or back to draft. */
+export function canRetractDataRow(principal: DataPrincipal, row: OwnedDataRow, table: TableFamily): boolean {
+  return canEditDataRow(principal, row) && mayChangePublication(principal, table)
+}
+
+export function canPublishDataRow(principal: DataPrincipal, row: OwnedDataRow, table: TableFamily): boolean {
+  return mayChangePublication(principal, table) && (
+    userHasCapability(principal, 'content.publish.any') ||
+    (ownsDataRow(principal, row) && userHasCapability(principal, 'content.publish.own'))
+  )
+}
+
+/** A row-level permission predicate: one of the `can…DataRow` functions above. */
+export type RowCheck = (principal: DataPrincipal, row: OwnedDataRow, table: TableFamily) => boolean
 
 export type RowAccess =
   | { kind: 'ok'; row: DataRow; table: DataTable }
@@ -221,6 +249,6 @@ export async function resolveRowAccess(
   if (!row) return { kind: 'not-found' }
   const table = await getDataTable(db, scope, row.tableId)
   if (!table || !canReadTable(principal, table)) return { kind: 'not-found' }
-  if (!check(principal, row)) return { kind: 'forbidden', row, table }
+  if (!check(principal, row, table)) return { kind: 'forbidden', row, table }
   return { kind: 'ok', row, table }
 }

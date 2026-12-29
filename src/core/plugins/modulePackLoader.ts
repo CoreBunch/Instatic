@@ -2,9 +2,9 @@
  * Plugin module pack loader.
  *
  * Activated alongside the plugin's editor entrypoint when the plugin has the
- * `modules.register` permission and `entrypoints.modules` set. The default
- * export of the module pack is either an array of `PluginModuleDefinition`
- * or a function that returns one. The host wraps each definition into a
+ * `modules.register` permission and `entrypoints.modules` set. The pack
+ * itself runs in a QuickJS VM (`quickjs/modulePackVm.ts`) on the server and in
+ * the editor alike. The host wraps each definition it reports into a
  * full host `ModuleDefinition` (see `moduleAdapter.ts`) and registers it
  * with the canvas registry.
  *
@@ -13,7 +13,7 @@
  * keeps `src/core/` free of runtime React imports (Constraint #179).
  *
  * Lifecycle:
- *   - `activatePluginModulePack(manifest, mod, componentFactory)` — register
+ *   - `activatePluginModulePack(manifest, pack, componentFactory)` — register
  *     every module declared by the plugin pack.
  *   - `deactivatePluginModulePack(pluginId)` — unregister every module that
  *     was registered for this plugin id.
@@ -25,17 +25,13 @@ import type {
 } from '@core/module-engine'
 import type { PluginManifest } from '@core/plugin-sdk'
 import type {
-  PluginEditorRuntime,
   PluginModuleDefinition,
-  PluginModuleDependencies,
-  PluginModulePackEntrypoint,
-  PluginModulesEntrypointModule,
 } from '@core/plugin-sdk'
 import { assertPluginPermission } from '@core/plugin-sdk'
+import type { SandboxedModulePack } from './quickjs/modulePackVm'
 import {
   pluginModuleToHostModule,
   readEmittedClassNames,
-  PluginModuleValidationError,
   type PluginModuleComponentFactory,
 } from './moduleAdapter'
 
@@ -48,23 +44,8 @@ const registeredByPlugin = new Map<string, Set<string>>()
 // Live sandboxed VMs by plugin id. Tracked so every lifecycle teardown can
 // dispose the QuickJS context — the emscripten runtime is not reclaimed by JS
 // GC, so without this each activate/upgrade/restart cycle leaks one native
-// context for the host-process lifetime (ISS-033). Stays empty on the browser
-// editor path (activatePluginModulePack), where there is no VM.
+// context for the lifetime of the host process or admin window (ISS-033).
 const packsByPlugin = new Map<string, SandboxedModulePack>()
-
-function resolveDefinitions(
-  pluginId: string,
-  entry: PluginModulePackEntrypoint,
-): PluginModuleDefinition[] {
-  const value = typeof entry === 'function' ? entry({ pluginId }) : entry
-  if (!Array.isArray(value)) {
-    throw new PluginModuleValidationError(
-      `Plugin "${pluginId}" module pack entrypoint must default-export an array (or a function returning one).`,
-      pluginId,
-    )
-  }
-  return value
-}
 
 /**
  * Stub component used on the server. The publisher never reads
@@ -76,30 +57,6 @@ const STUB_COMPONENT_FACTORY: PluginModuleComponentFactory = () => {
   return ((): never => {
     throw new Error('Plugin module React component is not available on the server.')
   }) as unknown as ComponentType<ModuleComponentProps>
-}
-
-export function activatePluginModulePack(
-  manifest: PluginManifest,
-  mod: PluginModulesEntrypointModule,
-  componentFactory: PluginModuleComponentFactory = STUB_COMPONENT_FACTORY,
-): void {
-  assertPluginPermission(manifest, 'modules.register')
-
-  const definitions = resolveDefinitions(manifest.id, mod.default)
-  // Replace any previous registrations for this plugin id atomically.
-  deactivatePluginModulePack(manifest.id)
-  const ids = new Set<string>()
-  for (const definition of definitions) {
-    const hostModule = pluginModuleToHostModule(
-      manifest.id,
-      definition,
-      componentFactory,
-      manifest.grantedPermissions ?? [],
-    )
-    registry.registerOrReplace(hostModule)
-    ids.add(hostModule.id)
-  }
-  registeredByPlugin.set(manifest.id, ids)
 }
 
 export function deactivatePluginModulePack(pluginId: string): void {
@@ -137,53 +94,15 @@ export function resetPluginModulePacks(): void {
   registeredByPlugin.clear()
 }
 
-// ---------------------------------------------------------------------------
-// Sandboxed activation — server-side
-// ---------------------------------------------------------------------------
-
 /**
- * Minimal interface for a sandboxed module pack. Matches the shape of
- * `server/plugins/modulePackVm.ts:ModulePackVm` but is declared here so
- * `src/core/` stays free of the server's QuickJS dependency at the type
- * level. The runtime instance is created by the server and handed in.
+ * Register every module of a sandboxed pack. Each module's render is a thunk
+ * that calls back into the QuickJS VM: plugin render code never touches the
+ * host, whether that is the server process or the admin window.
  */
-export interface SandboxedModulePack {
-  readonly pluginId: string
-  readonly modules: ReadonlyArray<{
-    id: string
-    name: string
-    description?: string
-    category: string
-    version: string
-    defaults: Record<string, unknown>
-    schema: Record<string, unknown>
-    canHaveChildren?: boolean
-    htmlTag?: string
-    /** As authored inside the VM; validated by `readEmittedClassNames`. */
-    emittedClassNames?: unknown
-    hasPreview: boolean
-    /** Package dependencies declared by the module — surfaced in the Dependencies Panel. */
-    dependencies?: PluginModuleDependencies
-    /** Optional iframe-backed editor preview source. */
-    editorRuntime?: PluginEditorRuntime
-  }>
-  render(moduleId: string, props: Record<string, unknown>, children: string[]): { html: string; css?: string; js?: string }
-  preview(moduleId: string, props: Record<string, unknown>, children: string[]): { html: string; css?: string; js?: string }
-  dispose(): void
-}
-
-/**
- * Register every module in a sandboxed pack. Used by the server-side
- * lifecycle handler. Each module's render is a thunk that calls back into
- * the QuickJS VM — plugin render code never touches the host process.
- *
- * The browser path uses `activatePluginModulePack(manifest, mod, factory)`
- * which evaluates the pack in the browser's JS context. That isn't a
- * security boundary (XSS scope, not RCE), so no VM there.
- */
-export function activateSandboxedPluginModulePack(
+export function activatePluginModulePack(
   manifest: PluginManifest,
   pack: SandboxedModulePack,
+  componentFactory: PluginModuleComponentFactory = STUB_COMPONENT_FACTORY,
 ): void {
   assertPluginPermission(manifest, 'modules.register')
 
@@ -217,7 +136,7 @@ export function activateSandboxedPluginModulePack(
     const hostModule = pluginModuleToHostModule(
       manifest.id,
       definition,
-      STUB_COMPONENT_FACTORY,
+      componentFactory,
       manifest.grantedPermissions ?? [],
     )
     registry.registerOrReplace(hostModule)

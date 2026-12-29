@@ -55,6 +55,8 @@ const STRATEGY_OPTIONS: ReadonlyArray<{
   },
 ]
 
+const NO_MEDIA_PERMISSION = 'Your role cannot change the media library this way, so it is left out'
+
 export function CmsBundleAnalyzeStep({
   state,
   siteName,
@@ -166,11 +168,23 @@ export function CmsBundleAnalyzeStep({
           ? renderCmsTable(state, activeCategory.tableId, tableRows, tableSelection, selectTableAll, selectTableNone, toggleTableRow)
           : null
       case 'media':
+        if (!state.mediaAllowed) {
+          return renderCmsToggleCategory({
+            title: 'Media',
+            sub: NO_MEDIA_PERMISSION,
+            count: 0,
+            total: state.bundle.media?.length ?? 0,
+            checked: false,
+            disabled: true,
+            onCheckedChange: () => {},
+          })
+        }
         return renderCmsMedia(state, selectAllMedia, selectNoMedia, toggleMedia)
       case 'mediaFolders':
         return renderCmsToggleCategory({
           title: 'Media folders',
-          sub: 'Restore the media library folder tree',
+          sub: state.mediaAllowed ? 'Restore the media library folder tree' : NO_MEDIA_PERMISSION,
+          disabled: !state.mediaAllowed,
           count: state.selection.includeMediaFolders ? state.bundle.mediaFolders?.length ?? 0 : 0,
           total: state.bundle.mediaFolders?.length ?? 0,
           checked: state.selection.includeMediaFolders,
@@ -522,6 +536,7 @@ function renderCmsToggleCategory(input: {
   count: number
   total: number
   checked: boolean
+  disabled?: boolean
   onCheckedChange: (checked: boolean) => void
 }) {
   return (
@@ -541,6 +556,7 @@ function renderCmsToggleCategory(input: {
           </div>
           <Switch
             checked={input.checked}
+            disabled={input.disabled}
             switchSize="sm"
             onCheckedChange={input.onCheckedChange}
             aria-label={`Include ${input.title}`}

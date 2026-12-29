@@ -22,7 +22,7 @@
  * `./host/settingsSync.ts`.
  *
  * Plugin canvas-module packs (`entrypoints.modules`) now run inside their
- * own QuickJS-WASM sandbox (`server/plugins/modulePackVm.ts`) — render
+ * own QuickJS-WASM sandbox (`src/core/plugins/quickjs/modulePackVm.ts`) — render
  * functions are sync-evaluated in the VM per page node so a malicious or
  * buggy pack cannot reach the host's filesystem, env, or network without
  * going through the gated SDK surface.
@@ -41,9 +41,10 @@ import {
 } from '../repositories/plugins'
 import { disableSchedulesNotReclaimedSince } from '../repositories/pluginSchedules'
 import type { PluginManifest } from '@core/plugin-sdk'
-import { createModulePackVm, type ModulePackVm } from './modulePackVm'
+import { createModulePackVm, type SandboxedModulePack } from '@core/plugins/quickjs/modulePackVm'
+import { getWasmModule } from './quickjs/vm'
 import {
-  activateSandboxedPluginModulePack,
+  activatePluginModulePack,
   resetPluginModulePacks,
 } from '@core/plugins/modulePackLoader'
 import { jsonResponse } from '../http'
@@ -207,14 +208,14 @@ export async function unloadPlugin(pluginId: string): Promise<void> {
 export async function loadPluginModulePack(
   manifest: PluginManifest,
   uploadsDir?: string,
-): Promise<ModulePackVm | null> {
+): Promise<SandboxedModulePack | null> {
   assertPluginRunsOnThisHost(manifest)
   if (!uploadsDir || !manifest.assetBasePath || !manifest.entrypoints?.modules) return null
   const relativeBase = manifest.assetBasePath.replace(/^\/uploads\/?/, '')
   const entryPath = join(uploadsDir, relativeBase, manifest.entrypoints.modules)
   assertPathWithin(uploadsDir, entryPath)
   const packSource = await readFile(entryPath, 'utf-8')
-  return await createModulePackVm({ pluginId: manifest.id, packSource })
+  return createModulePackVm({ wasm: await getWasmModule(), pluginId: manifest.id, packSource })
 }
 
 // ---------------------------------------------------------------------------
@@ -525,7 +526,7 @@ export async function activateInstalledServerPlugins(
     ) {
       try {
         const pack = await loadPluginModulePack(manifest, uploadsDir)
-        if (pack) activateSandboxedPluginModulePack(manifest, pack)
+        if (pack) activatePluginModulePack(manifest, pack)
         else bootSucceeded = false
       } catch (err) {
         bootSucceeded = false

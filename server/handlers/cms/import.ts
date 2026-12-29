@@ -39,22 +39,24 @@ import { BundleAttachmentError } from '../../repositories/bundleAttachments'
  *   bundles carrying a `site`:     ALSO `site.structure.edit` (the site
  *                                  shell replace is a structural edit)
  *   bundles that publish:          ALSO `pages.publish`, `content.publish.any`
- *                                  AND step-up (published versions, or a
- *                                  `scheduled` row on main)
+ *                                  AND step-up (published versions, a
+ *                                  `scheduled` row on main, or a live row
+ *                                  on main taken offline or moved)
  */
 import { validateBundlePublication, BundlePublicationError } from '../../repositories/bundlePublication'
-import { applySiteBundle, removeDeletedMediaFiles, SYSTEM_TABLE_IDS } from './importApply'
+import { applySiteBundle, changesLiveRow, removeDeletedMediaFiles, SYSTEM_TABLE_IDS } from './importApply'
 import { canManageTable, canReadDataRow, canReadTable } from '../../auth/dataAccess'
 import { isGrantableMemberTag } from '@core/members'
+import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { DbClient } from '../../db/client'
 import { validateAndSanitizeMediaBytes, resolveMediaWriteTarget } from './importMediaValidation'
 import { mediaContentHash } from './mediaUpload'
-import { requireCapability, requireStepUp, userHasCapability } from '../../auth/authz'
+import { mayPublishEverything, requireCapability, requireStepUp, userHasCapability } from '../../auth/authz'
 import type { AuthUser } from '../../repositories/users'
 import type { DataTable } from '@core/data/schemas'
-import { importMediaAsset, assignAssetToFolders } from '../../repositories/media'
+import { importMediaAsset, assignAssetToFolders, listStoredMediaIds } from '../../repositories/media'
 import { jsonResponse, readJsonBodyBytes, validatedJsonBytes } from '../../http'
 import { parseValue, Type } from '@core/utils/typeboxHelpers'
 import { ChangedBranchError, ReviewedBranchSchema } from '../../branches/review'
@@ -62,7 +64,7 @@ import { SiteBundleSchema, ImportStrategySchema, ImportResultSchema, type Import
 import { CMS_API_PREFIX, requestAuditContext, type CmsHandlerOptions } from './shared'
 import { createAuditEvent } from '../../repositories/audit'
 import { isMainScope, type BranchScope } from '../../branches/scope'
-import { listDataRowTableFamilies } from '../../repositories/data/rows'
+import { listStoredRowPlaces } from '../../repositories/data/rows'
 import { listDataTables } from '../../repositories/data/tables'
 
 /** ZIP local-file-header magic (`PK\x03\x04`) — enough to tell an archive from JSON. */
@@ -137,6 +139,8 @@ export async function handleImportRoute(
   if (shellDenied) return shellDenied
   const lockDenied = authorizeImportedDependencyLock(user, bundle)
   if (lockDenied) return lockDenied
+  const mediaDenied = await authorizeImportedMedia(db, user, bundle, strategy, options.uploadsDir)
+  if (mediaDenied) return mediaDenied
   const tablesDenied = await authorizeImportedTables(db, scope, user, bundle, strategy)
   if (tablesDenied) return tablesDenied
 
@@ -145,7 +149,7 @@ export async function handleImportRoute(
 
   const publicationInvalid = validateImportedPublication(bundle)
   if (publicationInvalid) return publicationInvalid
-  const publicationDenied = await authorizeImportedPublication(req, db, user, scope, bundle)
+  const publicationDenied = await authorizeImportedPublication(req, db, user, scope, bundle, strategy)
   if (publicationDenied) return publicationDenied
 
   const applied = await applySiteBundle(db, scope, {
@@ -154,6 +158,7 @@ export async function handleImportRoute(
     strategy,
     carriesMedia: bundle.media !== undefined,
     mayChangePageStructure: userHasCapability(user, 'site.structure.edit'),
+    mayPublish: mayPublishEverything(user),
     uploadsDir: options.uploadsDir,
   }).catch((err: unknown) => {
     if (err instanceof ChangedBranchError) return jsonResponse({ error: err.message, code: 'branch_changed' }, { status: 409 })
@@ -284,6 +289,58 @@ export function authorizeImportedShell(user: AuthUser, carriesSite: boolean): Re
 }
 
 /**
+ * `data.import` lets the caller apply a bundle, not manage the media library.
+ * The media part asks for what the media routes ask for: adding files or
+ * folders is `media.write`, putting a file where one already is
+ * `media.replace`, and a `replace` that empties the files or folders
+ * `media.delete`.
+ * Shared with the archive endpoint.
+ */
+export async function authorizeImportedMedia(
+  db: DbClient,
+  user: AuthUser,
+  bundle: {
+    site?: unknown
+    media?: ReadonlyArray<{ id: string; storagePath: string }>
+    mediaFolders?: readonly unknown[]
+  },
+  strategy: ImportStrategy,
+  uploadsDir: string | undefined,
+): Promise<Response | null> {
+  const denied = (action: string): Response =>
+    jsonResponse({ error: `You do not have permission to ${action}. Import this bundle without its media.` }, { status: 403 })
+  const media = bundle.media ?? []
+  if ((media.length > 0 || (bundle.mediaFolders?.length ?? 0) > 0) && !userHasCapability(user, 'media.write')) {
+    return denied('add media')
+  }
+  // What `applySiteBundle` empties on a `replace`: folders whenever the bundle
+  // carries that part, even an empty one, and files when the shell comes along.
+  const empties = bundle.mediaFolders !== undefined || (bundle.media !== undefined && bundle.site !== undefined)
+  if (strategy === 'replace' && empties && !userHasCapability(user, 'media.delete')) {
+    return denied('replace the media library')
+  }
+  if (media.length > 0 && !userHasCapability(user, 'media.replace') && await landsOnExistingMedia(db, media, uploadsDir)) {
+    return denied('replace existing media files')
+  }
+  return null
+}
+
+/** By id, and by path on disk: a new id at a stored path overwrites that file just the same. */
+async function landsOnExistingMedia(
+  db: DbClient,
+  media: ReadonlyArray<{ id: string; storagePath: string }>,
+  uploadsDir: string | undefined,
+): Promise<boolean> {
+  const stored = await listStoredMediaIds(db)
+  if (media.some((asset) => stored.has(asset.id))) return true
+  if (!uploadsDir) return false
+  for (const asset of media) {
+    if (existsSync(resolveMediaWriteTarget(uploadsDir, asset.storagePath))) return true
+  }
+  return false
+}
+
+/**
  * A bundle whose site or published snapshots lock runtime packages makes the
  * server install them, which is what `runtime.dependencies` is for. Shared
  * with the archive endpoint.
@@ -400,7 +457,7 @@ export async function authorizeImportedTables(
     }
   }
 
-  const current = await listDataRowTableFamilies(db, scope, [...new Set(bundle.rows.map((row) => row.id))])
+  const current = await listStoredRowPlaces(db, scope, [...new Set(bundle.rows.map((row) => row.id))])
   if (!current.every((row) => canReadTable(user, row))) return denied
   // An importer held to its own rows may not replace, or learn of, a row that
   // is someone else's: the bundle row would land on it by id.
@@ -467,12 +524,24 @@ export function validateImportedPublication(bundle: SiteBundle): Response | null
   }
 }
 
+/** Whether an overwrite takes a live row offline or moves it to another table. */
+async function landsOnLiveRow(db: DbClient, scope: BranchScope, rows: SiteBundle['rows']): Promise<boolean> {
+  const live = new Map((await listStoredRowPlaces(db, scope, rows.map((row) => row.id)))
+    .flatMap((stored) => (stored.live ? [[stored.id, stored.tableId] as const] : [])))
+  return rows.some((row) => {
+    const tableId = live.get(row.id)
+    return tableId !== undefined && changesLiveRow(row, tableId)
+  })
+}
+
 /**
- * Making imported content public is a publish operation. A bundle does that
- * in two ways: it restores published versions (with their scripts and shared
- * resources), or it carries a `scheduled` row, which on main the scheduler
- * publishes when it falls due. A branch has no scheduler, so a schedule
- * imported into one publishes nothing.
+ * Changing what the public sees is a publish operation. A bundle does that by
+ * restoring published versions (with their scripts and shared resources), by
+ * carrying a `scheduled` row, which on main the scheduler publishes when it
+ * falls due, or by landing on a row that is live: one it gives another status
+ * goes offline, and one it puts in another table is served there, under that
+ * table's address and access rule. A branch serves and schedules nothing.
+ * `replace` empties the site first and asks for its own rights.
  */
 export async function authorizeImportedPublication(
   req: Request,
@@ -480,12 +549,14 @@ export async function authorizeImportedPublication(
   user: AuthUser,
   scope: BranchScope,
   bundle: SiteBundle,
+  strategy: ImportStrategy,
 ): Promise<Response | null> {
   const restoresVersions = bundle.publication?.rows.some((row) => row.versions.length > 0) ?? false
   const schedulesPublish = isMainScope(scope) && bundle.rows.some((row) => row.status === 'scheduled')
-  if (!restoresVersions && !schedulesPublish) return null
-  if (!userHasCapability(user, 'pages.publish') || !userHasCapability(user, 'content.publish.any')) {
-    return jsonResponse({ error: 'Importing published or scheduled content requires page and content publishing permissions' }, { status: 403 })
+  const changesLiveRow = isMainScope(scope) && strategy === 'merge-overwrite' && await landsOnLiveRow(db, scope, bundle.rows)
+  if (!restoresVersions && !schedulesPublish && !changesLiveRow) return null
+  if (!mayPublishEverything(user)) {
+    return jsonResponse({ error: 'Importing published or scheduled content, or changing where or whether a published row is served, requires page and content publishing permissions' }, { status: 403 })
   }
   return requireStepUp(req, db, user)
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { createTestDb, type TestDb } from '../helpers/createTestDb'
 import { DEFAULT_MEMBER_SETTINGS } from '@core/members'
-import { resetPublicOrigins } from '../../../server/auth/security'
+import { resetPublicOrigins, stampSocketIp } from '../../../server/auth/security'
 import { setMemberSuspended, signOutMemberEverywhere } from '../../../server/members/admin'
 import { memberAppRequestFrame } from '../../../server/members/apps/approval'
 import { handleMemberOAuthRequest, resetMemberAppLimits } from '../../../server/members/apps/handler'
@@ -97,6 +97,8 @@ describe('sign-in for apps', () => {
     const req = new Request(url, { method: init.method ?? 'GET', body: init.body })
     // Set after construction: the test DOM's Request drops `cookie` and `origin` from an init object.
     for (const [name, value] of Object.entries(init.headers ?? {})) req.headers.set(name, value)
+    // With no public origin configured, only this machine gets links.
+    stampSocketIp(req, '127.0.0.1')
     return handleMemberRequest(req, t.db, url)
   }
 

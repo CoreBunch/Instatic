@@ -337,7 +337,7 @@ There is no shared dashboard aggregate request and no dashboard-wide date range.
 
 `useOnboardingState(enabled)` returns `{ facts, refresh }`. `facts` is `OnboardingFacts`: one boolean per step id plus `loading`. The hook reads the site, the `pages` stats, the mail overview, the users list, and the plugin list concurrently in one `Promise.allSettled`, then maps them through the pure `deriveOnboardingFacts`. A read that fails leaves its step not done. With `enabled` false nothing is fetched.
 
-Who sees it: `canRunOnboarding(user)` requires `site.structure.edit`, `mail.manage`, `users.manage`, and `plugins.install`, so the guide never points at a workspace the user cannot open. `DashboardPage` shows the panel when all of these hold: `canRunOnboarding(user)`, the layout preference has loaded, `layout.onboardingDismissed` is false, and `facts.loading` is false. Waiting for both reads keeps the panel from flashing at a user who dismissed it.
+Who sees it: `canRunOnboarding(user)` requires the owner (only the owner can set up email), `site.structure.edit`, `users.manage`, and `plugins.install`, so the guide never points at a workspace the user cannot open. `DashboardPage` shows the panel when all of these hold: `canRunOnboarding(user)`, the layout preference has loaded, `layout.onboardingDismissed` is false, and `facts.loading` is false. Waiting for both reads keeps the panel from flashing at a user who dismissed it.
 
 Step states in the panel are `done`, `next`, and `todo`. The first step that is not done is `next` and is the only one with a primary button; later open steps use a secondary button and done steps a ghost button. Every step's button stays usable, so steps can be taken in any order.
 

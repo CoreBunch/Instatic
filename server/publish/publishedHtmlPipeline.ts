@@ -18,7 +18,8 @@
  *      `<form>` tags; appends the page's module-JS `<script defer>` tags.
  *   3. `publish.html` filter — the escape hatch for non-tag mutations
  *      (link rewriting, redaction, JSON-LD enrichment). Plugins
- *      transform the document by string ops here.
+ *      transform the document by string ops here. The page's CSP is not
+ *      theirs to change: `restoreCspMeta` puts it back if a filter did.
  *   4. `publish.after` event — companion to `publish.before` so plugins
  *      can tear down their per-render bookkeeping.
  *
@@ -30,6 +31,7 @@
 
 import type { DbClient } from '../db/client'
 import { hookBus, type EveryRecipient, type HookRecipientCheck } from '@core/plugins/hookBus'
+import { restoreCspMeta } from '@core/publisher'
 import { hostPluginHasPermission } from '../plugins/host/registry'
 import {
   collectFrontendInjections,
@@ -97,5 +99,5 @@ export async function applyPublishedHtmlPipeline(
     path: rendered.path,
   }, recipients)
   await hookBus.emit('publish.after', event, recipients)
-  return filtered
+  return restoreCspMeta(withModuleScripts, filtered)
 }

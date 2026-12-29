@@ -19,9 +19,9 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { createPluginVm, type PluginVmEnv } from '../../../server/plugins/quickjs/vm'
-import { PluginCallBudgetError, PluginVmError, vmStackOf } from '../../../server/plugins/quickjs/eval'
+import { PluginCallBudgetError, PluginVmError, vmStackOf } from '@core/plugins/quickjs/eval'
 import { DEFAULT_RPC_TIMEOUT_MS } from '../../../server/plugins/host/workerPool'
-import { DEFAULT_PLUGIN_FETCH_TIMEOUT_MS, PLUGIN_CALL_BUDGET_MS } from '../../../server/plugins/quickjs/limits'
+import { DEFAULT_PLUGIN_FETCH_TIMEOUT_MS, PLUGIN_CALL_BUDGET_MS } from '@core/plugins/quickjs/limits'
 
 function makeEnv(pluginId: string): PluginVmEnv {
   return {

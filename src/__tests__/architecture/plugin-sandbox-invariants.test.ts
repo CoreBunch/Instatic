@@ -68,14 +68,10 @@ describe('plugin sandbox invariants', () => {
     expect(source).toContain('ctx.newPromise()')
   })
 
-  it('modulePackVm.ts sandboxes module packs through QuickJS', async () => {
-    const source = await read('server/plugins/modulePackVm.ts')
-    // Sandboxing now rides the SHARED QuickJS infrastructure (one WASM
-    // singleton + one deadline guard + one ESM shim) rather than a private
-    // copy: getWasmModule/createContext from ./quickjs/vm, the deadline-guarded
-    // eval from ./quickjs/eval. We assert the actual sandbox PROPERTIES are
-    // enforced here, which is stronger than matching the raw import specifier.
-    expect(source).toContain("from './quickjs/vm'") // shared QuickJS WASM singleton
+  it('modulePackVm.ts sandboxes module packs through QuickJS, in the editor too', async () => {
+    const source = await read('src/core/plugins/quickjs/modulePackVm.ts')
+    // We assert the actual sandbox PROPERTIES, which is stronger than matching
+    // the raw import specifier.
     expect(source).toContain('newContext')
     expect(source).toContain('setMemoryLimit') // heap ceiling enforced
     expect(source).toContain('setMaxStackSize') // stack ceiling enforced
@@ -84,6 +80,16 @@ describe('plugin sandbox invariants', () => {
     // (Comments may mention historical context — strip them before scanning.)
     const codeOnly = stripCommentsAndStrings(source)
     expect(codeOnly).not.toMatch(/await\s+import\s*\(.*dataUrl/)
+  })
+
+  it('the editor never imports a module pack into the admin window', async () => {
+    // `modules.register` does not grant what `editor.code` does.
+    const loader = stripCommentsAndStrings(await read('src/core/plugins/editorPluginLoader.ts'))
+    expect(loader.match(/\bimport\s*\(/g) ?? []).toHaveLength(1) // the editor entrypoint's
+    const packLoader = await read('src/admin/pages/plugins/utils/loadModulePack.ts')
+    expect(packLoader).toContain('createModulePackVm')
+    // Only fixed specifiers (emptied above): `import(url)` would run the pack here.
+    expect(stripCommentsAndStrings(packLoader)).not.toMatch(/\bimport\s*\((?!'')/)
   })
 
   it('server/plugins/runtime.ts loads module packs into a sandboxed VM, not a raw dynamic import', async () => {

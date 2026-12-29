@@ -29,6 +29,7 @@ const credentials: AiResolvedCredential = {
   authMode: 'apiKey',
   apiKey: 'secret',
   baseUrl: null,
+  internalAddressAllowed: false,
 }
 
 function provider(

@@ -23,7 +23,8 @@ This is the engine: account emails, plugin emails and tests. Broadcasts and auto
 
 - **Secrets are write-only.** An SMTP password or AWS secret key is encrypted with the master key (`server/secrets/`) and never returned by any endpoint.
 - **Message bodies are never logged.** `mail_outbox.body_text` is filled only for `captured` rows, which only a development server writes. Bodies carry live sign-in and reset links.
-- **Capability:** `mail.manage` (Owner, Admin). Adding or removing a connector, replacing its secret, changing the defaults and editing a template also need step-up.
+- **Capability:** `mail.manage` (Owner, Admin) opens the workspace: overview, test sends, activity, and editing templates (with step-up).
+- **Owner only**, with step-up: adding or removing a connector, replacing its secret, changing the defaults, and changing the emails in the `Admin` template group (password reset, invitation). Whoever receives a reset link can sign in as its account, so choosing where those emails go is as strong as owning the site. The workspace shows these controls disabled, with the reason, to everyone else.
 
 ---
 
@@ -194,17 +195,17 @@ Anything that puts a link in an email must build it from `configuredPublicOrigin
 
 ## Routes
 
-All under `/admin/api/cms/mail`, all gated by `mail.manage`. "Step-up" marks the ones that also need a fresh password.
+All under `/admin/api/cms/mail`, all gated by `mail.manage`. "Step-up" marks the ones that also need a fresh password, "Owner" the ones only the owner may call. The template routes that change something are owner-only too for a template in the `Admin` group.
 
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/` | delivery mode, connectors (no secrets), defaults, `publicOrigin` |
-| POST | `/connectors` | add a connector. Step-up. Audited `mail.connector.create` |
-| DELETE | `/connectors/:id` | Step-up. Audited `mail.connector.delete` |
-| PUT | `/connectors/:id/secret` | replace the secret. Step-up. Audited `mail.connector.secret` |
+| POST | `/connectors` | add a connector. Owner, step-up. Audited `mail.connector.create` |
+| DELETE | `/connectors/:id` | Owner, step-up. Audited `mail.connector.delete` |
+| PUT | `/connectors/:id/secret` | replace the secret. Owner, step-up. Audited `mail.connector.secret` |
 | PUT | `/connectors/:id/speed` | `{ emailsPerSecond }`, 1 to 100. Audited `mail.connector.speed` |
 | POST | `/connectors/:id/test` | send the test template through this connector; `422` with a safe message on failure |
-| PUT | `/defaults` | Step-up. Audited `mail.defaults.update` |
+| PUT | `/defaults` | Owner, step-up. Audited `mail.defaults.update` |
 | GET | `/templates` | every template with the owner's edits applied |
 | PUT | `/templates/:key` | Step-up. Audited `mail.template.update` |
 | PUT | `/templates/:key/sending` | set `sendingEnabled`. Step-up. Audited `mail.template.update` |

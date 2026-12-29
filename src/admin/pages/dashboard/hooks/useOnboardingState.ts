@@ -23,7 +23,7 @@ import type { Static } from '@core/utils/typeboxHelpers'
 import type { SiteDocument } from '@core/page-tree'
 import type { CmsCurrentUser } from '@core/persistence'
 import type { MailDeliveryMode } from '@core/mail'
-import { hasCapability } from '@admin/access'
+import { canChangeMailDelivery, hasCapability } from '@admin/access'
 import { useAsyncResource } from '@admin/lib/useAsyncResource'
 import { cmsAdapter } from '@core/persistence/cms'
 import { getCmsMailOverview } from '@core/persistence/cmsMail'
@@ -48,11 +48,12 @@ const INITIAL: OnboardingFacts = {
 
 /**
  * Whether the setup guide applies to this user: every step must be something
- * they can do, so the guide never points at a workspace they cannot open.
+ * they can do, so the guide never points at something closed to them. Setting
+ * up email is the owner's, so the guide is too.
  */
 export function canRunOnboarding(user: CmsCurrentUser): boolean {
   return hasCapability(user, 'site.structure.edit')
-    && hasCapability(user, 'mail.manage')
+    && canChangeMailDelivery(user)
     && hasCapability(user, 'users.manage')
     && hasCapability(user, 'plugins.install')
 }

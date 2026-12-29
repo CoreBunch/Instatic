@@ -38,6 +38,8 @@ export interface AiResolvedCredential {
   readonly authMode: AiAuthMode
   readonly apiKey: string | null
   readonly baseUrl: string | null
+  /** Whether `baseUrl` may lead to an internal address: only the owner's may. */
+  readonly internalAddressAllowed: boolean
 }
 
 // ---------------------------------------------------------------------------

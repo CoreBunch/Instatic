@@ -45,7 +45,8 @@ When using a Unix socket, create its parent directory before startup. Give only
 the site user access during first-owner setup. Grant the reverse proxy access
 only after setup and configure `PUBLIC_ORIGIN` for the public URL. Use a
 private runtime directory per instance and remove stale sockets on service
-shutdown. Requests through a socket have no TCP peer address.
+shutdown. Requests through a socket have no TCP peer address, so without
+`PUBLIC_ORIGIN` this listener sends no emails that carry a link.
 
 For per-client audit logs and rate limits on a Unix listener, restrict socket
 access to the site, its supervisor and the trusted reverse proxy. Configure

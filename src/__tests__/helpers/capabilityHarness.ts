@@ -1,5 +1,6 @@
 import { expect } from 'bun:test'
 import type { CoreCapability } from '../../../server/auth/capabilities'
+import { stampSocketIp } from '../../../server/auth/security'
 import { SESSION_COOKIE_NAME } from '../../../server/auth/tokens'
 import type { DbClient } from '../../../server/db'
 import { handleCmsRequest, type CmsHandlerOptions } from '../../../server/handlers/cms'
@@ -14,6 +15,8 @@ interface HarnessRequestInit extends Omit<RequestInit, 'body'> {
   cookie?: string
   body?: BodyInit | null
   json?: unknown
+  /** Address the request comes from. Left out, the server cannot tell. */
+  peer?: string
 }
 
 interface TestRoleUser {
@@ -63,6 +66,7 @@ function buildRequest(path: string, options: HarnessRequestInit = {}): Request {
     body: requestBody(options),
   })
   if (options.cookie) req.headers.set('cookie', options.cookie)
+  if (options.peer) stampSocketIp(req, options.peer)
   return req
 }
 

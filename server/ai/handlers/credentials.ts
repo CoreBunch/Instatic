@@ -228,7 +228,7 @@ async function seedEmptyDefaults(
   let topModelId: string | null
   let apiKeyForRedaction: string | null = null
   try {
-    const resolved = await resolveCredentialForDriver(record)
+    const resolved = await resolveCredentialForDriver(db, record)
     apiKeyForRedaction = resolved.apiKey
     const driver = resolveDriver(record.providerId)
     const models = await listProviderModels(driver, resolved, signal)
@@ -359,7 +359,7 @@ async function dispatchTest(req: Request, db: DbClient, id: string): Promise<Res
 
   let apiKeyForRedaction: string | null = null
   try {
-    const resolved = await resolveCredentialForDriver(record)
+    const resolved = await resolveCredentialForDriver(db, record)
     apiKeyForRedaction = resolved.apiKey
     const driver = resolveDriver(record.providerId)
     const models = await listProviderModels(driver, resolved, req.signal)

@@ -26,7 +26,7 @@ import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import type { DbClient } from '../../db/client'
 import type { AuthUser } from '../../repositories/users'
-import { requireCapability, userHasCapability } from '../../auth/authz'
+import { mayPublishEverything, requireCapability, userHasCapability } from '../../auth/authz'
 import { jsonResponse, badRequest } from '../../http'
 import { importMediaAsset, assignAssetToFolders } from '../../repositories/media'
 import { parseValue, formatValueErrors, compiled } from '@core/utils/typeboxHelpers'
@@ -53,6 +53,7 @@ import { CMS_API_PREFIX, type CmsHandlerOptions } from './shared'
 import type { BranchScope } from '../../branches/scope'
 import {
   authorizeImportedDependencyLock,
+  authorizeImportedMedia,
   authorizeImportedShell,
   authorizeImportedTables,
   authorizeImportedTableAccess,
@@ -139,6 +140,8 @@ async function importArchive(
   if (shellDenied) return shellDenied
   const lockDenied = authorizeImportedDependencyLock(user, selectedManifest)
   if (lockDenied) return lockDenied
+  const mediaDenied = await authorizeImportedMedia(db, user, selectedManifest, strategy, options.uploadsDir)
+  if (mediaDenied) return mediaDenied
   const tablesDenied = await authorizeImportedTables(db, scope, user, selectedManifest, strategy)
   if (tablesDenied) return tablesDenied
 
@@ -147,7 +150,7 @@ async function importArchive(
 
   const publicationInvalid = validateImportedPublication(siteBundleWithoutMediaBytes(selectedManifest))
   if (publicationInvalid) return publicationInvalid
-  const publicationDenied = await authorizeImportedPublication(req, db, user, scope, siteBundleWithoutMediaBytes(selectedManifest))
+  const publicationDenied = await authorizeImportedPublication(req, db, user, scope, siteBundleWithoutMediaBytes(selectedManifest), strategy)
   if (publicationDenied) return publicationDenied
 
   let stagedMedia: StagedArchiveFiles | null = null
@@ -169,6 +172,7 @@ async function importArchive(
       strategy,
       carriesMedia: selectedManifest.media !== undefined,
       mayChangePageStructure: userHasCapability(user, 'site.structure.edit'),
+      mayPublish: mayPublishEverything(user),
       runtimeFiles: stagedMedia?.runtimeFiles,
       attachmentFiles: stagedMedia?.attachmentFiles,
       uploadsDir: options.uploadsDir,
@@ -199,7 +203,7 @@ async function importArchive(
       rowsInserted: applied.rowsInserted,
       rowsReplaced: applied.rowsReplaced,
       rowsSkipped: applied.rowsSkipped,
-    rowsImportedAsDraft: applied.rowsImportedAsDraft,
+      rowsImportedAsDraft: applied.rowsImportedAsDraft,
       mediaImported,
       mediaFoldersImported: applied.mediaFoldersImported,
       redirectsImported: applied.redirectsImported,

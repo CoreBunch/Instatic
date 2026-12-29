@@ -7,13 +7,13 @@
  * bundles (module-pack plugins such as `acme.forms`) and must work.
  */
 import { describe, expect, it } from 'bun:test'
-import { createModulePackVm } from '../../../server/plugins/modulePackVm'
+import { sandboxModulePack } from '../helpers/modulePack'
 import {
   DEFAULT_EVAL_TIMEOUT_MS,
   DEFAULT_MEMORY_LIMIT_BYTES,
   DEFAULT_STACK_SIZE_BYTES,
   MODULE_PACK_EVAL_TIMEOUT_MS,
-} from '../../../server/plugins/quickjs/limits'
+} from '@core/plugins/quickjs/limits'
 
 const PACK_BODY = `
 function defineModule(def) { return def; }
@@ -32,7 +32,7 @@ var __modules_facade_default = [counter];
 describe('modulePackVm — source shim', () => {
   it('accepts `export default <expr>` bundles', async () => {
     const source = `${PACK_BODY}\nexport default __modules_facade_default;\n`
-    const vm = await createModulePackVm({ pluginId: 'acme.canvas', packSource: source })
+    const vm = await sandboxModulePack('acme.canvas', source)
     try {
       expect(vm.modules.map((m) => m.id)).toEqual(['acme.canvas.counter'])
     } finally {
@@ -42,7 +42,7 @@ describe('modulePackVm — source shim', () => {
 
   it('accepts `export { X as default }` bundles (single-line)', async () => {
     const source = `${PACK_BODY}\nexport { __modules_facade_default as default };\n`
-    const vm = await createModulePackVm({ pluginId: 'acme.canvas', packSource: source })
+    const vm = await sandboxModulePack('acme.canvas', source)
     try {
       expect(vm.modules.map((m) => m.id)).toEqual(['acme.canvas.counter'])
     } finally {
@@ -53,7 +53,7 @@ describe('modulePackVm — source shim', () => {
   it('accepts `export { X as default }` bundles (multi-line block)', async () => {
     // The exact shape Bun's bundler produces for a re-export facade.
     const source = `${PACK_BODY}\nexport {\n  __modules_facade_default as default\n};\n`
-    const vm = await createModulePackVm({ pluginId: 'acme.canvas', packSource: source })
+    const vm = await sandboxModulePack('acme.canvas', source)
     try {
       expect(vm.modules.map((m) => m.id)).toEqual(['acme.canvas.counter'])
     } finally {
@@ -67,7 +67,7 @@ describe('modulePackVm — source shim', () => {
     // SyntaxError — even though it loads fine as a plugin. The shared shim
     // rewrites the sibling out of the way and still resolves the default.
     const source = `${PACK_BODY}\nexport function unusedHelper() { return 1; }\nexport default __modules_facade_default;\n`
-    const vm = await createModulePackVm({ pluginId: 'acme.canvas', packSource: source })
+    const vm = await sandboxModulePack('acme.canvas', source)
     try {
       expect(vm.modules.map((m) => m.id)).toEqual(['acme.canvas.counter'])
     } finally {
@@ -77,6 +77,19 @@ describe('modulePackVm — source shim', () => {
 })
 
 describe('modulePackVm — module metadata', () => {
+  it('keeps the height of a sandbox preview, and loads a module without a version', async () => {
+    const vm = await sandboxModulePack('acme.canvas', `export default [{
+      id: 'acme.canvas.box', name: 'Box', category: 'Acme', defaults: {}, schema: {},
+      editorRuntime: { sandbox: { source: 'draw()', minHeight: 200 } },
+      render: () => ({ html: '<p></p>' }),
+    }]`)
+    try {
+      expect(vm.modules[0]).toMatchObject({ version: '', editorRuntime: { sandbox: { source: 'draw()', minHeight: 200 } } })
+    } finally {
+      vm.dispose()
+    }
+  })
+
   it('carries emittedClassNames out of the VM', async () => {
     const source = `
 const checkout = {
@@ -91,7 +104,7 @@ const checkout = {
 };
 export default [checkout];
 `
-    const vm = await createModulePackVm({ pluginId: 'acme.canvas', packSource: source })
+    const vm = await sandboxModulePack('acme.canvas', source)
     try {
       // Passed out as authored; the host validator decides what to keep.
       expect(vm.modules[0].emittedClassNames).toEqual(['commerce-checkout*', 7])
@@ -131,7 +144,7 @@ describe('modulePackVm — shared sandbox limits', () => {
       });
       export default [recurse];
     `
-    const vm = await createModulePackVm({ pluginId: 'acme.canvas', packSource: source })
+    const vm = await sandboxModulePack('acme.canvas', source)
     try {
       expect(() => vm.render('acme.canvas.recurse', {}, [])).toThrow()
     } finally {
@@ -153,7 +166,7 @@ describe('modulePackVm — shared sandbox limits', () => {
       });
       export default [spin];
     `
-    const vm = await createModulePackVm({ pluginId: 'acme.canvas', packSource: source })
+    const vm = await sandboxModulePack('acme.canvas', source)
     try {
       // If the deadline weren't wired through, this would hang the test
       // runner forever rather than throw an "interrupted" error.
@@ -188,7 +201,7 @@ export default [widget, badJs];
 `
 
   it('passes string render() js through the VM boundary', async () => {
-    const vm = await createModulePackVm({ pluginId: 'acme.canvas', packSource: JS_PACK })
+    const vm = await sandboxModulePack('acme.canvas', JS_PACK)
     try {
       const out = vm.render('acme.canvas.widget', {}, [])
       expect(out.html).toBe('<div></div>')
@@ -199,7 +212,7 @@ export default [widget, badJs];
   })
 
   it('drops non-string js at the VM boundary', async () => {
-    const vm = await createModulePackVm({ pluginId: 'acme.canvas', packSource: JS_PACK })
+    const vm = await sandboxModulePack('acme.canvas', JS_PACK)
     try {
       expect(vm.render('acme.canvas.badjs', {}, []).js).toBeUndefined()
     } finally {

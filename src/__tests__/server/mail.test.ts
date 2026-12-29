@@ -6,6 +6,7 @@ import {
   type CapabilityTestHarness,
 } from '../helpers/capabilityHarness'
 import {
+  EMPTY_MAIL_CONTENT,
   MailConnectorInputSchema,
   registerMailTemplate,
   renderMailTemplate,
@@ -507,14 +508,51 @@ describe('site mail', () => {
         method: 'PUT', cookie, json: { sendingEnabled: false },
       })).status).toBe(401)
       expect((await h.cms('/admin/api/cms/mail/templates/test.welcome', { method: 'DELETE', cookie })).status).toBe(401)
-      const add = await h.cms('/admin/api/cms/mail/connectors', { method: 'POST', cookie, json: SMTP })
+      const ownerEmail = (await h.db<{ email: string }>`select email from users order by created_at asc limit 1`).rows[0].email
+      const signedIn = await h.sessionForEmail(ownerEmail)
+      const add = await h.cms('/admin/api/cms/mail/connectors', { method: 'POST', cookie: signedIn, json: SMTP })
       expect(add.status).toBe(401)
       expect((await readJson<{ error: string }>(add)).error).toBe('step_up_required')
       const defaults = await h.cms('/admin/api/cms/mail/defaults', {
-        method: 'PUT', cookie, json: { defaultConnectorId: null, fromAddress: '', fromName: '', replyTo: '' },
+        method: 'PUT', cookie: signedIn, json: { defaultConnectorId: null, fromAddress: '', fromName: '', replyTo: '' },
       })
       expect(defaults.status).toBe(401)
-      expect((await h.cms('/admin/api/cms/mail/connectors/x', { method: 'DELETE', cookie })).status).toBe(401)
+      expect((await h.cms('/admin/api/cms/mail/connectors/x', { method: 'DELETE', cookie: signedIn })).status).toBe(401)
+    })
+
+    it('lets only the owner decide where mail goes and what a reset email says', async () => {
+      const ownerId = (await h.db<{ id: string }>`select id from users order by created_at asc limit 1`).rows[0].id
+      const connector = await createMailConnector(h.db, SMTP, ownerId)
+      const { cookie } = await h.createRoleUser({ name: 'Mailer', slug: 'mailer', capabilities: ['mail.manage'] })
+      const email = 'second-admin@example.com'
+      await h.createUser({ email, roleId: 'admin' })
+      const mailer = await h.stepUp(cookie)
+      const admin = await h.stepUp(await h.sessionForEmail(email))
+      const mail = '/admin/api/cms/mail'
+      const reset = `${mail}/templates/admin.password_reset`
+      const wording = { ...EMPTY_MAIL_CONTENT, subject: 'S', body: 'B {link}', fromAddress: 'other@example.com' }
+      for (const who of [mailer, admin]) {
+        for (const [method, path, json] of [
+          ['POST', `${mail}/connectors`, SMTP],
+          ['PUT', `${mail}/connectors/${connector.id}/secret`, { secret: 'other' }],
+          ['DELETE', `${mail}/connectors/${connector.id}`, undefined],
+          ['PUT', `${mail}/defaults`, { defaultConnectorId: connector.id, fromAddress: 'a@example.com', fromName: '', replyTo: '' }],
+          ['PUT', reset, wording],
+          ['PUT', `${reset}/sending`, { sendingEnabled: false }],
+          ['DELETE', reset, undefined],
+          ['PUT', `${mail}/templates/admin.user_invite`, wording],
+        ] as const) {
+          const res = await h.cms(path, { method, cookie: who, ...(json ? { json } : {}) })
+          expect(`${method} ${path} ${res.status}`).toBe(`${method} ${path} 403`)
+          expect((await readJson<{ error: string }>(res)).error).toStartWith('Only the owner can')
+        }
+        // The rest of the workspace is still theirs.
+        expect((await h.cms(mail, { cookie: who })).status).toBe(200)
+        expect((await h.cms(`${mail}/templates/test.welcome`, {
+          method: 'PUT', cookie: who, json: { ...wording, body: 'B' },
+        })).status).toBe(200)
+      }
+      expect(await listMailConnectors(h.db)).toHaveLength(1)
     })
 
     it('adds a connector, makes the first one the default, never returns its secret, and audits it', async () => {

@@ -23,6 +23,13 @@ export const COMMON_MAIL_VARIABLES: readonly MailTemplateVariable[] = [
   { name: 'site.url', label: 'Site address', sample: '' },
 ]
 
+/**
+ * Heading of the emails that let someone into the admin (password reset,
+ * invitation). Their wording surrounds a link that opens an account, so only
+ * the owner may change them, as only the owner may choose where mail goes.
+ */
+export const ADMIN_MAIL_GROUP = 'Admin'
+
 const definitions = new Map<string, MailTemplateDefinition>()
 
 /** Add a template to the catalogue. Features register theirs at module load. */

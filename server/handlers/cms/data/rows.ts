@@ -35,18 +35,15 @@ import {
   updateDataRowAuthor,
   updateDataRowStatus,
   updateDataRowTable,
-  getDataRowBySlug,
-  getDataRowVersion,
-  listDataRowVersions,
 } from '../../../repositories/data'
 import { PublishDateStateError } from '../../../repositories/data/publish'
 import { publishDataRow, retractDataRowArtefacts, setDataRowPublishDate } from '../../../publish/publishRow'
 import { runPublishFlush } from '../../../publish/publishFlush'
 import { findUserById } from '../../../repositories/users'
+import { holdsSiteDocuments } from '@core/data/systemTableGuard'
 import { rowSlugError, settleRowSlug } from '@core/data/cells'
-import { replacePageCells } from '@core/data/pageFromRow'
-import { userHasCapability } from '../../../auth/authz'
-import { keepPageStructuralCells } from '../../../writePolicy/pageStructuralCells'
+import { requireStepUp, userHasCapability } from '../../../auth/authz'
+import { keepPageStructuralCells, keepSiteDocumentCells } from '../../../writePolicy/pageStructuralCells'
 import { badRequest, jsonResponse, readValidatedBody } from '../../../http'
 import { bumpPublishVersionSerialized } from '../../../publish/publishState'
 import type { CmsHandlerOptions } from '../shared'
@@ -63,7 +60,8 @@ import {
   RowTableBodySchema,
   RowUpsertBodySchema,
 } from './schemas'
-import {  forbidden,
+import {
+  forbidden,
   requireDataAccess,
   requireDataAuthorManager,
   requireDataEditor,
@@ -74,22 +72,19 @@ import {
   canEditDataRow,
   canPublishDataRow,
   canReadDataRow,
+  canRestructureDataRow,
+  canRetractDataRow,
   loadReadableTable,
-  resolveRowAccess,
-  type RowCheck,
+  mayRestructure,
 } from '../../../auth/dataAccess'
 import { handleRowPreview } from './preview'
+import { loadRowForAccess, rowNotFound } from './rowAccess'
+import { handleRowVersionRestore, handleRowVersionsList } from './rowVersions'
 import { isMainScope, type BranchScope } from '../../../branches/scope'
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-const ROW_NOT_FOUND_BODY = { error: 'Data row not found' }
-
-function rowNotFound(): Response {
-  return jsonResponse(ROW_NOT_FOUND_BODY, { status: 404 })
-}
 
 /**
  * Publishing and scheduling exist on `main` only — a branch reaches the live
@@ -139,24 +134,16 @@ async function recordRowAuditEvent(
   })
 }
 
-/**
- * Load a row and run the caller's access check. Returns a Response on
- * 404 / forbidden so call sites can `if (row instanceof Response) return row`.
- */
-// Bind the shared row-access decision to HTTP: an invisible row (missing, or in
-// a table family the user cannot see) answers 404 so the id leaks nothing; a
-// visible row the operation is not permitted on answers 403.
-async function loadRowForAccess(
+/** Making part of the site public asks for step-up, as publishing the site does. */
+async function requireSiteDocumentStepUp(
+  req: Request,
   db: DbClient,
   scope: BranchScope,
-  rowId: string,
   user: AuthUser,
-  check: RowCheck,
-): Promise<DataRow | Response> {
-  const access = await resolveRowAccess(db, scope, rowId, user, check)
-  if (access.kind === 'not-found') return rowNotFound()
-  if (access.kind === 'forbidden') return forbidden()
-  return access.row
+  row: Pick<DataRow, 'tableId'>,
+): Promise<Response | null> {
+  const table = await getDataTable(db, scope, row.tableId)
+  return table && holdsSiteDocuments(table) ? requireStepUp(req, db, user) : null
 }
 
 // ---------------------------------------------------------------------------
@@ -205,12 +192,18 @@ async function handleRowItemPatch(
   const table = await getDataTable(db, scope, currentRow.tableId)
   if (!table) return rowNotFound()
 
+  const mayChangeStructure = userHasCapability(user, 'site.structure.edit')
+  const allowed = mayChangeStructure
+    ? { cells: body.cells ?? currentRow.cells }
+    : keepSiteDocumentCells(table, currentRow.cells, body.cells ?? currentRow.cells)
+  if ('refused' in allowed) {
+    return jsonResponse(
+      { error: `Changing "${allowed.refused}" of a ${table.singularLabel.toLowerCase()} requires permission to edit the site's structure` },
+      { status: 403 },
+    )
+  }
   // A page's access rule and head settings stay as stored unless this user may change them.
-  const rawCells = keepPageStructuralCells(
-    currentRow,
-    body.cells ?? currentRow.cells,
-    userHasCapability(user, 'site.structure.edit'),
-  )
+  const rawCells = keepPageStructuralCells(currentRow, allowed.cells, mayChangeStructure)
   // Run the `content.entry.cells` filter pipeline before persistence so
   // plugins can validate / normalize / auto-fill cells — the same shared
   // helper the plugin `cms.content.*` surface applies.
@@ -226,7 +219,7 @@ async function handleRowItemPatch(
   // the router serves.
   const { cells, slug } = settleRowSlug(
     table,
-    keepPageStructuralCells(currentRow, filtered, userHasCapability(user, 'site.structure.edit')),
+    keepPageStructuralCells(currentRow, filtered, mayChangeStructure),
   )
   // A save may not move a page to an address a page cannot have. A page
   // created through the rows endpoint has no slug yet and stays editable.
@@ -257,7 +250,7 @@ async function handleRowItemDelete(
   const user = await requireDataEditor(req, db)
   if (user instanceof Response) return user
 
-  const currentRow = await loadRowForAccess(db, scope, rowId, user, canEditDataRow)
+  const currentRow = await loadRowForAccess(db, scope, rowId, user, canRestructureDataRow)
   if (currentRow instanceof Response) return currentRow
 
   const row = await softDeleteDataRow(db, scope, rowId, user.id)
@@ -294,6 +287,8 @@ async function handleRowPublish(
 
   const currentRow = await loadRowForAccess(db, scope, rowId, user, canPublishDataRow)
   if (currentRow instanceof Response) return currentRow
+  const stepUp = await requireSiteDocumentStepUp(req, db, scope, user, currentRow)
+  if (stepUp) return stepUp
 
   // The body is optional: a bare POST publishes with the entry's own date.
   let publishedAt: string | undefined
@@ -384,6 +379,8 @@ async function handleRowSchedulePost(
 
   const currentRow = await loadRowForAccess(db, scope, rowId, user, canPublishDataRow)
   if (currentRow instanceof Response) return currentRow
+  const stepUp = await requireSiteDocumentStepUp(req, db, scope, user, currentRow)
+  if (stepUp) return stepUp
 
   const body = await readValidatedBody(req, RowScheduleBodySchema)
   if (!body) return badRequest('Body must be { at: ISO datetime }')
@@ -443,7 +440,7 @@ async function handleRowStatus(
   const body = await readValidatedBody(req, RowStatusBodySchema)
   if (!body) return badRequest('Status must be draft or unpublished')
 
-  const currentRow = await loadRowForAccess(db, scope, rowId, user, canEditDataRow)
+  const currentRow = await loadRowForAccess(db, scope, rowId, user, canRetractDataRow)
   if (currentRow instanceof Response) return currentRow
 
   const row = await updateDataRowStatus(db, scope, rowId, body.status, user.id)
@@ -520,7 +517,7 @@ async function handleRowTable(
   const body = await readValidatedBody(req, RowTableBodySchema)
   if (!body || !body.tableId.trim()) return badRequest('Table is required')
 
-  const currentRow = await loadRowForAccess(db, scope, rowId, user, canEditDataRow)
+  const currentRow = await loadRowForAccess(db, scope, rowId, user, canRestructureDataRow)
   if (currentRow instanceof Response) return currentRow
 
   // The destination is a table the mover writes a row into, so it rides the
@@ -528,8 +525,20 @@ async function handleRowTable(
   // place a row (published state included) in a table it cannot open.
   const toTable = await loadReadableTable(db, scope, body.tableId, user)
   if (!toTable) return jsonResponse({ error: 'Table not found' }, { status: 404 })
+  if (!mayRestructure(user, toTable)) return forbidden()
 
   const fromTable = await getDataTable(db, scope, currentRow.tableId)
+  // A public row keeps its state when it moves: it goes offline here and is
+  // published there, under the address and the access rule of the new table.
+  const isPublic = currentRow.status === 'published' || currentRow.status === 'scheduled'
+  if (isPublic && currentRow.tableId !== toTable.id) {
+    const tables = fromTable ? [fromTable, toTable] : [toTable]
+    if (!tables.every((table) => canPublishDataRow(user, currentRow, table))) return forbidden()
+    if (tables.some(holdsSiteDocuments)) {
+      const stepUp = await requireStepUp(req, db, user)
+      if (stepUp) return stepUp
+    }
+  }
   const result = await updateDataRowTable(db, scope, rowId, body.tableId, user.id)
   if (result.ok) {
     // The entry now lives at its new table's address. Its baked page at the
@@ -575,97 +584,6 @@ async function handleRowTable(
 // exclusive with the bare `/rows/:id` item route — order is not load-bearing
 // for correctness. They are still declared specific-first to mirror the
 // original dispatcher and read top-down.
-/**
- * GET /admin/api/cms/data/rows/:id/versions — every published version of
- * the row, newest first. Versions come from publishes on main; the list is
- * the same from any branch because the row's logical id is shared.
- */
-async function handleRowVersionsList(
-  req: Request,
-  db: DbClient,
-  params: RouteParams,
-  scope: BranchScope,
-): Promise<Response> {
-  const user = await requireDataAccess(req, db)
-  if (user instanceof Response) return user
-  const row = await loadRowForAccess(db, scope, params.id, user, canReadDataRow)
-  if (row instanceof Response) return row
-  return jsonResponse({ versions: await listDataRowVersions(db, row.id, row.tableId) })
-}
-
-/**
- * POST /admin/api/cms/data/rows/:id/versions/:versionId/restore — copy a
- * published version's content back into the row's DRAFT on the request's
- * branch. Nothing is published: the restored draft still goes through
- * publish (on main) or merge (on a branch).
- */
-async function handleRowVersionRestore(
-  req: Request,
-  db: DbClient,
-  params: RouteParams,
-  scope: BranchScope,
-): Promise<Response> {
-  const user = await requireDataEditor(req, db)
-  if (user instanceof Response) return user
-  const current = await loadRowForAccess(db, scope, params.id, user, canEditDataRow)
-  if (current instanceof Response) return current
-  const version = await getDataRowVersion(db, current.id, current.tableId, params.versionId)
-  if (!version) return jsonResponse({ error: 'Version not found' }, { status: 404 })
-  if (!version.cells) {
-    return jsonResponse(
-      { error: `Version ${version.versionNumber} can no longer be restored: its content is no longer stored` },
-      { status: 409 },
-    )
-  }
-  const table = await getDataTable(db, scope, current.tableId)
-  if (!table) return rowNotFound()
-
-  // The restored cells go through the same pipeline as a draft save: the
-  // `content.entry.cells` filter, then the slug derived from the cells —
-  // the version's stored slug may since have been taken by another row.
-  // A page version holds what the Page owns; custom fields stay as they are now.
-  const versionCells = current.tableId === 'pages' ? replacePageCells(current.cells, version.cells) : version.cells
-  const restored = await applyContentEntryCellsFilter(versionCells, {
-    scope,
-    table,
-    entryId: current.id,
-    actor: { kind: 'user', userId: user.id },
-  })
-  // Restoring brings back a page's content, never who may open it or its
-  // head settings: both stay as they are now, whatever the old version carried.
-  const { cells, slug } = settleRowSlug(table, keepPageStructuralCells(current, restored))
-  const slugError = slug === current.slug ? null : rowSlugError(table, slug)
-  if (slugError) return badRequest(slugError)
-  if (slug) {
-    const holder = await getDataRowBySlug(db, scope, table.id, slug)
-    if (holder && holder.id !== current.id) {
-      return jsonResponse(
-        { error: `Another ${table.singularLabel.toLowerCase()} now uses the slug "${slug}"; change its slug first` },
-        { status: 409 },
-      )
-    }
-  }
-
-  const row = await saveDataRowDraft(db, scope, current.id, { cells, slug }, user.id)
-  if (!row) return rowNotFound()
-  await emitContentEntryUpdated(
-    db,
-    scope,
-    current.id,
-    Object.keys(cells).filter((key) => JSON.stringify(cells[key]) !== JSON.stringify(current.cells[key])),
-    { kind: 'user', userId: user.id },
-  )
-  await createAuditEvent(db, {
-    actorUserId: user.id,
-    action: 'version.restore',
-    targetType: 'data_row',
-    targetId: current.id,
-    metadata: { versionId: version.id, versionNumber: version.versionNumber, branchId: scope.branchId },
-    ...requestAuditContext(req),
-  })
-  return jsonResponse({ row })
-}
-
 const ROW_ITEM = `${CMS_API_PREFIX}/data/rows/(?<id>[^/]+)`
 
 export const DATA_ROW_ROUTES: readonly Route<[BranchScope, CmsHandlerOptions]>[] = [

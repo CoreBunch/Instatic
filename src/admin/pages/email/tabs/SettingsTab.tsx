@@ -1,5 +1,7 @@
 /** Settings: how the site sends email, who it is from, and what its news and automations keep to. */
 import { useId, useState, type ReactNode } from 'react'
+import { canChangeMailDelivery } from '@admin/access'
+import { useCurrentAdminUser } from '@admin/sessionContext'
 import { useLeaveGuard } from '@admin/lib/routing'
 import { useConfirmAction } from '@admin/shared/dialogs/ConfirmDeleteDialog'
 import { StepUpCancelledMessage, useStepUp } from '@admin/shared/StepUp'
@@ -67,6 +69,8 @@ function SettingsForm({ overview, campaigns, onChanged, onNavigateToConnectors }
   onChanged: () => void
   onNavigateToConnectors: () => void
 }) {
+  // The connector and the site's own sender carry reset links: the owner's alone.
+  const locked = !canChangeMailDelivery(useCurrentAdminUser())
   const { runStepUp } = useStepUp()
   const confirmAction = useConfirmAction()
   const id = useId()
@@ -120,6 +124,11 @@ function SettingsForm({ overview, campaigns, onChanged, onNavigateToConnectors }
 
   return (
     <WorkspaceSection title="Settings">
+      {locked && (
+        <Alert tone="info" role="status">
+          Only the owner can change the connector and the sender of transactional emails, because password reset links are sent with them.
+        </Alert>
+      )}
       <div className={styles.defaultsLayout}>
         <form className={styles.defaultsForm} aria-label="Email settings" onSubmit={(event) => void handleSave(event)}>
           <div className={ws.providerSetupField}>
@@ -127,13 +136,13 @@ function SettingsForm({ overview, campaigns, onChanged, onNavigateToConnectors }
             <div>
               {overview.connectors.length === 0 ? (
                 <div className={campaign.inline}>
-                  <Button id={`${id}-connector`} type="button" variant="secondary" size="md" onClick={onNavigateToConnectors}>
+                  <Button id={`${id}-connector`} type="button" variant="secondary" size="md" disabled={locked} onClick={onNavigateToConnectors}>
                     <span>Add a connector</span>
                     <ArrowRightIcon size={13} aria-hidden="true" />
                   </Button>
                 </div>
               ) : (
-                <Select id={`${id}-connector`} value={form.defaults.defaultConnectorId ?? ''} onChange={(event) => setDefaults({ defaultConnectorId: event.currentTarget.value || null })}>
+                <Select id={`${id}-connector`} disabled={locked} value={form.defaults.defaultConnectorId ?? ''} onChange={(event) => setDefaults({ defaultConnectorId: event.currentTarget.value || null })}>
                   <option value="">No connector (email is not sent)</option>
                   {overview.connectors.map((connector) => (
                     <option key={connector.id} value={connector.id}>
@@ -146,7 +155,7 @@ function SettingsForm({ overview, campaigns, onChanged, onNavigateToConnectors }
             </div>
           </div>
 
-          <SenderFields title="Transactional emails" sender={form.defaults} onChange={setDefaults}>
+          <SenderFields title="Transactional emails" sender={form.defaults} disabled={locked} onChange={setDefaults}>
             <p>Sign-in links, password resets and the other emails under Templates.</p>
           </SenderFields>
 
@@ -209,10 +218,11 @@ function SettingsForm({ overview, campaigns, onChanged, onNavigateToConnectors }
 }
 
 /** A heading and the sender of the emails under it. `inherited` fills in for what is empty. */
-function SenderFields({ title, sender, inherited, onChange, children }: {
+function SenderFields({ title, sender, inherited, disabled, onChange, children }: {
   title: string
   sender: MailSender
   inherited?: MailSender
+  disabled?: boolean
   onChange: (patch: Partial<MailSender>) => void
   children: ReactNode
 }) {
@@ -225,19 +235,19 @@ function SenderFields({ title, sender, inherited, onChange, children }: {
       </div>
       <div className={ws.providerSetupField}>
         <label htmlFor={`${id}-name`}>Sender name</label>
-        <div><Input id={`${id}-name`} value={sender.fromName} maxLength={120} onChange={(event) => onChange({ fromName: event.currentTarget.value })} placeholder={inherited?.fromName || 'My Website'} /></div>
+        <div><Input id={`${id}-name`} disabled={disabled} value={sender.fromName} maxLength={120} onChange={(event) => onChange({ fromName: event.currentTarget.value })} placeholder={inherited?.fromName || 'My Website'} /></div>
       </div>
       <div className={ws.providerSetupField}>
         <label htmlFor={`${id}-address`}>Sender address</label>
         <div>
-          <Input id={`${id}-address`} type="email" value={sender.fromAddress} onChange={(event) => onChange({ fromAddress: event.currentTarget.value })} placeholder={inherited?.fromAddress || 'hello@example.com'} autoComplete="off" />
+          <Input id={`${id}-address`} disabled={disabled} type="email" value={sender.fromAddress} onChange={(event) => onChange({ fromAddress: event.currentTarget.value })} placeholder={inherited?.fromAddress || 'hello@example.com'} autoComplete="off" />
           {!inherited && <p>The connector’s provider must be allowed to send as it.</p>}
         </div>
       </div>
       <div className={ws.providerSetupField}>
         <label htmlFor={`${id}-reply`}>Reply-to</label>
         <div>
-          <Input id={`${id}-reply`} type="email" value={sender.replyTo} onChange={(event) => onChange({ replyTo: event.currentTarget.value })} placeholder={inherited?.replyTo || 'The sender address'} autoComplete="off" />
+          <Input id={`${id}-reply`} disabled={disabled} type="email" value={sender.replyTo} onChange={(event) => onChange({ replyTo: event.currentTarget.value })} placeholder={inherited?.replyTo || 'The sender address'} autoComplete="off" />
         </div>
       </div>
     </div>

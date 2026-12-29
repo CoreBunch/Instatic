@@ -20,7 +20,7 @@
  * `protocol/bodyEncoding.ts`).
  */
 
-import { DEFAULT_PLUGIN_FETCH_TIMEOUT_MS } from '../quickjs/limits'
+import { DEFAULT_PLUGIN_FETCH_TIMEOUT_MS } from '@core/plugins/quickjs/limits'
 import { isIP } from 'node:net'
 import { lookup } from 'node:dns/promises'
 import ipaddr from 'ipaddr.js'

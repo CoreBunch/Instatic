@@ -34,6 +34,7 @@ export {
   rewriteCspMeta,
   serializeCsp,
   setCspDirective,
+  restoreCspMeta,
 } from './cspPlan'
 
 

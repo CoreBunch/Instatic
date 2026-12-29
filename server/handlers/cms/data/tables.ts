@@ -63,6 +63,7 @@ import {
 } from './access'
 import {
   canManageTable,
+  mayRestructure,
   canReadTable,
   canSeeTableSchema,
   seesOnlyOwnRows,
@@ -381,6 +382,7 @@ async function handleTableRows(
   }
 
   if (req.method === 'POST') {
+    if (!mayRestructure(user, table)) return forbidden()
     const body = await readValidatedBody(req, RowCreateBodySchema)
     if (!body) return badRequest('Invalid row payload')
 

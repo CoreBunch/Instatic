@@ -6,8 +6,10 @@
 import { Alert } from '@ui/components/Alert'
 import { useState } from 'react'
 import { useAsyncResource } from '@admin/lib/useAsyncResource'
+import { canChangeMailDelivery } from '@admin/access'
 import { askBeforeLeaving, useLeaveGuard } from '@admin/lib/routing'
 import { useConfirmAction } from '@admin/shared/dialogs/ConfirmDeleteDialog'
+import { useCurrentAdminUser } from '@admin/sessionContext'
 import { StepUpCancelledMessage, useStepUp } from '@admin/shared/StepUp'
 import { TemplateNavigation } from './TemplateNavigation'
 import { WorkspaceSection } from '@admin/shared/SettingsWorkspace/WorkspaceSection'
@@ -16,7 +18,7 @@ import { Switch } from '@ui/components/Switch'
 import { Button } from '@ui/components/Button'
 import { pushToast } from '@ui/components/Toast'
 import { EyeSolidIcon } from 'pixel-art-icons/icons/eye-solid'
-import { resolveMailSender, sampleMailVariables, type MailContent, type MailSender, type MailTemplate } from '@core/mail'
+import { ADMIN_MAIL_GROUP, resolveMailSender, sampleMailVariables, type MailContent, type MailSender, type MailTemplate } from '@core/mail'
 import {
   listCmsMailTemplates,
   readMailContent,
@@ -83,6 +85,7 @@ function TemplateEditor({ template, sender, onSaved }: {
   /** `startOver`: the wording was replaced, so what is written here is no longer it. */
   onSaved: (template: MailTemplate, startOver: boolean) => void
 }) {
+  const user = useCurrentAdminUser()
   const { runStepUp } = useStepUp()
   const confirmAction = useConfirmAction()
   const [saved, setSaved] = useState<MailContent>(() => contentOf(template))
@@ -96,7 +99,8 @@ function TemplateEditor({ template, sender, onSaved }: {
   const dirty = (Object.keys(saved) as Array<keyof MailContent>).some((key) => content[key] !== saved[key])
   useLeaveGuard(dirty, (leave) => confirmAction({ title: 'Leave without saving?', description: `Your changes to “${template.label}” are lost.`, confirmLabel: 'Leave', commit: leave }))
   const problem = render(content).issues.find((issue) => issue.level === 'error')
-  const saveProblem = !dirty ? 'No changes to save.' : (problem?.message ?? null)
+  const locked = template.group === ADMIN_MAIL_GROUP && !canChangeMailDelivery(user)
+  const saveProblem = locked ? 'Only the owner can change this email.' : !dirty ? 'No changes to save.' : (problem?.message ?? null)
 
   const testBlocked = dirty
     ? 'Save the template first: a test sends the saved version.'
@@ -130,7 +134,7 @@ function TemplateEditor({ template, sender, onSaved }: {
           className={styles.sendingSwitch}
           checked={template.sendingEnabled}
           onCheckedChange={(enabled) => void run('sending', () => setCmsMailTemplateSending(template.key, enabled), 'Could not change template sending')}
-          disabled={busy !== null || dirty}
+          disabled={locked || busy !== null || dirty}
         >
           Sending
         </Switch>
@@ -145,7 +149,7 @@ function TemplateEditor({ template, sender, onSaved }: {
               confirmLabel: 'Reset',
               commit: () => void run('reset', () => resetCmsMailTemplate(template.key), 'Could not reset the template', `${template.label} is back to the built-in wording`),
             })}
-            disabled={busy !== null}
+            disabled={locked || busy !== null}
             busy={busy === 'reset'}
           >
             Reset to built-in
@@ -167,6 +171,12 @@ function TemplateEditor({ template, sender, onSaved }: {
           Save template
         </Button>
       </DetailHeader>
+
+      {locked && (
+        <Alert tone="info" role="status">
+          Only the owner can change this email, because its link opens an admin account.
+        </Alert>
+      )}
 
       {template.wordingProblem !== null && !dirty && (
         <Alert tone="warning">

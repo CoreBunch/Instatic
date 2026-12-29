@@ -573,6 +573,12 @@ export async function listMediaAssetsForExport(db: DbClient): Promise<Array<Medi
   }))
 }
 
+/** Ids of every stored asset, trashed ones included: an import lands on those too. */
+export async function listStoredMediaIds(db: DbClient): Promise<ReadonlySet<string>> {
+  const { rows } = await db<{ id: string }>`select id from media_assets`
+  return new Set(rows.map((row) => row.id))
+}
+
 interface ImportMediaAssetInput {
   id: string
   filename: string

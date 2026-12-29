@@ -87,7 +87,7 @@ function makeRequest(
     tools: [renderSnapshotTool],
     modelId: 'claude-sonnet-4-6',
     modelCapabilities: caps,
-    credentials: { id: 'cr', providerId: 'anthropic', authMode: 'apiKey', apiKey: 'sk-test', baseUrl: null },
+    credentials: { id: 'cr', providerId: 'anthropic', authMode: 'apiKey', apiKey: 'sk-test', baseUrl: null, internalAddressAllowed: false },
     signal: new AbortController().signal,
     bridge,
     toolContextBase: { db: {} as never, userId: 'u1', scope: 'site', conversationId: 'c1', snapshot: {} },
@@ -236,7 +236,7 @@ describe('text-only providers drop the image with a note (Ollama)', () => {
     }
     const req = makeRequest(bridge, VISION_CAPS, {
       modelId: 'llava',
-      credentials: { id: 'cr', providerId: 'ollama', authMode: 'baseUrl', apiKey: null, baseUrl: 'http://localhost:11434' },
+      credentials: { id: 'cr', providerId: 'ollama', authMode: 'baseUrl', apiKey: null, baseUrl: 'http://localhost:11434', internalAddressAllowed: true },
     })
 
     for await (const _ of ollamaDriver.stream(req)) { void _ }

@@ -201,29 +201,43 @@ export async function getDataRowMany(
   })
 }
 
+export interface StoredRowPlace {
+  id: string
+  tableId: string
+  system: boolean
+  /** Served to visitors: published, and not in the trash. */
+  live: boolean
+  authorUserId: string | null
+  createdByUserId: string | null
+}
+
 /**
- * Which table family each of these row ids currently sits in and who owns it,
- * soft-deleted rows and soft-deleted tables included. An import upsert
+ * Which table each of these row ids currently sits in, who owns it and
+ * whether it is live, soft-deleted rows and soft-deleted tables included. An import upsert
  * conflicts on the row id whatever the row's state, so the import access
  * check asks with the same reach. Ids with no row are absent from the result.
  */
-export async function listDataRowTableFamilies(
+export async function listStoredRowPlaces(
   db: DbClient,
   scope: BranchScope,
   rowIds: ReadonlyArray<string>,
-): Promise<Array<{ id: string; system: boolean; authorUserId: string | null; createdByUserId: string | null }>> {
-  const found: Array<{ id: string; system: boolean; authorUserId: string | null; createdByUserId: string | null }> = []
+): Promise<StoredRowPlace[]> {
+  const found: StoredRowPlace[] = []
   const CHUNK = 500
   for (let start = 0; start < rowIds.length; start += CHUNK) {
     const chunk = rowIds.slice(start, start + CHUNK)
     const placeholders = chunk.map((_, i) => placeholder(db.dialect, i + 1)).join(', ')
     const { rows } = await db.unsafe<{
       id: string
+      table_id: string
+      status: string
+      deleted_at: string | null
       system: boolean | number
       author_user_id: string | null
       created_by_user_id: string | null
     }>(
-      `select data_rows.logical_id as id, data_tables.system as system,
+      `select data_rows.logical_id as id, data_tables.logical_id as table_id, data_tables.system as system,
+              data_rows.status as status, data_rows.deleted_at as deleted_at,
               data_rows.author_user_id as author_user_id, data_rows.created_by_user_id as created_by_user_id
        from data_rows join data_tables on data_tables.id = data_rows.table_id
        where data_rows.id in (${placeholders})`,
@@ -232,7 +246,9 @@ export async function listDataRowTableFamilies(
     for (const row of rows) {
       found.push({
         id: row.id,
+        tableId: row.table_id,
         system: Boolean(row.system),
+        live: row.status === 'published' && row.deleted_at === null,
         authorUserId: row.author_user_id,
         createdByUserId: row.created_by_user_id,
       })

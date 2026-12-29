@@ -179,8 +179,8 @@ export function DataGrid({
 
   async function handleBulkSetStatus(status: DataRowStatus): Promise<void> {
     if (onSetRowStatus == null) return
-    const ids = Array.from(selection.checkedIds)
-    await Promise.all(ids.map((id) => onSetRowStatus(id, status)))
+    // One at a time: the first may ask for a password, which then covers the rest.
+    for (const id of selection.checkedIds) await onSetRowStatus(id, status)
     selection.clearSelection()
   }
 

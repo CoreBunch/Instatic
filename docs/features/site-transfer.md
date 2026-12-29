@@ -155,7 +155,7 @@ The form field exists for the admin dialog's native attachment download path. It
 
 The handler:
 
-1. Capability-gates on `data.export`.
+1. Capability-gates on `data.export`, and drops the shell and the media categories the caller may not read.
 2. Loads the shell (always, for `sourceSiteName` even when `includeSite: false`), tables, rows.
 3. If `includeMedia: true`, stats each existing media file under `uploadsDir` and writes it as a streamed `media/<storagePath>` archive entry.
 4. Assembles `.instatic/site-bundle.json` as the first stored entry.
@@ -249,7 +249,7 @@ On main, `applySiteBundle` validates references and runtime bytes before mutatio
 
 After commit, an empty static slot replaces the previous baked output and the render cache generation changes. The existing public renderer serves restored snapshots immediately; no draft republish or script rebuild is needed. Runtime dependency caches for active snapshots are prepared before the transaction. Import into a branch changes drafts only and never activates published versions on main.
 
-Malformed references, missing runtime files, size mismatches and CRC failures are rejected before replace can delete target data. Publication restore requires publishing capabilities and step-up authentication in addition to the normal import gates. So does a bundle that carries a `scheduled` row into main: the scheduler publishes that row when it falls due, so importing it is a publish (`authorizeImportedPublication` in `server/handlers/cms/import.ts`). This format preserves future exports; it does not reconstruct publication data absent from older bundles.
+Malformed references, missing runtime files, size mismatches and CRC failures are rejected before replace can delete target data. Publication restore requires publishing capabilities and step-up authentication in addition to the normal import gates. So does an overwrite that takes a live row on main offline or puts it in another table. And so does a bundle that carries a `scheduled` row into main: the scheduler publishes that row when it falls due, so importing it is a publish (`authorizeImportedPublication` in `server/handlers/cms/import.ts`). This format preserves future exports; it does not reconstruct publication data absent from older bundles.
 
 #### Rows the import cannot publish
 
@@ -297,7 +297,7 @@ The archive handler:
 1. Capability-gates on `data.import`.
 2. Reads and validates the first ZIP entry as `.instatic/site-bundle.json`.
 3. Applies the optional selection filter and row slug overrides to the manifest.
-4. Runs the same two capability gates (`authorizeImportStrategy`, then `authorizeImportedShell` for whether the selection carries the shell).
+4. Runs the JSON handler's capability gates (`authorizeImportStrategy`, `authorizeImportedShell`, `authorizeImportedMedia` and the table gates) on the selected part of the manifest.
 5. Streams selected media and runtime entries into temporary files, validating declared size, CRC, missing selected entries, and unexpected archive entries before data is mutated. Runtime bytes are read from staging for transactional database storage.
 6. Applies the manifest's site/data/folder/redirect content through `applySiteBundle` (the JSON handler's transaction), stating whether the selection carries media, then removes the bytes of media rows a `replace` deleted.
 7. Moves staged media into `uploads/<storagePath>` and upserts the matching media row.
@@ -327,12 +327,15 @@ An import never opens something that was limited to members (`applySiteBundle` i
 
 | Operation                             | Required capability                                 |
 |---------------------------------------|-----------------------------------------------------|
-| Export                                | `data.export`                                       |
+| Export                                | `data.export`. The site shell is left out without `site.read`, published site snapshots also when the caller reads only its own rows or cannot open the system tables, media and folders without `media.read` |
 | Preview                               | `data.export`                                       |
 | Apply (any strategy)                  | `data.import`                                       |
 | Apply with `replace` strategy         | `data.import` AND `content.manage` AND step-up      |
 | Apply bundle that carries `site` shell| ALSO `site.structure.edit`                          |
-| Apply bundle that publishes: published versions, or a `scheduled` row imported into main | ALSO `pages.publish`, `content.publish.any` and step-up |
+| Apply bundle carrying media or media folders | ALSO `media.write`                         |
+| Apply bundle with a media file whose id or storage path is already in use (trash included) | ALSO `media.replace` |
+| Apply with `replace`, carrying media folders, or media and the shell | ALSO `media.delete` |
+| Apply bundle that changes what the public sees: published versions, a `scheduled` row imported into main, or an overwrite that takes a live row on main offline or moves it to another table | ALSO `pages.publish`, `content.publish.any` and step-up |
 | Apply bundle carrying a table access rule | ALSO `data.custom.tables.manage` / `data.system.tables.manage` for those tables, and step-up |
 
 ---

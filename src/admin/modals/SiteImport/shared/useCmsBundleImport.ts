@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { pushToast } from '@ui/components/Toast'
+import { canDeleteMedia, canWriteMedia } from '@admin/access'
+import { useCurrentAdminUser } from '@admin/sessionContext'
 import { StepUpCancelledMessage, useStepUp } from '@admin/shared/StepUp'
 import {
   importSiteBundle,
@@ -37,6 +39,8 @@ export interface CmsBundleState {
   previewError: string | null
   strategy: ImportStrategy
   selection: BundleImportSelection
+  /** Whether the user may bring media in with this strategy; if not, the bundle's media stays out. */
+  mediaAllowed: boolean
   importing: boolean
 }
 
@@ -119,10 +123,16 @@ export function describeCmsBundleLoadError(err: unknown): string {
     : getErrorMessage(err, 'Failed to read CMS bundle')
 }
 
+const WITHOUT_MEDIA = { includeMedia: false, includeMediaFolders: false, mediaIds: undefined }
+
 export function useCmsBundleImport({
   onImportComplete,
 }: UseCmsBundleImportInput) {
   const { runStepUp } = useStepUp()
+  const user = useCurrentAdminUser()
+  // `replace` empties the media library before it fills it again.
+  const mediaAllowedFor = (strategy: ImportStrategy) =>
+    user === null || (canWriteMedia(user) && (strategy !== 'replace' || canDeleteMedia(user)))
   const [cmsBundleState, setCmsBundleState] = useState<CmsBundleState | null>(null)
 
   async function beginCmsBundlePreview(
@@ -138,7 +148,11 @@ export function useCmsBundleImport({
       previewLoading: true,
       previewError: null,
       strategy: 'merge-add',
-      selection: makeFullBundleImportSelection(bundle),
+      selection: {
+        ...makeFullBundleImportSelection(bundle),
+        ...(mediaAllowedFor('merge-add') ? {} : WITHOUT_MEDIA),
+      },
+      mediaAllowed: mediaAllowedFor('merge-add'),
       importing: false,
     })
 
@@ -183,7 +197,10 @@ export function useCmsBundleImport({
   }
 
   function setCmsStrategy(strategy: ImportStrategy) {
-    setCmsBundleState((prev) => prev ? { ...prev, strategy } : prev)
+    const mediaAllowed = mediaAllowedFor(strategy)
+    setCmsBundleState((prev) => prev
+      ? { ...prev, strategy, mediaAllowed, selection: mediaAllowed ? prev.selection : { ...prev.selection, ...WITHOUT_MEDIA } }
+      : prev)
   }
 
   function setCmsSelection(selection: BundleImportSelection) {

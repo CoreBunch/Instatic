@@ -58,19 +58,26 @@ export function inspectStagedDatabase(file: string): StagedDatabaseReport {
   }
 }
 
-// Shared by SQLite Manager snapshots and isolated PostgreSQL recovery.
+// Shared by SQLite Manager snapshots and isolated PostgreSQL recovery. A new
+// `*_hash` column belongs here, or among the kept ones in
+// `offlineSessionReset.test.ts`, which fails until it is listed.
 export const sessionRevocations = {
   sessions: 'delete from sessions',
   user_password_resets: 'delete from user_password_resets',
   ...memberCredentialRevocations,
   ai_mcp_oauth_tokens: 'delete from ai_mcp_oauth_tokens',
   ai_mcp_oauth_codes: 'delete from ai_mcp_oauth_codes',
+  site_branch_previews: 'delete from site_branch_previews',
+  // Expired rather than cleared: without its hash the row would be an ordinary
+  // suspended account, which cannot be invited again.
+  users: "update users set invitation_expires_at = '1970-01-01T00:00:00.000Z' where invitation_hash is not null",
   service_accounts: 'update service_accounts set token_hash = null, code_hash = null, code_challenge = null, code_expires_at = null',
 }
 
 /**
  * Drop every login credential the server itself issued from a staged
- * database: browser sessions, paired CLI credentials and MCP OAuth codes and tokens. Credentials
+ * database: browser sessions, paired CLI credentials, MCP OAuth codes and
+ * tokens, branch preview links and admin invitation links. Credentials
  * minted on the source machine must not become valid on the host the data is
  * pushed to. Connector tokens an operator created on purpose are site
  * configuration and travel with the rest of the data.
@@ -92,6 +99,9 @@ function runOnStaged(file: string, statements: Record<string, string>): void {
     const tables = new Set(
       db.query<{ name: string }, []>("select name from sqlite_master where type = 'table'").all().map((row) => row.name),
     )
+    // The users table is older than invitations: a snapshot from before them
+    // has none to expire, and no column to name.
+    if (!db.query("select 1 from pragma_table_info('users') where name = 'invitation_hash'").get()) tables.delete('users')
     db.transaction(() => {
       for (const [table, statement] of Object.entries(statements)) {
         if (tables.has(table)) db.exec(statement)

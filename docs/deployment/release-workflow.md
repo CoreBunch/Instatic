@@ -134,6 +134,9 @@ They are built by `bun run release:server-artifacts` (`scripts/build-server-arti
 on a macOS arm64 runner, which cross-compiles every target. Tooling that
 installs releases should treat a release as artifact-enabled only when these
 assets are present. Verify each list’s signature before trusting any SHA-256 digest.
+Start the binary with `NODE_ENV=production` and an `INSTATIC_SECRET_KEY`: without them it
+runs as a development server, which creates its own key file and, until an email connector
+is set, keeps the text of member emails in Email → Activity instead of refusing to send.
 
 ### Linux CLI and release signing
 
@@ -160,6 +163,12 @@ against Desktop’s trust root, rehashes the exact set of downloads and
 requires both lists to match before producing two detached signatures.
 A failed native check or signature blocks image and release publication.
 A retry refuses to overwrite a draft or accept missing or changed downloads.
+
+The build, smoke and signing jobs pin every action to a commit SHA and install
+Bun without the Actions cache, and every job in `release.yml` pins
+`setup-bun` the same way. The Bun version comes from `packageManager` in
+`package.json`. To update an action, look up the commit of its new release tag
+and change the SHA and the version comment together.
 
 Distribute the verification key independently through a trusted installer or
 administrator-managed configuration. Never trust a key supplied by the

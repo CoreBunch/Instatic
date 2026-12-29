@@ -24,7 +24,7 @@ describe('AI credential handler', () => {
           ? input.toString()
           : input.url
 
-      if (url === 'https://api.openai.com/v1/models') {
+      if (url === 'https://api.openai.com/v1/models' || url === 'https://93.184.216.34/v1/models') {
         return new Response(JSON.stringify({
           object: 'list',
           data: [{ id: 'gpt-4.1' }],
@@ -293,7 +293,7 @@ describe('AI credential handler', () => {
     })
     expect(metadata.status).toBe(403)
 
-    // Non-owner + a public host is fine (mock serves api.openai.com/v1/models).
+    // Non-owner + a public host is fine (the mock serves its /v1/models).
     const publicRes = await harness.ai('/admin/api/ai/credentials', {
       method: 'POST',
       cookie,
@@ -301,7 +301,7 @@ describe('AI credential handler', () => {
         providerId: 'openai-compatible',
         authMode: 'baseUrl',
         displayLabel: 'Public host',
-        baseUrl: 'https://api.openai.com',
+        baseUrl: 'https://93.184.216.34',
       },
     })
     expect(publicRes.status).toBe(201)

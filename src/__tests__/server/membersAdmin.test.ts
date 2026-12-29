@@ -324,7 +324,9 @@ describe('members admin API', () => {
       expect(await inviteMails()).toHaveLength(0)
     })
 
-    const invite = (json: unknown) => h.cms(`${BASE}/invite`, { method: 'POST', cookie: owner, json })
+    // With no public origin configured, only this machine gets links.
+    const LOCAL = '127.0.0.1'
+    const invite = (json: unknown) => h.cms(`${BASE}/invite`, { method: 'POST', cookie: owner, peer: LOCAL, json })
     const inviteMails = async () => {
       await flushBackgroundMail()
       const { rows } = await h.db<{ to_address: string; body_text: string | null }>`
@@ -381,7 +383,7 @@ describe('members admin API', () => {
 
     it('asks for the password again before handing over a link, but not before emailing one', async () => {
       const manager = await h.createRoleUser({ name: 'Members', slug: 'members-manager', capabilities: ['members.read', 'members.manage'] })
-      const call = (json: unknown, cookie: string) => h.cms(`${BASE}/invite`, { method: 'POST', cookie, json })
+      const call = (json: unknown, cookie: string) => h.cms(`${BASE}/invite`, { method: 'POST', cookie, peer: LOCAL, json })
       const asked = await call({ email: 'step@example.com', delivery: 'link' }, manager.cookie)
       expect(asked.status).toBe(401)
       expect((await readJson<{ error: string }>(asked)).error).toBe('step_up_required')
@@ -394,7 +396,7 @@ describe('members admin API', () => {
       const before = process.env.NODE_ENV
       process.env.NODE_ENV = 'production'
       try {
-        const settings = await readJson<MemberSettingsResponse>(await h.cms(`${BASE}/settings`, { cookie: owner }))
+        const settings = await readJson<MemberSettingsResponse>(await h.cms(`${BASE}/settings`, { cookie: owner, peer: LOCAL }))
         expect(settings).toMatchObject({ mailAvailable: false, linkAvailable: true })
         const emailed = await invite({ email: 'live@example.com' })
         expect(emailed.status).toBe(409)

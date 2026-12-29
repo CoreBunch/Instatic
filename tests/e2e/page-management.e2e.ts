@@ -1,8 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import {
+  ANONYMOUS_STATE,
   canvasFrame,
+  completeStepUp,
   createPage,
   insertNotchModule,
+  login,
   openSiteEditor,
   openSitePanel,
   setPropValue,
@@ -152,6 +155,11 @@ test.describe('page management', () => {
       'publish actions trigger',
     )
   })
+})
+
+test.describe('page scheduling', () => {
+  // Step-up rotates the session token, so this does not use the shared login.
+  test.use({ storageState: ANONYMOUS_STATE })
 
   test('schedules the active page and surfaces it in the dashboard lineup (PUBLISH-002)', async ({
     page,
@@ -161,6 +169,7 @@ test.describe('page management', () => {
     const slug = `scheduled-page-${suffix}`
     const draftText = `Scheduled page content ${suffix}`
 
+    await login(page)
     await openSiteEditor(page)
     await createPage(page, name, slug)
     await insertNotchModule(page, 'text')
@@ -190,6 +199,9 @@ test.describe('page management', () => {
       }
       await page.setViewportSize(viewport)
       await dialog.getByRole('button', { name: 'Confirm' }).click()
+      // Scheduling a page asks for the password, as publishing one does.
+      await expect(page.getByTestId('step-up-dialog')).toBeVisible()
+      await completeStepUp(page)
       await expect(dialog).toBeHidden({ timeout: 20_000 })
     })
 

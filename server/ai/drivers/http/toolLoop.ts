@@ -34,6 +34,7 @@ import type { AiStreamRequest } from '../types'
 import { parseSseStream, type SseFrame } from './sse'
 import { executeAiTool } from './execTool'
 import { isAbortError, classifyHttpFailure } from './errors'
+import { fetchProvider } from './providerFetch'
 
 export const PROVIDER_RETRY_IMAGE_OMITTED =
   '[Earlier attached images omitted after the provider rejected the full conversation context.]'
@@ -146,7 +147,7 @@ export async function* runToolLoop<TMessage>(
 
     let res: Response
     try {
-      res = await fetch(adapter.endpoint, {
+      res = await fetchProvider(req.credentials, adapter.endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify(adapter.buildRequestBody(messages, req)),

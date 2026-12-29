@@ -274,7 +274,7 @@ import './text'        // TextModule self-registers on load
 
 ### Plugin module registration
 
-Plugin modules are authored with `defineModule(...)` and bundled into `modules/index.js`. The browser editor loads that bundle as ESM through the plugin host bridge. The server publisher loads the same bundle through `server/plugins/modulePackVm.ts`, which rewrites the ESM default export into a QuickJS global before evaluating it in a separate VM.
+Plugin modules are authored with `defineModule(...)` and bundled into `modules/index.js`. The browser editor and the server publisher both load it through `src/core/plugins/quickjs/modulePackVm.ts`, which rewrites the ESM default export into a QuickJS global and evaluates it in a separate VM. The editor sanitizes the HTML a module returns before showing it on the canvas. See [plugin-system.md](plugin-system.md) → "Module packs in the editor".
 
 A plugin canvas module is rendered inside the editor's sandboxed iframe just like a first-party module.
 

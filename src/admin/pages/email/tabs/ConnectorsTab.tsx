@@ -1,6 +1,7 @@
 /** Connectors in the shared master-detail workspace: the accounts mail is sent through. */
 import { Alert } from '@ui/components/Alert'
 import { useId, useState } from 'react'
+import { canChangeMailDelivery } from '@admin/access'
 import { useCurrentAdminUser } from '@admin/sessionContext'
 import { StepUpCancelledMessage, useStepUp } from '@admin/shared/StepUp'
 import { WorkspaceChoice, WorkspaceChoices } from '@admin/shared/SettingsWorkspace/WorkspaceChoices'
@@ -55,6 +56,7 @@ export function ConnectorsTab({
   onChanged: () => void
   onNavigateToSettings: () => void
 }) {
+  const canChange = canChangeMailDelivery(useCurrentAdminUser())
   const { runStepUp } = useStepUp()
   const [selection, setSelection] = useState<Selection | null>(null)
   const [removeCandidate, setRemoveCandidate] = useState<MailConnector | null>(null)
@@ -89,6 +91,11 @@ export function ConnectorsTab({
   return (
     <WorkspaceSection title="Connectors">
       {error && <Alert tone="danger">{error}</Alert>}
+      {!canChange && (
+        <Alert tone="info" role="status">
+          Only the owner can add, change or remove connectors, because password reset links are sent through them.
+        </Alert>
+      )}
       {(loading || connectors.length > 0) && (
         <WorkspaceChoices title="Connected">
           {loading && connectors.length === 0 ? (
@@ -116,7 +123,7 @@ export function ConnectorsTab({
         </WorkspaceChoices>
       )}
 
-      <WorkspaceChoices title="Add connector">
+      {canChange && <WorkspaceChoices title="Add connector">
         {CONNECTOR_SPECS.map((spec) => {
           const active = addKind === spec.kind
           return (
@@ -130,9 +137,9 @@ export function ConnectorsTab({
             />
           )
         })}
-      </WorkspaceChoices>
+      </WorkspaceChoices>}
 
-      <div className={layout.detailCard}>
+      {(selected || canChange) && <div className={layout.detailCard}>
         {selected && overview ? (
           <ConnectorDetail
             key={selected.id}
@@ -153,7 +160,7 @@ export function ConnectorsTab({
             }}
           />
         ) : null}
-      </div>
+      </div>}
 
       {removeCandidate && (
         <Dialog
@@ -198,6 +205,7 @@ function ConnectorDetail({
   onNavigateToSettings: () => void
 }) {
   const user = useCurrentAdminUser()
+  const canChange = canChangeMailDelivery(user)
   const { runStepUp } = useStepUp()
   const spec = getConnectorSpec(connector.kind)
   const secretName = spec.secretName
@@ -282,7 +290,7 @@ function ConnectorDetail({
         status={{ label: status, tone: healthy ? 'success' : 'warning' }}
       >
         {!isDefault && (
-          <Button type="button" variant="ghost" size="md" onClick={onNavigateToSettings}>
+          <Button type="button" variant="ghost" size="md" disabled={!canChange} onClick={onNavigateToSettings}>
             Use for sending
           </Button>
         )}
@@ -292,7 +300,7 @@ function ConnectorDetail({
             <span>Send test</span>
           </Button>
         ) : (
-          <Button type="button" variant="secondary" size="md" onClick={onNavigateToSettings} tooltip="A test needs a sender address">
+          <Button type="button" variant="secondary" size="md" disabled={!canChange} onClick={onNavigateToSettings} tooltip="A test needs a sender address">
             <span>Set a sender address</span>
             <ArrowRightIcon size={13} aria-hidden="true" />
           </Button>
@@ -315,7 +323,7 @@ function ConnectorDetail({
       <section className={ws.detailSection}>
         <div className={ws.detailSectionHeader}>
           <div><h3>Connection</h3></div>
-          <Button type="button" variant="ghost" size="sm" onClick={() => setDialog('secret')}>
+          <Button type="button" variant="ghost" size="sm" disabled={!canChange} onClick={() => setDialog('secret')}>
             {connector.secretNeedsReentry ? `Enter ${secretName}` : `Replace ${secretName}`}
           </Button>
         </div>
@@ -367,7 +375,7 @@ function ConnectorDetail({
       </section>
 
       <div className={ws.credentialDangerZone}>
-        <Button type="button" variant="ghost" tone="danger" size="sm" onClick={onRemove}>
+        <Button type="button" variant="ghost" tone="danger" size="sm" disabled={!canChange} onClick={onRemove}>
           <TrashSolidIcon size={14} aria-hidden="true" />
           <span>Remove connector</span>
         </Button>

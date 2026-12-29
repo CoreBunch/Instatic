@@ -41,6 +41,9 @@
  *                                any inbound spoof of the synthetic header
  *                                and stamps the real socket peer address so
  *                                `clientIp` has a non-proxy fallback.
+ *   - `stampPrivateSite`       — called at the same boundary for the private
+ *                                site listener only; `isPrivateSiteRequest`
+ *                                reads the mark back.
  *   - `configureTrustedProxyCidrs`
  *                              — boot-time allowlist for proxy socket peers
  *                                whose `X-Forwarded-For` may be trusted for
@@ -162,6 +165,13 @@ export function isSiteOrigin(req: Request, rawOrigin: string): boolean {
  * before we set our own value — clients cannot spoof it.
  */
 export const BUN_SOCKET_IP_HEADER = 'x-bun-socket-ip'
+
+/**
+ * Internal synthetic header marking a request that arrived on the private site
+ * listener. Like the peer address, it is a header so it survives a handler
+ * rebuilding the `Request`, and `stampSocketIp` strips any inbound copy.
+ */
+export const PRIVATE_SITE_HEADER = 'x-instatic-private-site'
 
 interface ParsedIpAddress {
   family: 4 | 6
@@ -381,7 +391,7 @@ function isTrustedProxyPeer(rawIp: string): boolean {
 
 /**
  * Called once per request at the `Bun.serve` fetch boundary, before any
- * handler logic runs. Strips any inbound copy of the synthetic header
+ * handler logic runs. Strips any inbound copy of the synthetic headers
  * (defense against spoofing) and stamps the real socket peer address that
  * Bun surfaces via `server.requestIP(req)`.
  *
@@ -391,6 +401,7 @@ function isTrustedProxyPeer(rawIp: string): boolean {
  */
 export function stampSocketIp(req: Request, address: string | null): void {
   req.headers.delete(BUN_SOCKET_IP_HEADER)
+  req.headers.delete(PRIVATE_SITE_HEADER)
   if (address) req.headers.set(BUN_SOCKET_IP_HEADER, address)
 }
 
@@ -403,6 +414,20 @@ export function stampUnixSocketIp(req: Request, trustProxy: boolean): void {
   req.headers.delete('x-forwarded-for')
   // Reject ports, scope IDs, bracketed addresses and lists before normalizing.
   stampSocketIp(req, raw && !raw.includes('%') && isIP(raw) ? canonicalIp(raw) : null)
+}
+
+/**
+ * Mark a request from the private site listener, after its peer is stamped. It
+ * has no peer address, but `privateSiteRequest` has already checked that it is
+ * addressed to a loopback host, and only the site's own tunnel reaches it.
+ */
+export function stampPrivateSite(req: Request): void {
+  req.headers.set(PRIVATE_SITE_HEADER, '1')
+}
+
+/** Whether the request arrived on the private site listener. */
+export function isPrivateSiteRequest(req: Request): boolean {
+  return req.headers.has(PRIVATE_SITE_HEADER)
 }
 
 /**
