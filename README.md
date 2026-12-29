@@ -3,13 +3,13 @@
 <h1 id="instatic">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/instatic-dark.png">
-  <img src="docs/assets/readme/instatic-light.png" alt="Instatic 1.0" width="270">
+  <img src="docs/assets/readme/instatic-light.png" alt="Instatic 1.1" width="270">
 </picture>
 </h1>
 
 **Build a site with an agent. Hand it to someone who’s never used one.**
 
-Instatic is an [open-source](LICENSE) visual CMS you host yourself. [**1.0 is stable and ready for production.**](https://github.com/CoreBunch/Instatic/releases/tag/v1.0.0)
+Instatic is an [open-source](LICENSE) visual CMS you host yourself. [**Instatic 1.1 is stable and ready for production.**](https://github.com/CoreBunch/Instatic/releases/tag/v1.1.0)
 
 [![Release](https://img.shields.io/github/v/release/corebunch/instatic?color=black&labelColor=black)](https://github.com/corebunch/instatic/releases)
 [![GitHub stars](https://img.shields.io/github/stars/corebunch/instatic?style=flat&label=stars&labelColor=555&color=ffd43b)](https://github.com/corebunch/instatic/stargazers)
@@ -138,7 +138,7 @@ For a conference site, a speaker card might take a name, photo, bio, website and
 
 **[Templates](docs/features/templates.md)** give your pages a shared layout. Put a header and footer around a content outlet, choose a different layout for a particular post type and design your own 404 page.
 
-**[Loops](docs/features/loops.md)** turn the speaker card into a directory. Point a loop at a table, pages, media or a source provided by a plugin. Filter and order the results, or alternate between several layouts. In 1.0 you can also loop through a repeater field and nest another loop inside it, so each speaker can have their own list of sessions.
+**[Loops](docs/features/loops.md)** turn the speaker card into a directory. Point a loop at a table, pages, media or a source provided by a plugin. Filter and order the results, or alternate between several layouts. You can also loop through a repeater field and nest another loop inside it, so each speaker has their own list of sessions.
 
 ### Imports and site transfers
 
@@ -171,7 +171,7 @@ The CLI can also [check a branch as a visitor](docs/features/service-accounts.md
 
 **[API connectors](docs/features/agent.md#providers)** let you choose the models behind Instatic’s [built-in agent](docs/features/agent.md). Open **AI → API** to connect Anthropic (Claude), OpenAI, OpenRouter, a local Ollama server or an OpenAI-compatible endpoint. Under **AI → Defaults** you can pick different models for the Site editor and Content.
 
-The Site agent turns HTML into native layers you can edit on the canvas. The Content agent reads your collection fields and edits entries alongside you. In 1.0 they have 36 Site tools and 15 Content tools, subject to your permissions.
+The Site agent turns HTML into native layers you can edit on the canvas. The Content agent reads your collection fields and edits entries alongside you. In 1.1 you have up to 36 Site tools and 15 Content tools, depending on your permissions.
 
 **[MCP](docs/features/mcp-connectors.md)** lets an external client work alongside you in the editor. Open **AI → MCP** and connect the client to `/_instatic/mcp`. Page and content edits run in your open Site or Content workspace, so you can watch them happen. If you want the agent to keep editing after you close the tab, use the [CLI](#working-with-agents).
 
@@ -206,7 +206,7 @@ The person writing a story, the person organizing a catalog and the person desig
 
 <img src="docs/assets/readme/zesty-media.webp" width="100%" alt="The Press kit folder in Media, with Zesty’s photography, illustrated fruit and campaign artwork.">
 
-**[Admin users and roles](docs/features/auth-and-access.md)** let you invite someone by email or link and choose what they can do. Instatic 1.0 has [43 capabilities](docs/reference/capabilities.md) you can combine into roles. A client can edit the copy on a page while the designer looks after its structure and styles.
+**[Admin users and roles](docs/features/auth-and-access.md)** let you invite someone by email or link and choose what they can do. Instatic 1.1 has [43 capabilities](docs/reference/capabilities.md). The owner can assign 42 of them to custom roles. Only the owner can manage those roles. A client can edit the copy on a page while the designer looks after its structure and styles.
 
 Admins can reset their passwords by email and manage their sessions. Instatic uses session tokens and supports two-factor authentication with encrypted TOTP secrets. Repeated failed sign-ins trigger temporary lockouts. Sensitive actions such as deleting a user prompt you to verify your identity.
 
@@ -300,7 +300,7 @@ bun run instatic-plugin build hero
 
 Open `hero/instatic-plugin.config.ts` to see what the plugin declares. The build writes `hero/hero.plugin.zip`. Upload it under **Plugins → Upload Plugin** and review the requested permissions. For a shorter feedback loop, `bun run instatic-plugin dev hero` watches for changes and syncs them to a running development site.
 
-Keeping your plugin in its own repository? [Install the SDK from the release that matches your CMS](docs/features/plugin-system.md#adding-a-new-plugin) and start with the [template plugin](examples/plugins/template/README.md). For [v1.0.0](https://github.com/CoreBunch/Instatic/releases/tag/v1.0.0), the package is `instatic-cms-plugin-sdk-1.0.0.tgz`.
+Keeping your plugin in its own repository? [Install the SDK from the release that matches your CMS](docs/features/plugin-system.md#adding-a-new-plugin) and start with the [template plugin](examples/plugins/template/README.md). For [v1.1.0](https://github.com/CoreBunch/Instatic/releases/tag/v1.1.0), download [`instatic-cms-plugin-sdk-1.1.0.tgz`](https://github.com/CoreBunch/Instatic/releases/download/v1.1.0/instatic-cms-plugin-sdk-1.1.0.tgz).
 
 - **Stable** APIs can grow throughout 1.x. You can rely on existing calls continuing to work.
 - **Experimental** APIs may change in a minor release. The SDK marks them so you can make that choice deliberately.
@@ -342,7 +342,7 @@ The CMS in this repository is free to use on as many sites as you like. That inc
 
 ## Stable, and still moving
 
-[Instatic 1.0](https://github.com/CoreBunch/Instatic/releases/tag/v1.0.0) is our first stable release. We’re proud to say it’s ready for production, and we want you to know what we’re committing to.
+[Instatic 1.0](https://github.com/CoreBunch/Instatic/releases/tag/v1.0.0) was our first stable release. The promises we made then hold for 1.1 and the rest of the 1.x series.
 
 - **Your data.** Upgrades within 1.x preserve your content and settings. Database changes are additive and run automatically on startup.
 - **Your plugins.** Stable SDK features stay compatible through the major version. We test that promise against a recorded copy of the public API.
@@ -393,7 +393,7 @@ The tests in `src/__tests__/architecture/` enforce rules such as which modules c
 
 Less than a week after we released 0.0.1, [2,000 of you had starred Instatic](https://github.com/sponsors/CoreBunch). We also saw our name at [#1 on GitHub Trending](https://trendshift.io/repositories/66792). We’ve since passed [9,000 stars](https://github.com/CoreBunch/Instatic/stargazers).
 
-Getting to put **1.0** next to the Instatic name means a lot to us. Thank you to everyone who tried an early build, took the time to explain a bug, contributed a fix or trusted us with a real site. If you’re just getting started, welcome. When you have something online, [show us what you made](https://x.com/instatic_cms).
+With **1.1**, you can build your site, welcome your first members and send them a newsletter from the same place. Thank you for telling us what you needed, reporting bugs and contributing fixes. When your site goes live, [show us what you made](https://x.com/instatic_cms).
 
 A special thank you to Gerrit Halfmann for [Pixelarticons](https://pixelarticons.com/) and for letting us use them throughout the Instatic interface.
 

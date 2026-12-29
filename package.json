@@ -1,7 +1,7 @@
 {
   "name": "instatic",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "engines": {
     "bun": ">=1.4.0 <1.5.0"
   },

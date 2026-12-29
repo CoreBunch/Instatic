@@ -4,6 +4,56 @@ All notable changes to Instatic will be documented here.
 
 From 1.0.0 on, Instatic follows semantic versioning: an upgrade within a major version keeps your content and settings, and plugins built on the stable SDK, working. Releases before 1.0.0 could include breaking changes in any version.
 
+## 1.1.0 - 2026-12-29
+
+### Features
+
+- **[Email builder](docs/features/email-campaigns.md#the-builder).** Design emails on the same canvas as your site, reuse its modules and classes, and preview desktop and phone layouts side by side. Save a design to use again or start from a built-in layout.
+- **[Broadcasts](docs/features/email-campaigns.md#broadcasts).** Send a newsletter to subscribers or a service announcement to members, and narrow the audience by tag, profile, activity or previous clicks. Send now, schedule a time or let Instatic choose a time for each recipient based on when they usually visit.
+- **[Automations](docs/features/email-campaigns.md#automations).** Set up a welcome series or follow up when someone gains a tag or goes quiet. Combine emails, waits, checks and tag changes, and set quiet hours for delivery.
+- **Campaign reports and consent.** See who received an email and which links they followed. Instatic tracks marketing consent separately from membership and handles one-click unsubscribes, bounces and complaints.
+- **Email senders.** Choose a separate sender for broadcasts and automations, or override it for an individual email.
+- **[Instatic Server CLI](tools/server-cli/README.md).** Run one or more sites without Docker on Ubuntu 24.04 LTS or Debian 13, on x64 or ARM64. The CLI manages domains, updates, encrypted backups and recovery, with optional off-site copies to S3-compatible storage.
+- **Private VPS deployment.** The CMS now supports a private first copy from Instatic Desktop to an empty server, with access over SSH before a domain is connected. You can review changes in either direction between local and hosted sites.
+- **Canvas panning.** Drag with a mouse or pen to pan without changing your selection. Press **H** to toggle the Hand tool and return to Select with **V** or **Escape**.
+
+### Bug fixes
+
+- **Scheduled work on PostgreSQL.** Scheduled publishing and plugin jobs could stop running until the server restarted.
+- **First deployment.** Retrying an interrupted first copy could overwrite a destination that someone had started using in the meantime.
+- **Transfer retries.** Retrying a transfer after the database had been copied could delete new uploads or overwrite files changed since the first attempt.
+- **PostgreSQL restores.** A restart could repeat a completed restore and overwrite newer changes, and the undo copy could predate the data a retry actually replaced.
+- **Preview links.** Restoring a snapshot with sign-outs enabled could reactivate branch preview links revoked after the snapshot.
+- **Invitation links.** Restoring an older snapshot could reactivate an admin invitation after you had sent a replacement.
+- **Merged entries.** An entry deleted on the main branch and moved on another branch could return to its old table when merged.
+- **Table changes.** A merge could silently ignore a move that the destination table rejected. The review now shows table changes and the merge stops if the move cannot be applied.
+- **Email delivery counts.** Moving a site between SQLite and PostgreSQL could count deliveries twice.
+- **Plugin modules.** The editor could ignore a module’s preview height or skip a whole pack when a module omitted its version.
+
+### Security
+
+- **Account email.** Administrators and roles with email access could redirect password resets and take over the owner’s account. Reported by [@MAYASEVEN](https://github.com/MAYASEVEN) ([GHSA-pghx-m6fp-qrxj](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-pghx-m6fp-qrxj)).
+- **Published pages.** A plugin allowed to filter published HTML could remove the page’s Content Security Policy and run scripts the site blocked. Reported by [@90ICEDA](https://github.com/90ICEDA) ([GHSA-mv6f-xgmr-r9h6](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-mv6f-xgmr-r9h6)).
+- **Editor previews.** A plugin allowed to register modules could run code in the admin window without permission to run editor scripts. Reported by [@90ICEDA](https://github.com/90ICEDA) ([GHSA-gcxv-2r23-whgr](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-gcxv-2r23-whgr)).
+- **Pages and layouts.** A role limited to editing content could change, unpublish or delete pages and layouts through the data API. Reported by [@m0nk3ygod](https://github.com/m0nk3ygod) ([GHSA-cp72-f5mw-rpgg](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-cp72-f5mw-rpgg)).
+- **Page publishing.** A user allowed to publish content could publish or schedule pages without page publishing rights or a fresh password check. Reported by [@m0nk3ygod](https://github.com/m0nk3ygod) ([GHSA-33jh-gxg2-3rxw](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-33jh-gxg2-3rxw)).
+- **AI providers.** A non-owner who could configure an AI provider could reach internal services after the address passed its initial check. Reported by [@m0nk3ygod](https://github.com/m0nk3ygod) and [@mujtahid-akon](https://github.com/mujtahid-akon) ([GHSA-p37j-v4r7-mgq8](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-p37j-v4r7-mgq8), [GHSA-v5pf-w8xp-4qxc](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-v5pf-w8xp-4qxc)).
+- **Site exports.** A role with export access could download draft site settings and media it lacked permission to view. Reported by [@m0nk3ygod](https://github.com/m0nk3ygod) and [@MAYASEVEN](https://github.com/MAYASEVEN) ([GHSA-cjw4-f9wv-jf5q](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-cjw4-f9wv-jf5q), [GHSA-6mhw-rj96-vfcx](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-6mhw-rj96-vfcx)).
+- **MCP content access.** An MCP connection allowed to publish posts could take them offline without permission to edit them. Reported by [@mujtahid-akon](https://github.com/mujtahid-akon) ([GHSA-h6r6-rg52-rwfv](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-h6r6-rg52-rwfv)).
+- **MCP site access.** An MCP connection limited to site structure could also change styles, rewrite site scripts or install packages through an open editor. Reported by [@mujtahid-akon](https://github.com/mujtahid-akon) ([GHSA-jpw6-jwh2-p7qw](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-jpw6-jwh2-p7qw)).
+- **Media imports.** Users allowed to import data could add or overwrite Media Library files without the corresponding media permissions. Reported by [@m0nk3ygod](https://github.com/m0nk3ygod) ([GHSA-pwhf-36mf-jfqh](https://github.com/CoreBunch/Instatic/security/advisories/GHSA-pwhf-36mf-jfqh)).
+
+### Other changes
+
+- **Account email settings.** Only the owner can change email connections, the site’s default sender and admin templates for invitations and password resets. People who manage email can still choose the sender for campaigns.
+- **Links in email.** If Instatic cannot verify a request’s origin, it needs the site’s public address to send sign-in and reset links. Set `PUBLIC_ORIGIN` when serving the site through a proxy.
+- **Copied sites.** A full site copy pauses automations and unfinished broadcasts and returns scheduled broadcasts to drafts. Review them on the destination before resuming so members don’t receive the same email twice.
+- **Access after recovery.** On a first copy or a restore with sign-outs enabled, Instatic signs users out on the destination and expires branch preview links, pending admin invitation links and paired client credentials. Send fresh invitations and reconnect clients as needed.
+- **Live content.** Moving or restoring a published or scheduled entry through a merge or its undo now requires publishing rights. Imports that change live content also require publishing rights and a fresh password check.
+- **PostgreSQL connections.** Allow room for up to two additional connections per running instance while scheduled publishing and plugin jobs run.
+- **Release downloads.** The CMS and Linux CLI now ship together with separately signed checksum lists. Release candidates leave the stable Docker tags and the latest GitHub release unchanged.
+- **Plugin SDK.** The SDK is available from the GitHub release as soon as the package uploads. When npm distribution is enabled, the npm version waits for a maintainer’s approval.
+
 ## 1.0.0 - 2026-12-18
 
 Instatic 1.0 is the first stable release. From here on, an upgrade within a major version keeps your content and settings, and plugins built on the stable SDK, working. This release also makes the plugin SDK an installable package, adds password reset and invitations for admin users, and stores form uploads privately. It also fixes seven security advisories; if you give custom roles to people you do not fully trust, upgrade and read the Security section below.
