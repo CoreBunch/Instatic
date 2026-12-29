@@ -3,7 +3,8 @@
   "references": [
     { "path": "./tsconfig.app.json" },
     { "path": "./tsconfig.node.json" },
-    { "path": "./tests/e2e" }
+    { "path": "./tests/e2e" },
+    { "path": "./tools/server-cli" }
   ],
   "compilerOptions": {
     "paths": {

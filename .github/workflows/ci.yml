@@ -79,6 +79,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Test Server CLI with native Bun APIs
+        working-directory: tools/server-cli
+        run: bun test
+
       - name: Test
         run: bun test
 

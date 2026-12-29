@@ -24,10 +24,10 @@ Release flow:
 1. Keep `main` releasable.
 2. Update deployment docs that intentionally pin the semver image tag.
 3. Tag a version, e.g. `v0.0.1`.
-4. GitHub Actions runs `bun run build`, `bun test`, and `bun run lint`.
+4. GitHub Actions builds, tests and lints the CMS and Server CLI. It compiles both products, tests the Linux downloads on x64 and ARM64, then waits for approval in `native-release` to sign both checksum lists.
 5. GitHub Actions builds `Dockerfile` once per architecture, each on a native runner, and pushes each build to GHCR by digest (untagged).
 6. GitHub Actions merges the two digests into one manifest and tags it with the semver tag, the minor tag, the major tag (from `1.0.0` on), and `latest`. If either architecture fails, no tag moves and no release page is created.
-7. GitHub Actions creates the release page from the matching dated section in the tagged `CHANGELOG.md`, appends GitHub’s new contributor credits and comparison link when available, then uploads the release bundle and server downloads.
+7. GitHub Actions creates the release page from the matching dated section in the tagged `CHANGELOG.md`, appends GitHub’s new contributor credits and comparison link when available, and attaches the signed CMS and CLI downloads when creating the release. The release bundle follows.
 
 ## Pre-Tag Template Updates
 
@@ -79,6 +79,12 @@ instatic-server-0.0.1-linux-arm64.tar.gz
 instatic-server-0.0.1-linux-x64.tar.gz
 instatic-server-0.0.1-windows-x64.tar.gz
 instatic-server-0.0.1-checksums.txt
+instatic-server-0.0.1-checksums.txt.sig
+instatic-cli-0.0.1-linux-arm64
+instatic-cli-0.0.1-linux-x64
+instatic-cli-0.0.1-install.sh
+instatic-cli-0.0.1-checksums.txt
+instatic-cli-0.0.1-checksums.txt.sig
 instatic-cms-plugin-sdk-0.0.1.tgz
 ```
 
@@ -127,21 +133,42 @@ and the QuickJS plugin-sandbox WASM all embedded) plus the built admin `dist/`.
 They are built by `bun run release:server-artifacts` (`scripts/build-server-artifact.ts`)
 on a macOS arm64 runner, which cross-compiles every target. Tooling that
 installs releases should treat a release as artifact-enabled only when these
-assets are present, and verify the sha256 checksums file after download.
+assets are present. Verify each list’s signature before trusting any SHA-256 digest.
 
-Both Linux smoke jobs and signing must succeed before publishing images or
-the GitHub release. Before tagging, create the `native-release` GitHub
-environment, allow only release tags matching `v*.*.*`, and require a release
-reviewer. Store `SERVER_RELEASE_ED25519_PEM` as an environment secret only.
-Verify that the tag points at the reviewed release commit and inspect any
-changes to the workflow and signer before approving the signing job.
-The job reconstructs the full list from the staged archives and signs only
-an exact match. The release includes the detached
-signature `instatic-server-<version>-checksums.txt.sig`. Distribute the verification key independently through a trusted
-installer or administrator-managed configuration. Never trust a key supplied
-by the archive being verified. Provision the next trusted key before rotating
-the signer. If the key is compromised, remove trust, pause installs, investigate
-affected releases and distribute a replacement via a separate trusted channel.
+### Linux CLI and release signing
+
+The same tag builds the VPS CLI in `tools/server-cli` and the CMS. Both builds
+reject a version that differs from `package.json`. The CLI
+tests use Bun’s native HTTP and Unix socket support. Run them with
+`(cd tools/server-cli && bun test)` separately from the CMS browser tests.
+After the CMS build, `bun scripts/build-cli-artifacts.ts <version>` adds both
+Linux binaries and the installer to `.tmp/server-artifacts`. Each native runner
+checks the installer syntax, the CLI’s embedded version and the read-only
+`inspect --json` response alongside the CMS boot test.
+
+Before tagging, restrict the `native-release` environment to `v*.*.*` tags
+and require a trusted reviewer. Configure one environment secret,
+`SERVER_RELEASE_ED25519_PEM`, with the original unencrypted Ed25519 private
+PEM. Keep a recoverable, encrypted offline copy and store its passphrase
+separately. Verify the backup against the public key fingerprint before the
+first public release. The backup is independent of CI.
+
+Before approving, verify that the tag points to the reviewed commit and
+inspect changes to the build, workflow, installer and signer. Only the
+signing step receives the secret. It checks the public key fingerprint
+against Desktop’s trust root, rehashes the exact set of downloads and
+requires both lists to match before producing two detached signatures.
+A failed native check or signature blocks image and release publication.
+A retry refuses to overwrite a draft or accept missing or changed downloads.
+
+Distribute the verification key independently through a trusted installer or
+administrator-managed configuration. Never trust a key supplied by the
+archive being verified. Provision the next trusted key and update the
+signer’s public fingerprint before rotating the secret. If the key is
+compromised, remove trust, pause installs, investigate affected releases
+and distribute a replacement via a separate trusted channel.
+
+### Server archive contents
 
 The Windows artifact
 self-extracts its libvips DLLs on boot into a per-version temp directory
@@ -244,7 +271,7 @@ The release workflow should:
 - tag `latest` for tagged releases
 - create a release bundle with the Compose files and deployment docs
 - include the Render Blueprint templates in the release bundle
-- cross-compile the runnable server artifacts on macOS ARM64, verify both Linux archives natively, then upload the artifacts and checksums
+- cross-compile the server and CLI on macOS ARM64, exercise both on each Linux architecture and sign both lists before publication
 
 The `image-build` job runs once per architecture on a native GitHub-hosted runner (`ubuntu-latest` and `ubuntu-24.04-arm`) and pushes its image by digest. The `image` job then merges the digests into the published manifest with `docker buildx imagetools create`. Nothing is built under QEMU, which made the original arm64 release gate too slow.
 

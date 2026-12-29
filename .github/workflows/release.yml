@@ -32,6 +32,10 @@ jobs:
       - name: Test
         run: bun test
 
+      - name: Test Server CLI with native Bun APIs
+        working-directory: tools/server-cli
+        run: bun test
+
       - name: Lint
         run: bun run lint
 
@@ -205,6 +209,17 @@ jobs:
         shell: bash
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # A retry must never replace downloads or accept a partial release.
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > "$RUNNER_TEMP/existing.json"
+            for file in .tmp/server-artifacts/*; do
+              digest=$(sha256sum "$file" | cut -d' ' -f1)
+              jq -e --arg name "${file##*/}" --arg digest "sha256:$digest" \
+                '.draft == false and any(.assets[]; .name == $name and .digest == $digest)' \
+                "$RUNNER_TEMP/existing.json" >/dev/null || {
+                  echo "::error::Existing release is incomplete or differs at ${file##*/}"
+                  exit 1
+                }
+            done
             exit 0
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
@@ -218,7 +233,8 @@ jobs:
             --title "Instatic ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/release-notes.md" \
             .tmp/server-artifacts/instatic-server-*.tar.gz \
             .tmp/server-artifacts/instatic-server-*-checksums.txt \
-            .tmp/server-artifacts/instatic-server-*-checksums.txt.sig
+            .tmp/server-artifacts/instatic-server-*-checksums.txt.sig \
+            .tmp/server-artifacts/instatic-cli-*
 
   build-server-artifacts:
     name: Build Server Artifacts
@@ -245,6 +261,9 @@ jobs:
 
       - name: Build server artifacts
         run: bun run release:server-artifacts -- --all --version "${GITHUB_REF_NAME#v}"
+
+      - name: Build Linux CLI and stage installer
+        run: bun scripts/build-cli-artifacts.ts "${GITHUB_REF_NAME#v}"
 
       - name: Stage server downloads for native verification
         uses: actions/upload-artifact@v7
@@ -277,6 +296,9 @@ jobs:
       - name: Smoke test native server
         run: bun scripts/smoke-server-artifact.ts "${GITHUB_REF_NAME#v}"
 
+      - name: Smoke test native CLI and check installer syntax
+        run: bun scripts/smoke-cli-artifact.ts "${GITHUB_REF_NAME#v}"
+
   sign-server-artifacts:
     name: Verify and sign complete native release
     environment: native-release
@@ -286,6 +308,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
       - uses: actions/download-artifact@v8
         with:

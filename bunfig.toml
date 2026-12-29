@@ -1,2 +1,5 @@
 [test]
 preload = ["./src/__tests__/setup.ts"]
+# CLI socket tests require native Bun fetch, Request, Response and AbortSignal.
+# CI and release run them from their own working directory without the DOM preload.
+pathIgnorePatterns = ["tools/server-cli/**"]
