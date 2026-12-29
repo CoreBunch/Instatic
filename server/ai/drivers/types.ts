@@ -174,6 +174,7 @@ export interface AiProvider {
    *   anthropic → ['apiKey']
    *   openai    → ['apiKey']
    *   openrouter → ['apiKey']
+   *   trustedrouter → ['apiKey']
    *   ollama    → ['baseUrl']
    */
   readonly supportedAuthModes: readonly AiAuthMode[]

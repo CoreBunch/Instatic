@@ -12,6 +12,10 @@
     mask-image: url("./assets/openrouter.svg");
 }
 
+.logoTrustedrouter {
+    mask-image: url("./assets/trustedrouter.svg");
+}
+
 .logoOllama {
     mask-image: url("./assets/ollama.svg");
 }
@@ -24,7 +28,8 @@
     --provider-accent: var(--accent-1);
 }
 
-.mark[data-provider="openrouter"] {
+.mark[data-provider="openrouter"],
+.mark[data-provider="trustedrouter"] {
     --provider-accent: var(--accent-2);
 }
 

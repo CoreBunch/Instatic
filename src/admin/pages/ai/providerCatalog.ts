@@ -1,4 +1,4 @@
-export type ProviderId = 'anthropic' | 'openai' | 'openrouter' | 'ollama' | 'openai-compatible'
+export type ProviderId = 'anthropic' | 'openai' | 'openrouter' | 'trustedrouter' | 'ollama' | 'openai-compatible'
 export type ProviderAuthMode = 'apiKey' | 'baseUrl'
 
 export interface ProviderSpec {
@@ -34,6 +34,14 @@ export const PROVIDER_SPECS: ProviderSpec[] = [
     description: 'Route requests to models from multiple providers through one API.',
     authMode: 'apiKey',
     endpointLabel: 'openrouter.ai',
+  },
+  {
+    id: 'trustedrouter',
+    label: 'TrustedRouter',
+    shortLabel: 'Multi-provider models',
+    description: 'Reach models from multiple providers with one API and one key.',
+    authMode: 'apiKey',
+    endpointLabel: 'api.trustedrouter.com',
   },
   {
     id: 'ollama',

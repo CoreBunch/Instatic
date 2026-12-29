@@ -109,6 +109,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   openai: 'OpenAI',
   ollama: 'Ollama',
   openrouter: 'OpenRouter',
+  trustedrouter: 'TrustedRouter',
   'openai-compatible': 'Custom endpoint',
   unknown: 'Unknown (deleted credential)',
 }

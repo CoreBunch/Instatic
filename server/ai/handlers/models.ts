@@ -20,7 +20,7 @@ import { getModelCatalogue, pricingKey } from '../pricing'
 import type { AiProviderModel } from '../drivers/types'
 import type { AiProviderId } from '../runtime/types'
 
-const VALID_PROVIDERS: AiProviderId[] = ['anthropic', 'openai', 'ollama', 'openrouter', 'openai-compatible']
+const VALID_PROVIDERS: AiProviderId[] = ['anthropic', 'openai', 'ollama', 'openrouter', 'trustedrouter', 'openai-compatible']
 
 export function tryHandleAiModels(
   req: Request,
@@ -88,7 +88,7 @@ async function handleModels(
   const models = await listProviderModels(driver, resolved, req.signal)
   // Anthropic + OpenAI list models without prices or context windows (their
   // APIs omit both). Enrich from the live OpenRouter catalogue — the same
-  // source the cost path uses. OpenRouter self-populates from its own fetch
+  // source the cost path uses. OpenRouter and TrustedRouter self-populate from their own fetch
   // and Ollama is free/self-hosted, so neither is enriched here.
   const enriched =
     providerId === 'anthropic' || providerId === 'openai'

@@ -8,6 +8,7 @@ const LOGO_CLASS: Partial<Record<ProviderId, string>> = {
   anthropic: styles.logoAnthropic,
   openai: styles.logoOpenai,
   openrouter: styles.logoOpenrouter,
+  trustedrouter: styles.logoTrustedrouter,
   ollama: styles.logoOllama,
 }
 

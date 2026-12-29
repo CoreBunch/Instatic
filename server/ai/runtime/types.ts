@@ -24,11 +24,12 @@ export type { AiContentBlock, AiToolImage, AiToolOutput } from '@core/ai'
 // Provider identity + auth modes
 // ---------------------------------------------------------------------------
 
-export type AiProviderId = 'anthropic' | 'openai' | 'ollama' | 'openrouter' | 'openai-compatible'
+export type AiProviderId = 'anthropic' | 'openai' | 'ollama' | 'openrouter' | 'trustedrouter' | 'openai-compatible'
 /**
  * Credential auth modes.
  *
- *   - `apiKey`   — encrypted user-supplied key (Anthropic, OpenAI, OpenRouter).
+ *   - `apiKey`   — encrypted user-supplied key (Anthropic, OpenAI, OpenRouter,
+ *                  TrustedRouter).
  *   - `baseUrl`  — OpenAI-compatible endpoint (Ollama, or any openai-compatible
  *                  provider such as Groq, DeepSeek, Mistral, vLLM…). Optional
  *                  bearer token may be stored alongside the URL.

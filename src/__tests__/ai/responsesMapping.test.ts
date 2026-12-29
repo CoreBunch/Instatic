@@ -9,6 +9,7 @@ import {
 } from '../../../server/ai/drivers/responses-shared'
 import { openaiDriver } from '../../../server/ai/drivers/openai'
 import { openrouterDriver } from '../../../server/ai/drivers/openrouter'
+import { trustedrouterDriver } from '../../../server/ai/drivers/trustedrouter'
 import type { AiStreamRequest } from '../../../server/ai/drivers/types'
 import type { AiMessage, AiBrowserBridge, AiStreamEvent, AiTool, AiToolOutput } from '../../../server/ai/runtime/types'
 import type { SseFrame } from '../../../server/ai/drivers/http/sse'
@@ -355,6 +356,124 @@ describe('openrouterDriver', () => {
         label: 'Claude Opus 4.8',
         capabilities: { toolCalling: false, visionInput: false, toolResultImages: false, promptCache: false, streaming: true },
         pricing: { inputPerMTok: 10, outputPerMTok: 50 },
+        contextWindow: 200_000,
+      },
+    ])
+  })
+})
+
+describe('trustedrouterDriver', () => {
+  const credentials = {
+    id: 'cr',
+    providerId: 'trustedrouter' as const,
+    authMode: 'apiKey' as const,
+    apiKey: 'sk-tr-test',
+    baseUrl: null,
+  }
+
+  test('streams through TrustedRouter Responses and converts its native cost to USD', async () => {
+    const requestBodies: Array<Record<string, unknown>> = []
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      expect(url).toBe('https://api.trustedrouter.com/v1/responses')
+      const headers = init.headers as Record<string, string>
+      expect(headers.Authorization).toBe('Bearer sk-tr-test')
+      expect(headers['X-Title']).toBe('Instatic')
+      requestBodies.push(JSON.parse(init.body as string))
+      return sseResponse(
+        responsesSse(
+          { type: 'response.output_text.delta', delta: 'trustedrouter reply' },
+          {
+            type: 'response.completed',
+            response: {
+              usage: { input_tokens: 12, output_tokens: 3, cost_microdollars: 400, total_cost_microdollars: 420 },
+            },
+          },
+        ),
+      )
+    }) as typeof fetch
+
+    const bridge: AiBrowserBridge = { async callBrowser(): Promise<AiToolOutput> { return { ok: true } } }
+    const events: AiStreamEvent[] = []
+    for await (const ev of trustedrouterDriver.stream({
+      systemPrompt: ['You are a test.'],
+      messages: [{ role: 'user', content: [{ kind: 'text', text: 'go' }] }],
+      tools: [],
+      modelId: 'deepseek/deepseek-v4-flash',
+      modelCapabilities: { toolCalling: true, visionInput: false, toolResultImages: false, promptCache: false, streaming: true },
+      credentials,
+      signal: new AbortController().signal,
+      bridge,
+      toolContextBase: {
+        db: {} as never,
+        userId: 'u1',
+        capabilities: [],
+        scope: 'site',
+        conversationId: 'c1',
+        snapshot: {},
+      },
+    })) events.push(ev)
+
+    expect(requestBodies).toHaveLength(1)
+    expect(requestBodies[0]!.model).toBe('deepseek/deepseek-v4-flash')
+    expect(events.filter((e) => e.type === 'text').map((e) => (e as { text: string }).text).join('')).toBe(
+      'trustedrouter reply',
+    )
+    const usage = events.find((e) => e.type === 'usage') as { promptTokens: number; costUsd?: number } | undefined
+    expect(usage!.promptTokens).toBe(12)
+    expect(usage!.costUsd).toBe(0.00042)
+  })
+
+  test('lists the models Responses can serve and leaves out placeholder prices', async () => {
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      expect(url).toBe('https://api.trustedrouter.com/v1/models')
+      const headers = init?.headers as Record<string, string>
+      expect(headers.Authorization).toBe('Bearer sk-tr-test')
+      expect(headers['X-Title']).toBe('Instatic')
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'deepseek/deepseek-v4-flash',
+              name: 'DeepSeek: DeepSeek V4 Flash 0423',
+              architecture: { input_modalities: ['text'] },
+              supported_parameters: ['tools', 'temperature'],
+              context_length: 1_048_576,
+              pricing: { prompt: '0.000001', completion: '0.000002' },
+              trustedrouter: { supports_responses: true },
+            },
+            {
+              id: 'trustedrouter/synth',
+              name: 'Synth',
+              architecture: { input_modalities: ['text', 'image'] },
+              supported_parameters: ['tools'],
+              context_length: 200_000,
+              pricing: { prompt: '-1', completion: '-1' },
+              trustedrouter: { supports_responses: true },
+            },
+            {
+              id: 'example/embedding-only',
+              context_length: null,
+              pricing: { prompt: '0.0000001', completion: '0' },
+              trustedrouter: { supports_responses: false },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }) as typeof fetch
+
+    expect(await trustedrouterDriver.listModels(credentials)).toEqual([
+      {
+        id: 'deepseek/deepseek-v4-flash',
+        label: 'DeepSeek: DeepSeek V4 Flash 0423',
+        capabilities: { toolCalling: true, visionInput: false, toolResultImages: false, promptCache: false, streaming: true },
+        pricing: { inputPerMTok: 1, outputPerMTok: 2 },
+        contextWindow: 1_048_576,
+      },
+      {
+        id: 'trustedrouter/synth',
+        label: 'Synth',
+        capabilities: { toolCalling: true, visionInput: true, toolResultImages: false, promptCache: false, streaming: true },
         contextWindow: 200_000,
       },
     ])
