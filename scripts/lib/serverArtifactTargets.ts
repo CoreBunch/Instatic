@@ -1,3 +1,15 @@
+import { INSTATIC_VERSION } from '../../src/core/version'
+import { validateReleaseVersion } from '../../tools/server-cli/src/release'
+
+// The Manager API reports the package version embedded at compile time.
+export function nativeBuildVersion(requested: string | null) {
+  validateReleaseVersion(INSTATIC_VERSION)
+  if (requested !== null && requested.replace(/^v/, '') !== INSTATIC_VERSION) {
+    throw new Error('Native release version must match package.json (' + INSTATIC_VERSION + ')')
+  }
+  return INSTATIC_VERSION
+}
+
 export const SUPPORTED_TARGETS = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'windows-x64'] as const
 export type ArtifactTarget = (typeof SUPPORTED_TARGETS)[number]
 
@@ -23,7 +35,7 @@ export function parseArtifactArgs(args: string[]): { targets: ArtifactTarget[]; 
   let version: string | null = null
   let all = false
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
+    const arg = args[i]!
     if (arg === '--all') all = true
     else if (arg === '--version') {
       version = args[++i] ?? null

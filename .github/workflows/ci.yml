@@ -82,6 +82,10 @@ jobs:
       - name: Test
         run: bun test
 
+      - name: Test Server CLI with native Bun APIs
+        working-directory: tools/server-cli
+        run: bun test
+
 # The Playwright E2E suite runs in its own workflow (.github/workflows/e2e.yml),
 # sharded four ways so each shard is a few minutes rather than one serial hour.
 # It is kept separate from this workflow so a slow browser run never delays the

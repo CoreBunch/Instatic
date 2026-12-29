@@ -1,26 +1,42 @@
-import { createHash, createPrivateKey, sign } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
+import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto'
+import { lstat, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { SUPPORTED_TARGETS } from './lib/serverArtifactTargets'
+import { nativeArtifacts, nativeChecksums } from './lib/nativeArtifacts'
 
-export async function signServerArtifacts(dir: string, version: string, pem: string | undefined) {
+// SHA-256 of the DER SubjectPublicKeyInfo distributed independently with Desktop.
+const RELEASE_KEY_SHA256 = 'a2ddbf3efb7f0ab70b34e9c7b4f92de8696e2849613ca43b5ba63510a696b497'
+
+export async function signServerArtifacts(
+  dir: string, version: string, pem: string | undefined, expectedKey = RELEASE_KEY_SHA256,
+) {
+  const groups = Object.values(nativeArtifacts(version))
   if (!pem) throw new Error('Missing SERVER_RELEASE_ED25519_PEM')
   const key = createPrivateKey(pem)
   if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 release key')
-  if (!/^\d+\.\d+\.\d+(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$/.test(version)) throw new Error('Invalid release version')
-  const prefix = 'instatic-server-' + version
-  const path = join(dir, prefix + '-checksums.txt')
-  const list = await readFile(path)
-  const entries = []
-  for (const target of SUPPORTED_TARGETS) {
-    const name = prefix + '-' + target + '.tar.gz'
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(join(dir, name))) hash.update(chunk)
-    entries.push(hash.digest('hex') + '  ' + name)
+  const spki = createPublicKey(key).export({ type: 'spki', format: 'der' })
+  if (createHash('sha256').update(spki).digest('hex') !== expectedKey) {
+    throw new Error('Signing key does not match the trusted release key')
   }
-  if (!list.equals(Buffer.from(entries.join('\n') + '\n'))) throw new Error('Incomplete or changed server release')
-  await writeFile(path + '.sig', sign(null, list, key), { flag: 'wx' })
+
+  const expected = new Set(groups.flatMap(({ list, files }) => [list, ...files.map(file => file.name)]))
+  const entries = await readdir(dir, { withFileTypes: true })
+  if (entries.length !== expected.size || entries.some(entry => !entry.isFile() || !expected.has(entry.name))) {
+    throw new Error('Incomplete or unexpected native release files')
+  }
+
+  // Check both sets before signing either. Sign exactly the bytes reconstructed here.
+  const verified = []
+  for (const { list, files } of groups) {
+    const path = join(dir, list)
+    const bytes = await nativeChecksums(dir, files)
+    if ((await lstat(path)).size !== bytes.length || !(await readFile(path)).equals(bytes)) {
+      throw new Error('Incomplete or changed ' + list)
+    }
+    verified.push({ path, bytes })
+  }
+  for (const { path, bytes } of verified) {
+    await writeFile(path + '.sig', sign(null, bytes, key), { flag: 'wx' })
+  }
 }
 
 if (import.meta.main) {

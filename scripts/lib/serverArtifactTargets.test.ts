@@ -1,5 +1,12 @@
 import { expect, test } from 'bun:test'
-import { hostTarget, npmPlatform, parseArtifactArgs } from './serverArtifactTargets'
+import { INSTATIC_VERSION } from '../../src/core/version'
+import { hostTarget, nativeBuildVersion, npmPlatform, parseArtifactArgs } from './serverArtifactTargets'
+
+test('the CMS and CLI cannot be labeled with a different version from the embedded CMS', () => {
+  expect(nativeBuildVersion(null)).toBe(INSTATIC_VERSION)
+  expect(nativeBuildVersion('v' + INSTATIC_VERSION)).toBe(INSTATIC_VERSION)
+  expect(() => nativeBuildVersion(INSTATIC_VERSION + '-wrong')).toThrow('package.json')
+})
 
 test('all releases include both Linux targets alongside the existing Desktop downloads', () => {
   expect(parseArtifactArgs(['--all', '--version', '1.2.3-rc.1'])).toEqual({
@@ -21,23 +28,37 @@ test('a single Linux target uses the matching native sharp, libvips and esbuild 
 })
 
 test('release waits for both packaged Linux binaries to pass on their native runners', async () => {
-  const workflow = Bun.YAML.parse(await Bun.file('.github/workflows/release.yml').text())
+  const source = await Bun.file('.github/workflows/release.yml').text()
+  const workflow = Bun.YAML.parse(source)
+  expect(source.match(/secrets\.SERVER_RELEASE_ED25519_PEM/g)).toHaveLength(1)
   expect(workflow).toMatchObject({
     jobs: {
+      'build-server-artifacts': {
+        steps: expect.arrayContaining([expect.objectContaining({ run: expect.stringContaining('scripts/build-cli-artifacts.ts') })]),
+      },
       'smoke-server-artifacts': {
         needs: 'build-server-artifacts',
         strategy: { matrix: { runner: expect.arrayContaining(['ubuntu-24.04', 'ubuntu-24.04-arm']) } },
-        steps: expect.arrayContaining([expect.objectContaining({ run: expect.stringContaining('scripts/smoke-server-artifact.ts') })]),
+        steps: expect.arrayContaining([
+          expect.objectContaining({ run: expect.stringContaining('scripts/smoke-server-artifact.ts') }),
+          expect.objectContaining({ run: expect.stringContaining('scripts/smoke-cli-artifact.ts') }),
+        ]),
       },
       'sign-server-artifacts': {
         needs: 'smoke-server-artifacts',
         environment: 'native-release',
         permissions: { contents: 'read' },
-        steps: expect.arrayContaining([expect.objectContaining({ run: expect.stringContaining('scripts/sign-server-artifacts.ts') })]),
+        steps: expect.arrayContaining([expect.objectContaining({
+          run: expect.stringContaining('scripts/sign-server-artifacts.ts'),
+          env: { SERVER_RELEASE_ED25519_PEM: '${{ secrets.SERVER_RELEASE_ED25519_PEM }}' },
+        })]),
       },
       'image-build': { needs: 'sign-server-artifacts' },
       image: { needs: 'image-build' },
-      release: { needs: 'image' },
+      release: {
+        needs: 'image',
+        steps: expect.arrayContaining([expect.objectContaining({ run: expect.stringContaining('.tmp/server-artifacts/instatic-cli-*') })]),
+      },
     },
   })
 })

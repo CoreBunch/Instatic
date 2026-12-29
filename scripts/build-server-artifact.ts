@@ -34,21 +34,14 @@
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
 import { serverArtifactPlugins } from './lib/serverArtifactPlugins'
-import { npmPlatform, parseArtifactArgs, type ArtifactTarget } from './lib/serverArtifactTargets'
+import { nativeBuildVersion, npmPlatform, parseArtifactArgs, type ArtifactTarget } from './lib/serverArtifactTargets'
 
 const ROOT = resolve(import.meta.dir, '..')
 const OUT_DIR = join(ROOT, '.tmp', 'server-artifacts')
 const ENTRY_DIR = join(ROOT, '.tmp')
-
-async function resolveVersion(explicit: string | null): Promise<string> {
-  if (explicit) return explicit.replace(/^v/, '')
-  const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf-8')) as { version?: string }
-  if (!pkg.version) throw new Error('package.json has no version')
-  return pkg.version
-}
 
 /** libvips binary filename inside the sharp platform package is versioned — discover it. */
 function findLibvips(target: ArtifactTarget): { pkgDir: string; file: string } {
@@ -211,7 +204,7 @@ async function sha256(path: string): Promise<string> {
 }
 
 const { targets, version } = parseArtifactArgs(Bun.argv.slice(2))
-const resolvedVersion = await resolveVersion(version)
+const resolvedVersion = nativeBuildVersion(version)
 
 if (!existsSync(join(ROOT, 'dist', 'index.html'))) {
   throw new Error('dist/ is missing — run `bun run build` before building server artifacts')
