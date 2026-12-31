@@ -142,6 +142,7 @@
     "@types/semver": "^7.7.1",
     "@types/ssh2": "^1.15.6",
     "@vitejs/plugin-react": "^6.0.1",
+    "babel-plugin-react-compiler": "1.0.0",
     "dependency-cruiser": "^18.7.2",
     "eslint": "^10.3.0",
     "eslint-plugin-react-compiler": "^19.1.0-rc.2",
