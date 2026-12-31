@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { BunPlugin } from 'bun'
 
 /**
@@ -30,7 +30,7 @@ export function serverArtifactPlugins(root: string): BunPlugin[] {
     inlineJsdomDefaultStylesheet(),
     disableJsdomSyncXhrWorker(),
     relocateEsbuildEntry(),
-    relocateSsh2Module(),
+    relocateSsh2Module(root),
   ]
 }
 
@@ -168,20 +168,25 @@ function relocateEsbuildEntry(): BunPlugin {
   }
 }
 
-/** The SSH client embeds its WASM payload but the generated loader still
- * captures its source filename. Keep the build host's path out of releases. */
-function relocateSsh2Module(): BunPlugin {
+/**
+ * Give SSH2's embedded WASM loader a package-relative filename so Bun
+ * cannot capture the build host's absolute path. Load its published bytes
+ * unchanged. The release-wide path check also covers future loader changes.
+ */
+function relocateSsh2Module(root: string): BunPlugin {
   return {
     name: 'relocate-ssh2-module',
     setup(build) {
-      build.onLoad({ filter: /[\\/]ssh2[\\/]lib[\\/]protocol[\\/]crypto[\\/]poly1305\.js$/ }, (args) => {
-        const source = readFileSync(args.path, 'utf-8')
-        if (!source.includes('__filename')) {
-          throw new Error(`${args.path} no longer captures its filename; update relocateSsh2Module`)
-        }
-        const contents = source.replace(/\b__filename\b/g, () => '"/$bunfs/root/node_modules/ssh2/lib/protocol/crypto/poly1305.js"')
-        return { contents, loader: 'js' }
+      const moduleDir = dirname(Bun.resolveSync('ssh2', root))
+      build.onResolve({ filter: /poly1305\.js$/ }, (args) => {
+        if (!args.importer.startsWith(moduleDir + sep)) return
+        const file = Bun.resolveSync(args.path, dirname(args.importer))
+        return { path: relative(moduleDir, file), namespace: 'ssh2' }
       })
+      build.onLoad({ filter: /.*/, namespace: 'ssh2' }, (args) => ({
+        contents: readFileSync(join(moduleDir, args.path)),
+        loader: 'js',
+      }))
     },
   }
 }
