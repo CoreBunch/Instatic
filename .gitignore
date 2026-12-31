@@ -90,3 +90,6 @@ docs/superpowers/
 .factory/
 .trae/
 .windsurf/
+
+# Private deployment state and generated static site
+**/static-deploy/

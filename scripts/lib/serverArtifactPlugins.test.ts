@@ -75,6 +75,14 @@ console.log(JSON.stringify(sanitizeRichtext('<p>kept</p><img src=x onerror=alert
     expect(sanitized).not.toContain('onerror')
   }, 60_000)
 
+  it("loads static deployment transports without the build machine's files", async () => {
+    const stdout = await compileAndRun('static-deploy', `${DENY_NODE_MODULES}
+const { testConnection } = await import('../../server/staticDeploy/transfer')
+console.log(typeof testConnection)
+`)
+    expect(stdout).toBe('function')
+  }, 60_000)
+
   it("compiles a server binary that bundles site runtime scripts without the build machine's files", async () => {
     // The same preamble the artifact entry generates: embed esbuild's binary
     // and extract it before anything imports esbuild. A module script drives

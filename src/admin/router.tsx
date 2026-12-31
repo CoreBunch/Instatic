@@ -65,6 +65,7 @@ export function AdminRoutes() {
       <Route path="/admin/users" element={withRouteBoundary(<AdminEntry section="users" />)} />
       <Route path="/admin/ai" element={withRouteBoundary(<AdminEntry section="ai" />)} />
       <Route path="/admin/email" element={withRouteBoundary(<AdminEntry section="email" />)} />
+      <Route path="/admin/static-deploy" element={withRouteBoundary(<AdminEntry section="staticDeploy" />)} />
       <Route path="/admin/ai/oauth/authorize" element={withRouteBoundary(<AdminEntry section="ai" />)} />
       <Route path="/admin/ai/cli/authorize" element={withRouteBoundary(<AdminEntry section="ai" />)} />
       {/* Opened from a password reset email: not behind sign-in, the link is the proof. */}

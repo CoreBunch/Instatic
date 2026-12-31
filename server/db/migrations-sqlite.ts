@@ -2454,4 +2454,20 @@ export const sqliteMigrations: Migration[] = [
       alter table mail_templates add column reply_to text not null default '';
     `,
   },
+  {
+    // Match the built-in grants on installations that run migrations before
+    // startup role sync. Plugin configuration alone grants no deploy access.
+    id: '058_static_deploy_capability',
+    sql: `
+      update roles
+         set capabilities_json = json_insert(capabilities_json, '$[#]', 'deploy.manage'),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       where id in ('owner', 'admin')
+         and not exists (
+               select 1
+                 from json_each(roles.capabilities_json)
+                where value = 'deploy.manage'
+             );
+    `,
+  },
 ]

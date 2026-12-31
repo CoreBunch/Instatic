@@ -116,6 +116,12 @@ describe('admin capability access helpers', () => {
     const pluginOperator = user('plugin-operator', ['plugins.lifecycle'])
     expect(canAccessWorkspace(pluginOperator, 'plugins')).toBe(true)
     expect(canAccessWorkspace(pluginOperator, 'pluginPage')).toBe(true)
+    expect(canAccessWorkspace(pluginOperator, 'staticDeploy')).toBe(false)
+    expect(canAccessWorkspace(user('plugin-manager', ['plugins.configure']), 'staticDeploy')).toBe(false)
+    const deployer = user('deployer', ['deploy.manage'])
+    expect(canAccessWorkspace(deployer, 'staticDeploy')).toBe(true)
+    expect(firstAccessibleWorkspace(deployer)).toBe('staticDeploy')
+    expect(workspacePath('staticDeploy')).toBe('/admin/static-deploy')
     expect(firstAccessibleWorkspace(pluginOperator)).toBe('plugins')
 
     const aiAuditor = user('ai-auditor', ['ai.audit.read'])

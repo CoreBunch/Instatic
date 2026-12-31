@@ -46,6 +46,7 @@ import { handleUserPreferencesRoutes } from './userPreferences'
 import { handleUsersRoutes } from './users'
 import { handleRolesRoutes } from './roles'
 import { handleAuditRoutes } from './audit'
+import { handleStaticDeployRoutes } from './staticDeploy'
 import { handleMailRoutes } from './mail'
 import { handleMailCampaignRoutes } from './mailCampaigns'
 import { handleMembersRoutes } from './members'
@@ -122,6 +123,7 @@ async function dispatchCms(req: Request, db: DbClient, options: CmsHandlerOption
     ?? (await handleUsersRoutes(req, db))
     ?? (await handleRolesRoutes(req, db))
     ?? (await handleAuditRoutes(req, db))
+    ?? (await handleStaticDeployRoutes(req, db, options.staticDeploy))
     // Outgoing mail is installation-wide, not branched.
     ?? (await handleMailRoutes(req, db))
     ?? (await handleMailCampaignRoutes(req, db))

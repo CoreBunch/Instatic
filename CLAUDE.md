@@ -167,7 +167,7 @@ Shared primitives at `src/ui/components/`. **Every interactive control in `src/a
 
 ## React Compiler and memoization
 
-The **React Compiler is enabled** for the whole app (`babel({ presets: [reactCompilerPreset()] })` in `vite.config.ts`, linted by `eslint-plugin-react-compiler`). It auto-memoizes every component and hook. Manual memoization is therefore **noise** — it adds clutter without improving performance and must not be written.
+The **React Compiler is enabled** for the whole app (`babel({ presets: [reactCompilerPreset()] })` in `vite.config.ts`, linted by `eslint-plugin-react-hooks`). It auto-memoizes every component and hook. Manual memoization is therefore **noise** — it adds clutter without improving performance and must not be written.
 
 - **Default: no `useMemo`, no `useCallback`, no `memo()`.** Write the plain value, the plain function, the plain component. The compiler memoizes them for you. New code MUST NOT introduce manual memoization, and existing manual memoization is being removed.
 - **`useState(() => …)` lazy initializers and `useRef(…)` are NOT memoization** — they are always fine and unaffected by this rule.
@@ -176,9 +176,9 @@ There are exactly three exceptions where memoization stays — keep it, and add 
 
 1. **The value/function is referenced in a `useEffect` (or other hook) dependency array.** The static `react-hooks/exhaustive-deps` lint rule can't see the compiler's runtime memoization, so it still demands a stable identity there. Wrapping a *function* used as a dep in `useCallback` (and the transitive closure it depends on) is required to keep `bun run lint` clean. If a removable plain value feeds a dep array, that's fine — only functions trip the rule.
 2. **A `React.memo` re-render bailout on a hot, list-rendered component** (e.g. a recursive per-node canvas renderer). `React.memo` skips re-rendering on equal props — a *different* mechanism from the compiler's within-component memoization — so dropping it on an O(N) critical path is not behavior-preserving without runtime perf validation. Rare; justify in a comment.
-3. **The compiler genuinely cannot compile a function** (escape hatch). Add the `"use no memo"` directive at the top of that function body, or the existing `eslint-disable react-compiler/react-compiler` pattern, and keep the manual memoization it needs.
+3. **The compiler genuinely cannot compile a function** (escape hatch). Add the `"use no memo"` directive at the top of that function body, explain the bailout in a comment, and keep the manual memoization it needs.
 
-**Gate:** `eslint-plugin-react-compiler` (runs in `bun run lint` / CI) is the enforcement gate — it flags both compiler bailouts and `react-compiler/react-compiler` violations. `react-doctor` (`bun run doctor`) also surfaces `react-doctor/react-compiler-no-manual-memoization`, but as a **warning** only (React Compiler rules are downgraded to warn in `react-doctor.config.json`; `bun run doctor` fails only on error-tier Security/Correctness diagnostics). A new component that ships `useMemo`/`useCallback`/`memo` outside the three exceptions above is drift — remove the memoization. Full detail: [`docs/reference/react-compiler.md`](docs/reference/react-compiler.md).
+`bun run lint` and CI enforce React Compiler diagnostics through `eslint-plugin-react-hooks`. In `doctor.config.ts`, the corresponding React Doctor checks and `react-doctor/react-compiler-no-manual-memoization` stay visible as warnings. `bun run doctor` fails on errors. Remove new `useMemo`/`useCallback`/`memo` calls outside the three exceptions above. See [the React Compiler guide](docs/reference/react-compiler.md).
 
 ---
 

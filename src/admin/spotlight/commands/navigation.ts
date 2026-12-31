@@ -153,6 +153,20 @@ export function getNavigationCommands(): Command[] {
       },
     },
     {
+      id: 'navigation.goToStaticDeploy',
+      title: 'Go to Static Deploy',
+      subtitle: 'Export the published site and manage hosting',
+      group: 'navigation',
+      iconName: 'cloud-upload-solid',
+      keywords: ['export', 'static', 'deploy', 'upload', 'hosting', 'ftp', 'sftp'],
+      workspaces: ['any'],
+      capability: 'deploy.manage',
+      run: (ctx) => {
+        ctx.navigate('/admin/static-deploy')
+        ctx.closeSpotlight()
+      },
+    },
+    {
       id: 'navigation.goToUsers',
       title: 'Go to Users',
       subtitle: 'Manage users and roles',

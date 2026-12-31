@@ -194,6 +194,7 @@ function tryServeCmsApi(req: Request, runtime: ServerRuntime, _url: URL, pathnam
     uploadsDir: runtime.uploadsDir,
     databaseUrl: runtime.databaseUrl,
     collabRelay: runtime.collabRelay,
+    staticDeploy: runtime.staticDeploy,
   })
 }
 

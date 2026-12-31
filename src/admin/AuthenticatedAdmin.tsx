@@ -6,7 +6,7 @@
  *   - AdminSessionProvider (session context for authenticated children)
  *   - StepUpProvider (auth re-verification for sensitive actions)
  *   - ConfirmDeleteProvider (the one confirm dialog every admin route asks through)
- *   - The 10 workspace page components (DashboardPage, SitePage, …)
+ *   - The workspace page components (DashboardPage, SitePage, …)
  *   - installPluginRuntime() (populates globalThis.__instatic for plugins)
  *
  * Splitting this out from `AdminEntry` keeps the cold-load JS execution
@@ -25,12 +25,12 @@
  *      'dashboard') loads first. React renders it; `prewarmedLazy`'s
  *      cold-path triggers `.preload()` and suspends to the nearest
  *      Suspense boundary until the import lands. The DASHBOARD chunk
- *      gets vite's CPU / the HTTP connection slot to itself — no 9
+ *      gets vite's CPU / the HTTP connection slot to itself — no
  *      sibling compilations competing for resources.
  *
  *   2. After the active page paints (i.e., the user actually sees the
  *      dashboard), an effect fires `requestIdleCallback` to schedule
- *      `.preload()` calls for the OTHER 9 workspace pages. They load
+ *      `.preload()` calls for the other workspace pages. They load
  *      in the background while the user is reading the dashboard.
  *
  *   3. When the user clicks any nav link, the target page's cached
@@ -41,8 +41,8 @@
  *   - React.lazy returns a fresh `.then()` chain on every render → one-
  *     tick Suspense flash on every nav even with cached chunks.
  *   - Auto-prewarming at construction time (the previous version of
- *     this file) fires all 10 imports simultaneously, which makes the
- *     active page COMPETE for vite-CPU / HTTP connections with 9
+ *     this file) fires all imports simultaneously, which makes the
+ *     active page COMPETE for vite-CPU / HTTP connections with
  *     sibling chunks. The user perceives the active page as slower.
  *
  * Cost: same as before — every authenticated user eventually downloads
@@ -64,7 +64,7 @@ import { useAdminUi } from './state/adminUi'
 import { useBranchWorkspaceKey } from './state/branchStore'
 import styles from './AdminEntry.module.css'
 
-// The 10 workspace pages — pre-warmed AND synchronously-renderable once
+// The workspace pages — pre-warmed AND synchronously-renderable once
 // loaded. See file header for the rationale.
 const DashboardPage = prewarmedLazy(
   () => import('./pages/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
@@ -101,6 +101,10 @@ const AiPage = prewarmedLazy(
 const EmailPage = prewarmedLazy(
   () => import('./pages/email/EmailPage').then((m) => ({ default: m.EmailPage })),
   { displayName: 'EmailPage' },
+)
+const StaticDeployPage = prewarmedLazy(
+  () => import('./pages/staticDeploy/StaticDeployPage').then((m) => ({ default: m.StaticDeployPage })),
+  { displayName: 'StaticDeployPage' },
 )
 const AccountPage = prewarmedLazy(
   () => import('./pages/account/AccountPage').then((m) => ({ default: m.AccountPage })),
@@ -166,6 +170,7 @@ if (typeof window !== 'undefined') {
     pathname.startsWith('/admin/users') ? UsersPage :
     pathname.startsWith('/admin/ai') ? AiPage :
     pathname.startsWith('/admin/email') ? EmailPage :
+    pathname.startsWith('/admin/static-deploy') ? StaticDeployPage :
     pathname.startsWith('/admin/account') ? AccountPage :
     DashboardPage
   void activePage.preload().catch(() => {
@@ -195,6 +200,7 @@ const ALL_WORKSPACE_PAGES = [
   UsersPage,
   AiPage,
   EmailPage,
+  StaticDeployPage,
   AccountPage,
   PluginPage,
 ]
@@ -209,6 +215,7 @@ function pageForSection(section: AdminWorkspace) {
     section === 'users' ? UsersPage :
     section === 'ai' ? AiPage :
     section === 'email' ? EmailPage :
+    section === 'staticDeploy' ? StaticDeployPage :
     section === 'branchReview' ? SitePage :
     section === 'pluginPage' ? PluginPage :
     section === 'account' ? AccountPage :
@@ -336,6 +343,7 @@ export default function AuthenticatedAdmin({ section, currentUser }: Authenticat
                 section === 'users' ? <UsersPage /> :
                 section === 'ai' ? <AiPage /> :
                 section === 'email' ? <EmailPage /> :
+                section === 'staticDeploy' ? <StaticDeployPage /> :
                 section === 'branchReview' ? <BranchReviewPage /> :
                 section === 'pluginPage' ? <PluginPage /> :
                 section === 'account' ? <AccountPage /> :

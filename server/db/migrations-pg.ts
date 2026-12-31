@@ -2440,4 +2440,16 @@ export const pgMigrations: Migration[] = [
       alter table mail_templates add column if not exists reply_to text not null default '';
     `,
   },
+  {
+    // Match the built-in grants on installations that run migrations before
+    // startup role sync. Plugin configuration alone grants no deploy access.
+    id: '058_static_deploy_capability',
+    sql: `
+      update roles
+         set capabilities_json = capabilities_json || '["deploy.manage"]'::jsonb,
+             updated_at = now()
+       where id in ('owner', 'admin')
+         and not (capabilities_json ? 'deploy.manage');
+    `,
+  },
 ]

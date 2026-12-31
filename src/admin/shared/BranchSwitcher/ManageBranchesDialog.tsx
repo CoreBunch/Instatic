@@ -54,7 +54,7 @@ export function ManageBranchesDialog({ open, onClose }: ManageBranchesDialogProp
   const [newName, setNewName] = useState('')
   const [submitting, setSubmitting] = useState(false)
   // The strip's "Rename…" opens the dialog straight into the current row.
-  const initialRenamingId = useBranchStore.getState().manageRenamingId
+  const initialRenamingId = useBranchStore((state) => state.manageRenamingId)
   const [renamingId, setRenamingId] = useState<string | null>(initialRenamingId)
   const [renameDraft, setRenameDraft] = useState(
     () => branches.find((branch) => branch.id === initialRenamingId)?.name ?? '',

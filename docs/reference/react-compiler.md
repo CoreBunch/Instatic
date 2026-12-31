@@ -8,8 +8,8 @@ The **React Compiler is enabled** for the whole app (`babel({ presets: [reactCom
 
 - Don't write `useMemo`, `useCallback`, or `memo()` — the compiler handles it.
 - Three exceptions exist (dep-array functions, hot-list `React.memo`, lint escape hatches); add a comment on each.
-- **Enforcement gate:** `eslint-plugin-react-compiler` in `bun run lint` / CI.
-- `react-doctor` surfaces violations as **warnings** only (`react-doctor.config.json`); it cannot distinguish the three legitimate exceptions.
+- `bun run lint` and CI enforce compiler diagnostics through `eslint-plugin-react-hooks`.
+- `react-doctor` reports manual memoization as a **warning** in `doctor.config.ts` because it cannot distinguish the three legitimate exceptions.
 
 ## The rule
 
@@ -26,16 +26,18 @@ Memoization legitimately stays in exactly three cases. **Keep it, and add a one-
 
 3. **A lint escape hatch the compiler/linters force.** Two sub-cases:
    - **`react-hooks/refs`**: a render-scoped event handler that reads/writes a ref (`someRef.current = …`) trips "Cannot access refs during render" when written as a bare function, because the linter can't tell the closure only runs at event time. Wrapping it in `useCallback` satisfies the rule. (See `CanvasLiveSurface`'s pointer handlers.)
-   - **Compiler bail-out**: when the compiler genuinely cannot compile a function, add the `"use no memo"` directive (or the existing `eslint-disable react-compiler/react-compiler` pattern) and keep the manual memoization it needs.
+   - **Compiler bailout** — When the compiler genuinely cannot compile a function, add the `"use no memo"` directive, document why the opt-out is needed, and keep the necessary manual memoization.
 
 ## The gate
 
-Enforcement is **`eslint-plugin-react-compiler` + `eslint-plugin-react-hooks`**, run in `bun run lint` / CI — that is the authoritative gate:
+`bun run lint` and CI use the React Compiler diagnostics shipped with **`eslint-plugin-react-hooks`**. The build still uses `babel-plugin-react-compiler` through Vite.
 
-- `eslint-plugin-react-compiler` flags functions the compiler had to bail out on.
+- The recommended preset checks render purity, immutability, state updates and other Rules of React.
+- `react-hooks/syntax` and `react-hooks/hooks` extend the preset with compiler syntax and hook usage checks. The latter catches passing a hook as a value or selecting a hook dynamically.
 - `react-hooks/exhaustive-deps` and `react-hooks/refs` enforce exceptions (1) and (3).
+- Review `"use no memo"` directives and lint suppressions manually. The Hooks plugin can miss redundant opt-outs.
 
-`react-doctor`'s `react-compiler-no-manual-memoization` rule *also* flags manual memoization, but it cannot recognize the three exceptions above, so it false-positives on them. It is therefore configured as an **advisory warning** (`react-doctor.config.json`), not an error gate — it surfaces genuinely-gratuitous memoization on new code without blocking on the legitimate exceptions. Treat a new `useMemo`/`useCallback`/`memo()` outside the three exceptions as drift and remove it.
+React Doctor reports its compiler checks and `react-compiler-no-manual-memoization` as **warnings**. It cannot recognize the three exceptions above. Remove new `useMemo`/`useCallback`/`memo()` calls outside those exceptions.
 
 ---
 
@@ -43,5 +45,5 @@ Enforcement is **`eslint-plugin-react-compiler` + `eslint-plugin-react-hooks`**,
 
 - `CLAUDE.md` → "React Compiler and memoization" — the rule summary with direct agent instructions
 - `vite.config.ts` — compiler setup (`reactCompilerPreset`)
-- `eslint.config.js` — `eslint-plugin-react-compiler` and `react-hooks` configuration
-- `react-doctor.config.json` — advisory downgrade for `react-compiler-no-manual-memoization`
+- `eslint.config.js` — React Hooks and compiler checks
+- `doctor.config.ts` — advisory React Doctor checks

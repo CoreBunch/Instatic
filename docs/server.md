@@ -596,6 +596,8 @@ Published pages are HTML plus up to four hashed CSS bundles (`reset`, `framework
 
 For the full design including invariants, atomic-publish protocol, and the auto-detection rules, see [docs/features/publisher.md](features/publisher.md).
 
+[Static Deploy](features/static-deploy.md) uses the anonymous router to verify Layer A pages and collect their dependencies. The server owns its watcher, local preview and transfer jobs. The admin endpoints live at `/admin/api/cms/static-deploy/`.
+
 ---
 
 ## Plugin runtime

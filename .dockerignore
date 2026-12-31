@@ -19,3 +19,6 @@ docs/superpowers
 **/__tests__
 **/*.test.ts
 **/*.test.tsx
+
+# Private deployment state and generated static site
+**/static-deploy/

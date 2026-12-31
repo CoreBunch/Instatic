@@ -31,6 +31,7 @@ export type AdminWorkspace =
   | 'users'
   | 'ai'
   | 'email'
+  | 'staticDeploy'
   | 'pluginPage'
   /** The merge review of one branch (`/admin/branches/:branchId/review`). */
   | 'branchReview'

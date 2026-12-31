@@ -32,6 +32,8 @@ services:
       # Runtime npm packages that published pages load. On the data volume so
       # recreating the container does not force a reinstall.
       RUNTIME_CACHE_DIR: /app/data/runtime-cache
+      STATIC_DEPLOY_ROOT: /app/data
+      STATIC_DEPLOY_PRIVATE_HOSTS: ${STATIC_DEPLOY_PRIVATE_HOSTS:-}
       INSTATIC_SECRET_KEY: ${INSTATIC_SECRET_KEY:-}
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
     volumes:

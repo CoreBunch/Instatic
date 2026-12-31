@@ -258,6 +258,8 @@ The app uses the [OAuth 2.1 authorization code flow with PKCE](docs/features/mem
 
 ### Publishing and version history
 
+To serve a public site on static hosting, open [Static Deploy](docs/features/static-deploy.md) after publishing. Preview the export locally and send changed files to an SFTP, explicit FTPS or FTP host. You can also automate exports after a publish.
+
 Publish now or schedule a page or entry for later. Make another edit and the published version stays up while you work. Fixing a typo preserves the original publication date, so last year’s story stays where it belongs. You can also set that date yourself.
 
 To bring something back, open [version history](docs/features/branches.md#version-history) and restore a published version into the draft. Check it on the canvas before putting it live again.

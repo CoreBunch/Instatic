@@ -61,6 +61,8 @@ const AuditActionSchema = Type.Union([
   Type.Literal('plugin.disable'),
   Type.Literal('plugin.delete'),
   Type.Literal('plugin.pack.install'),
+  Type.Literal('staticDeploy.settings'),
+  Type.Literal('staticDeploy.run'),
   Type.Literal('plugin.settings.update'),
   Type.Literal('mail.connector.create'),
   Type.Literal('mail.connector.delete'),

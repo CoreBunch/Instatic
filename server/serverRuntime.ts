@@ -4,6 +4,7 @@
  * dispatcher imports (`server/publish/publicRoutes.ts`) can type themselves
  * without importing the dispatcher back.
  */
+import type { StaticDeployService } from './staticDeploy/service'
 import type { DbClient } from './db/client'
 import type { CollabRelay } from './collab/relay'
 import type { ManagerConfig } from './manager/config'
@@ -34,6 +35,7 @@ export interface ServerRuntime {
   collabRelay?: CollabRelay
   /** Present on every boot; the API itself is live only when a token is configured. */
   manager?: ManagerRuntime
+  staticDeploy?: StaticDeployService
 }
 
 /**

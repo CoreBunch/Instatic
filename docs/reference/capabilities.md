@@ -8,7 +8,7 @@ For the broader auth flow (sessions, MFA, step-up), see [docs/features/auth-and-
 
 ## TL;DR
 
-- Defined as a `const` array in `src/core/capabilities.ts` (`@core/capabilities`); `CoreCapability` is derived via `typeof CORE_CAPABILITIES[number]`. **43 capabilities.**
+- Defined as a `const` array in `src/core/capabilities.ts` (`@core/capabilities`); `CoreCapability` is derived via `typeof CORE_CAPABILITIES[number]`. **44 capabilities.**
 - Handlers gate on capability, not on role: `requireCapability(req, db, 'site.read')`.
 - The **Owner AND Admin** roles get their capability lists force-resynced from `SYSTEM_ROLES` on every server boot. Hand-edits to either built-in role through the admin UI are restored at next boot — they are code-level decisions, not runtime ones.
 - Adding a capability: append the literal to `CORE_CAPABILITIES` in `src/core/capabilities.ts` (one place — server imports it), add it to the relevant `SYSTEM_ROLES` entries, wire `requireCapability(...)` at the gate point, and add picker meta + groups for the role-edit dialog. The two architecture tests (`capability-picker-coverage.test.ts`, `cms-handlers-capability-gated.test.ts`) catch missing pieces.
@@ -16,7 +16,7 @@ For the broader auth flow (sessions, MFA, step-up), see [docs/features/auth-and-
 
 ---
 
-## The 43 core capabilities
+## The 44 core capabilities
 
 ### Read
 
@@ -151,6 +151,12 @@ This applies to both creating users and changing an existing user's role.
 |------------------|---------------------------------------------------------------------|---------------|
 | `mail.manage`    | The Email workspace (`/admin/api/cms/mail/*`): connectors, defaults, templates, test sends, activity. Editing a template also needs step-up. Adding or removing a connector, replacing its secret, changing the defaults and changing the password reset and invitation emails are the owner's alone, whatever capabilities a role has. | Owner, Admin |
 
+### Static Deploy
+
+| Capability | Grants | Roles |
+|---|---|---|
+| `deploy.manage` | Open [Static Deploy](../features/static-deploy.md) and read settings, status and the local preview link. Changing settings, testing credentials and exporting or deploying the published site require step-up. Includes permission to enable automatic uploads and deletion of obsolete managed files. | Owner, Admin |
+
 ### Members
 
 Site members are people who sign in on the published site. They are not admin users and hold no capabilities themselves; these two capabilities are for the admins who look after them. See [docs/features/members.md](../features/members.md).
@@ -179,8 +185,8 @@ Four built-in `SYSTEM_ROLES`:
 
 | Role     | id        | Capabilities                                                                 | Boot behaviour |
 |----------|-----------|------------------------------------------------------------------------------|----------------|
-| Owner    | `owner`   | All 43 (`CORE_CAPABILITIES`)                                                 | Force-resynced on every boot. Owner-only `roles.manage`. |
-| Admin    | `admin`   | All 43 except `roles.manage`                                                 | **Force-resynced on every boot** (changed from previous "seeded once"). Hand-edits restored at boot. |
+| Owner    | `owner`   | All 44 (`CORE_CAPABILITIES`)                                                 | Force-resynced on every boot. Owner-only `roles.manage`. |
+| Admin    | `admin`   | All 44 except `roles.manage`                                                 | **Force-resynced on every boot** (changed from previous "seeded once"). Hand-edits restored at boot. |
 | Client   | `client`  | `dashboard.read`, `site.read`, `site.content.edit`, `media.read`, `data.custom.tables.read` | Seeded once; freely editable. Reads custom tables and their rows — never the system tables. |
 | No access | `member` | (none)                                                                       | Seeded once; freely editable. An admin account with nothing granted; unrelated to site members. |
 

@@ -74,6 +74,7 @@ const adminCapabilities: CoreCapability[] = [
   // `roles.manage` is owner-only by design — admin cannot grant capabilities.
   'audit.read',
   'mail.manage',
+  'deploy.manage',
   'members.read',
   'members.manage',
   'data.custom.tables.read',

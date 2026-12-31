@@ -72,6 +72,7 @@ function workspaceFromPathname(pathname: string): AdminWorkspace {
   if (pathname.startsWith('/admin/users')) return 'users'
   if (pathname.startsWith('/admin/account')) return 'account'
   if (pathname.startsWith('/admin/email')) return 'email'
+  if (pathname.startsWith('/admin/static-deploy')) return 'staticDeploy'
   return 'site'
 }
 

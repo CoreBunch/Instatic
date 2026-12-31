@@ -1,0 +1,9 @@
+# Optional Docker host access to Static Deploy's separate preview origin.
+# Add this overlay to the app's Compose command. Never expose it publicly.
+services:
+  app:
+    environment:
+      STATIC_PREVIEW_HOST: 0.0.0.0
+      STATIC_PREVIEW_PORT: ${STATIC_PREVIEW_PORT:-8787}
+    ports:
+      - "127.0.0.1:${STATIC_PREVIEW_PORT:-8787}:${STATIC_PREVIEW_PORT:-8787}"

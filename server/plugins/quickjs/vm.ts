@@ -28,12 +28,9 @@
  *     `runtime.executePendingJobs()` after each settle and during eval polling.
  */
 
-// @ts-expect-error — Bun `type: 'file'` embed import of a .wasm asset. Under
-// `bun run` it resolves to the on-disk path; under `bun build --compile` the
-// WASM is embedded into the single-file binary, which is the only way a
-// compiled server can load it (compiled binaries cannot resolve loose
-// node_modules files at runtime).
-import quickjsWasmPath from '../../../node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm' with { type: 'file' }
+// Bun embeds the package's WASM asset into the compiled server. The
+// standalone binary has no node_modules directory to read at runtime.
+import quickjsWasmPath from '@jitl/quickjs-wasmfile-release-sync/wasm' with { type: 'file' }
 import { RELEASE_SYNC, type QuickJSContext, type QuickJSHandle, type QuickJSWASMModule } from 'quickjs-emscripten'
 import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core'
 import { BOOTSTRAP_SOURCE } from './bootstrap/index'

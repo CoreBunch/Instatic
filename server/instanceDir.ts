@@ -1,6 +1,6 @@
 /**
  * Where the server keeps state that must outlive a restart but must never be
- * served: the Manager API working directory and the runtime package cache.
+ * served: the Manager API working directory, deployment state and the runtime package cache.
  *
  * It is the directory that holds the SQLite database, so it is on persistent
  * storage wherever the database is. Postgres instances have no database file;

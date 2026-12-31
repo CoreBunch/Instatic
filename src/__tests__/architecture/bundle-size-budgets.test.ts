@@ -100,8 +100,9 @@ const BUDGETS: ChunkBudget[] = [
   },
   {
     prefix: 'state-vendor-',
-    maxBytes: 46_000,
-    rationale: 'dompurify + mutative + zustand-mutative (current ~42 KB raw / 15 KB gzipped)',
+    // DOMPurify 3.5 adds sanitizer defenses. Keep them on the existing shared boundary.
+    maxBytes: 53_000,
+    rationale: 'dompurify + mutative + zustand-mutative (current ~49.5 KB raw / 18.3 KB gzipped)',
   },
   {
     prefix: 'pixel-art-icons-',
