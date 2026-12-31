@@ -1,8 +1,8 @@
 # Static Deploy
 
-Static Deploy exports the published public site for independent hosting.
+Static Deploy is built into Instatic. It exports the published public site for independent hosting without a separate plugin or Docker companion.
 
-The Bun server checks the active publication against anonymous responses from Instatic, stages an export and optionally sends changed files to one hosting directory. The admin workspace, watcher and preview run in the same installation. No plugin ZIP, pairing key, public webhook or separate deploy service is needed.
+The Bun server checks the active publication against anonymous responses from Instatic, stages an export and optionally sends changed files to one hosting directory. The admin workspace, watcher and preview run in the same installation.
 
 ---
 
@@ -26,8 +26,6 @@ docker compose -f compose.prod.yml -f compose.sqlite.yml -f compose.build.yml -f
 ```
 
 For Postgres, omit `-f compose.sqlite.yml` and configure the database as usual. For an image that already includes Static Deploy, omit `-f compose.build.yml` and `--build`.
-
-When replacing the standalone integration, first stop its deploy service and disable its plugin. Keep the old output, configuration and manifests backed up. Re-enter settings and verified credentials in the native workspace. It starts with an independent file history. Review obsolete files left by the old service separately.
 
 ## Hosting and credentials
 
@@ -84,4 +82,4 @@ Keep the state directory writable only by Instatic. A process with write access 
 - `src/admin/pages/staticDeploy/` and `src/core/staticDeploy.ts` define the UI and shared schemas.
 - `server/handlers/cms/staticDeploy.ts` gates settings, connection tests, runs, status and preview redirection.
 - `server/staticDeploy/` implements the service, exporter, preview and transports. Run `bun test server/staticDeploy src/__tests__/admin/staticDeploy.test.tsx` for focused checks.
-- Adapted from the MIT-licensed [companion](https://github.com/helmut-steiner/instatic-static-deploy-companion) and [plugin](https://github.com/helmut-steiner/instatic-static-deploy-plugin). See [the license notice](../../server/staticDeploy/LICENSE).
+- [MIT license and attribution](../../server/staticDeploy/LICENSE)
