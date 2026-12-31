@@ -2,16 +2,10 @@ import js from '@eslint/js'
 import globals from 'globals'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
-import reactCompiler from 'eslint-plugin-react-compiler'
 import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-
-// React Compiler ESLint rule surfaces functions the compiler can't safely
-// memoize (Rules-of-React violations, mutating render-time state, etc.) so
-// they're caught at lint time rather than as a build-time bailout. The
-// compiler itself is wired in `vite.config.ts`.
 
 const configDir = path.dirname(fileURLToPath(import.meta.url))
 
@@ -24,7 +18,6 @@ export default defineConfig([
       tseslint.configs.recommended,
       reactHooks.configs.flat.recommended,
       reactRefresh.configs.vite,
-      reactCompiler.configs.recommended,
     ],
     languageOptions: {
       globals: globals.browser,
@@ -33,6 +26,11 @@ export default defineConfig([
       },
     },
     rules: {
+      // React's Hooks plugin now ships the compiler diagnostics. Keep the
+      // syntax and hook-usage checks outside its recommended preset, including
+      // passing hooks as values and selecting a hook dynamically.
+      'react-hooks/syntax': 'error',
+      'react-hooks/hooks': 'error',
       // `varsIgnorePattern` includes `Schema$` because TypeBox's idiom is
       //   const FooSchema = Type.Object({ ... })
       //   export type Foo = Static<typeof FooSchema>
