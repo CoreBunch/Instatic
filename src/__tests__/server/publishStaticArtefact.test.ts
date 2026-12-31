@@ -336,6 +336,13 @@ describe('publishDraftSite — Layer A static artefacts', () => {
     const staticHtml = await readArtefact(uploadsDir, '/about')
     expect(staticHtml).not.toBeNull()
     expect(staticHtml).toContain('Hello static world')
+    expect(staticHtml).toContain('<link rel="stylesheet" href="/_instatic/css/reset-')
+
+    // On disk its CSS links are relative, so a copy of the slot keeps its styles.
+    const slotDir = join(uploadsDir, 'published', await getActiveSlot(uploadsDir))
+    const onDisk = await readFile(join(slotDir, 'about.html'), 'utf-8')
+    expect(onDisk).toContain('<link rel="stylesheet" href="_instatic/css/reset-')
+    expect(onDisk).not.toContain('href="/_instatic/css/')
 
     // Dynamic page is ALSO baked — as a static SHELL with a <instatic-hole>
     // placeholder for the request-dependent loop. Everything except the hole
