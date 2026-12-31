@@ -1,26 +1,22 @@
 import { lookup } from 'node:dns/promises'
+import { lstat, readFile } from 'node:fs/promises'
 import { isIPv4 } from 'node:net'
-import { readFile } from 'node:fs/promises'
 import { join, posix } from 'node:path'
 import type { StaticDeploySettings } from '@core/staticDeploy'
 import { safeParseJson } from '@core/utils/jsonValidate'
 import { Type } from '@core/utils/typeboxHelpers'
+import { passesThroughSymlink } from '../manager/fsUtil'
 import { isBlockedAddress } from '../plugins/host/network'
+import { MAX_FILE } from './exportSource'
 import { openFtp } from './ftp'
 import { safeRelativePath } from './paths'
-import { writePrivateJson } from './settings'
+import { DeployRequestError, validateTarget, writePrivateJson } from './settings'
 import { openSftp } from './sftp'
-import { type Remote, TransferError, withinTimeout } from './transferRemote'
+import { type Remote, TemporaryFileError, TransferError, withinTimeout } from './transferRemote'
 
 async function connect(settings: StaticDeploySettings, timeout: number): Promise<Remote> {
-  const { host, protocol, allow_insecure_ftp, username, password, remote_root } = settings
-  if (protocol === 'ftp' && !allow_insecure_ftp) {
-    throw new TransferError('Unencrypted FTP requires explicit consent.')
-  }
-  if (!remote_root.startsWith('/') || /[\r\n\0]/.test(username + password)) {
-    throw new TransferError('Invalid transfer credentials or directory.')
-  }
-  safeRelativePath(remote_root.slice(1))
+  validateTarget(settings)
+  const { host, protocol, remoteRoot } = settings
 
   // Resolve once. Both transports connect to this literal IP, retaining the
   // configured host for TLS and SSH identity verification.
@@ -37,11 +33,11 @@ async function connect(settings: StaticDeploySettings, timeout: number): Promise
     ? await openSftp(settings, ip, timeout)
     : await openFtp(settings, ip, timeout)
   try {
-    await withinTimeout(timeout, () => remote.directory(remote_root, false))
+    await withinTimeout(timeout, () => remote.directory(remoteRoot, false))
     return remote
   } catch (error) {
     remote.close()
-    if (error instanceof TransferError) throw error
+    if (error instanceof TransferError || error instanceof DeployRequestError) throw error
     throw new TransferError('The remote directory must exist and be accessible.', { cause: error })
   }
 }
@@ -52,18 +48,20 @@ export async function testConnection(settings: StaticDeploySettings): Promise<vo
     const remote = await connect(settings, 8_000)
     remote.close()
   } catch (error) {
-    if (error instanceof TransferError) throw error
+    if (error instanceof TransferError || error instanceof DeployRequestError) throw error
     throw new TransferError('Connection failed. Check the hostname, protocol and port.', { cause: error })
   }
 }
 
+const Digest = Type.String({ pattern: '^[a-f0-9]{64}$' })
 const Manifest = Type.Object({
-  target: Type.String(),
-  files: Type.Record(Type.String(), Type.String({ pattern: '^[a-f0-9]{64}$' })),
-})
+  target: Digest,
+  files: Type.Record(Type.String(), Digest),
+}, { additionalProperties: false })
 
 async function readManifest(file: string, target: string): Promise<Map<string, string>> {
   try {
+    if (!(await lstat(file)).isFile()) throw new TransferError('Invalid deployment manifest file.')
     const parsed = safeParseJson(await readFile(file, 'utf8'), Manifest)
     if (!parsed.ok || parsed.value.target !== target) {
       throw new TransferError('Invalid deployment manifest. Check the saved target and file history.')
@@ -79,14 +77,29 @@ function priority(name: string) {
   return name === 'index.html' ? 2 : name.endsWith('.html') ? 1 : 0
 }
 
-async function upload(remote: Remote, local: string, path: string) {
+// A large deployment can run long after the preview swap. Never reopen a
+// filename in a transport after verifying its contents. Send those same bytes.
+async function verifiedFile(site: string, name: string, digest: string) {
+  const local = join(site, name)
+  if (await passesThroughSymlink(site, name) || !(await lstat(local)).isFile()) {
+    throw new TransferError('Unexpected symlink or special file in the export.')
+  }
+  const bytes = Buffer.from(await Bun.file(local).slice(0, MAX_FILE + 1).arrayBuffer())
+  if (bytes.length > MAX_FILE || Bun.SHA256.hash(bytes, 'hex') !== digest) {
+    throw new TransferError('The exported file changed before upload. Export and deploy again.')
+  }
+  return bytes
+}
+
+async function upload(remote: Remote, data: Buffer, path: string) {
   await remote.directory(posix.dirname(path), true)
   const temporary = `${path}.deploy-${crypto.randomUUID()}.tmp`
   try {
-    await remote.put(local, temporary)
+    await remote.put(data, temporary)
     // Refusal to replace an existing file must leave the old copy intact.
     await remote.rename(temporary, path)
   } catch (error) {
+    if (error instanceof TemporaryFileError) throw error
     try {
       await remote.remove(temporary)
     } catch (_error) {
@@ -104,12 +117,12 @@ export async function sync(
   force: boolean,
   open = connect,
 ) {
-  const { protocol, host, port, username, remote_root, delete_managed } = settings
+  const { protocol, host, port, username, remoteRoot, deleteManaged } = settings
   // A changed trust anchor may identify a new server. Never inherit a list
   // of paths to delete from another destination.
   const target = Bun.SHA256.hash(JSON.stringify([
-    protocol, host.toLowerCase(), port || (protocol === 'sftp' ? 22 : 21), username, remote_root,
-    protocol === 'sftp' ? settings.known_hosts : '',
+    protocol, host.toLowerCase(), port || (protocol === 'sftp' ? 22 : 21), username, remoteRoot,
+    protocol === 'sftp' ? settings.knownHosts : '',
   ]), 'hex')
   const file = `managed-${target}.json`
   let remote: Remote | undefined
@@ -120,12 +133,12 @@ export async function sync(
       if (name !== '.htaccess') safeRelativePath(name)
     }
     const stale = [...old.keys()].filter(name => !Object.hasOwn(files, name))
-    if (!delete_managed && stale.some(name => name.endsWith('.html'))) {
+    if (!deleteManaged && stale.some(name => name.endsWith('.html'))) {
       throw new TransferError('Previously deployed pages were removed. Review them before enabling managed deletion.')
     }
 
     const changes = names.filter(name => force || old.get(name) !== files[name])
-    const deletions = delete_managed ? stale : []
+    const deletions = deleteManaged ? stale : []
     const result = {
       uploaded: changes.length,
       deleted: deletions.length,
@@ -138,14 +151,16 @@ export async function sync(
     async function checkpoint() {
       await writePrivateJson(stateDir, file, { target, files: Object.fromEntries(old) })
     }
+    if (!(await lstat(siteDir)).isDirectory()) throw new TransferError('Invalid export directory.')
     remote = await open(settings, 30_000)
     for (const name of changes.sort((a, b) => priority(a) - priority(b))) {
-      await upload(remote, join(siteDir, name), remote_root + '/' + name)
+      const data = await verifiedFile(siteDir, name, files[name])
+      await upload(remote, data, remoteRoot + '/' + name)
       old.set(name, files[name])
       await checkpoint()
     }
     for (const name of deletions.sort((a, b) => priority(b) - priority(a))) {
-      const path = remote_root + '/' + name
+      const path = remoteRoot + '/' + name
       await remote.directory(posix.dirname(path), false)
       await remote.remove(path)
       old.delete(name)
@@ -153,7 +168,7 @@ export async function sync(
     }
     return result
   } catch (error) {
-    if (error instanceof TransferError) throw error
+    if (error instanceof TransferError || error instanceof DeployRequestError) throw error
     throw new TransferError('Transfer failed. Check the connection, remote permissions and deployment state.', { cause: error })
   } finally {
     remote?.close()

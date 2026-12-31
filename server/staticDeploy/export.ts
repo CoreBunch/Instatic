@@ -1,11 +1,16 @@
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { JSDOM } from 'jsdom'
+import { LLMS_DOCUMENT_PATH } from '@core/files/llmsDocument'
 import type { StaticDeploySettings } from '@core/staticDeploy'
+import { passesThroughSymlink } from '../manager/fsUtil'
+import { NOT_FOUND_ARTEFACT_URL_PATH, pageArtefactUrlPath } from '../publish/staticArtefact'
+import { assertPathWithin } from '../util/pathWithin'
+import { siteReferences } from './exportReferences'
 import { MAX_FILE, publicSource } from './exportSource'
 import { fallbackFile, optionalPaths, validOptional } from './optional'
-import { encodePath, ExportError, safeRelativePath } from './paths'
-import { type ReferenceKind, scanCss, scanPage, scanScript } from './scan'
+import { encodePath, ExportError } from './paths'
+import { scanCss, scanPage, scanScript } from './scan'
 import { publishedSnapshot, readSnapshot } from './snapshot'
 
 export { ExportError, publishedSnapshot }
@@ -17,25 +22,6 @@ RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{DOCUMENT_ROOT}/$1.html -f
 RewriteRule ^(.+?)/?$ $1.html [L]
 `
-
-const ASSET = /^\/(?:_instatic\/(?:css|assets|module-js|runtime\/cache)|uploads)\//
-const EXTENSION = /\.(?:css|m?js|json|map|webmanifest|ico|jpe?g|png|gif|webp|avif|svg|bmp|tiff?|woff2?|ttf|otf|eot|pdf|txt|xml|mp4|webm|ogv|mp3|ogg|wav|m4a|aac|wasm|vtt|glb|gltf|bin|ktx2)$/i
-
-function assetFile(path: string) {
-  if (
-    (!ASSET.test(path) && !['/robots.txt', '/sitemap.xml', '/favicon.ico'].includes(path))
-    || /^\/uploads\/published\//i.test(path)
-    || (/^\/uploads\/plugins\//i.test(path) && !/^\/uploads\/plugins\/[^/]+\/[^/]+\/(?:frontend|assets)\//.test(path))
-    || !EXTENSION.test(path)
-  ) throw new ExportError(`Unsupported local resource or missing published page: ${path}`)
-  return safeRelativePath(path.slice(1))
-}
-
-interface Reference {
-  path: string
-  search: string
-  kind: ReferenceKind
-}
 
 /**
  * Export only the active baked generation plus its explicitly referenced public
@@ -50,7 +36,7 @@ export async function exportSite(
   for (const [rel, size] of snapshot.files) {
     if (!rel.endsWith('.html') || rel.startsWith('_instatic/')) continue
     if (size > MAX_FILE) throw new ExportError(`Page too large: ${rel}`)
-    const route = rel === 'index.html' ? '/' : '/' + rel.slice(0, -5)
+    const route = pageArtefactUrlPath(rel.slice(0, -'.html'.length))
     // Never dispatch a page filename to an authenticated API or an uploads route.
     if (/^\/(?:admin|uploads|_instatic)(?:\/|$)/.test(route)) {
       throw new ExportError(`Reserved path in published site: ${route}`)
@@ -74,45 +60,20 @@ export async function exportSite(
     total += data.length
     if (total > 2 * 1024 ** 3) throw new ExportError('Static export exceeds 2 GiB.')
     const file = join(outputDir, rel)
+    assertPathWithin(outputDir, file)
+    if (await passesThroughSymlink(outputDir, rel)) throw new ExportError('Symbolic link in staging directory')
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, data, { flag: 'wx' })
     files[rel] = hash
   }
 
   const source = new URL(sourceOrigin).origin
-  const destination = new URL(settings.public_origin).origin
+  const destination = new URL(settings.publicOrigin).origin
   const getPublic = publicSource(source, request)
   const extras = optionalPaths(settings)
-  const queue: Reference[] = []
-  function collectFrom(base: string) {
-    const baseUrl = destination + encodePath(base)
-    return (value: string, kind: ReferenceKind = 'asset') => {
-      value = value.trim()
-      if (!value || value.startsWith('#')) return
-      const url = URL.parse(value, baseUrl)
-      if (!url) throw new ExportError(`Invalid reference in ${base}`)
-      if (url.origin === source && source !== destination) {
-        throw new ExportError(`Absolute link to the private CMS in ${base}. Use a root-relative or public URL.`)
-      }
-      if (url.origin !== destination || !['https:', 'http:'].includes(url.protocol)) return
-      if (url.username || url.password) throw new ExportError(`Credentials in a URL in ${base}`)
-      let path: string
-      try {
-        path = decodeURIComponent(url.pathname)
-      } catch (error) {
-        throw new ExportError(`Invalid URL encoding in ${base}`, { cause: error })
-      }
-      if (kind === 'link' && pages.has(path.replace(/\/$/, '') || '/')) {
-        if ([...url.searchParams.keys()].some(key => /^loop_.+_page$/.test(key))) {
-          throw new ExportError(`Server-side pagination in ${base}`)
-        }
-        return
-      }
-      if (extras.includes(path)) return
-      if (queue.length >= 100_000) throw new ExportError('Static export exceeds 100,000 references.')
-      queue.push({ path, search: url.search, kind })
-    }
-  }
+  const { queue, collectFrom } = siteReferences(source, destination, pages, extras)
+  if (snapshot.files.has(LLMS_DOCUMENT_PATH)) collectFrom('/')('/' + LLMS_DOCUMENT_PATH)
+  const prefixes = new Map<string, string>()
 
   const warnings: string[] = []
   const optional: Record<string, string> = {}
@@ -123,40 +84,42 @@ export async function exportSite(
   const parser = new window.DOMParser()
   try {
     for (const [route, rel] of pages) {
-      const { data, type } = await getPublic(route)
+      const { data, type } = await getPublic(encodePath(route))
       if (type !== 'text/html' || !data.equals(await readFile(join(snapshot.slot, rel)))) {
         throw new ExportError(`Baked HTML differs from the anonymous response for ${route}. Check access or republish.`)
       }
       const document = parser.parseFromString(data.toString('utf8'), 'text/html')
-      const { noindex } = scanPage(document, route, collectFrom(route))
-      if (!noindex && route !== '/404') indexable.push(route)
+      const { noindex } = scanPage(document, route, collectFrom(encodePath(route)), prefixes)
+      if (!noindex && route !== NOT_FOUND_ARTEFACT_URL_PATH) indexable.push(route)
       await write(rel, data)
     }
 
     // Dependencies extend the queue. Resolve each against its own source,
     // including relative CSS imports and JS module chunks.
-    for (const { path, search, kind } of queue) {
-      const rel = assetFile(path)
+    for (const { rel, target, kind } of queue) {
+      const path = '/' + rel
       if (kind === 'icon') icons.add(rel)
-      const key = encodePath(path) + search
-      if (seen.has(key)) continue
+      if (seen.has(target)) continue
+      if (rel.startsWith('uploads/') && await passesThroughSymlink(uploadsDir, rel.slice('uploads/'.length))) {
+        throw new ExportError('Symbolic link in referenced uploads')
+      }
       let asset
       try {
-        asset = await getPublic(path, search)
+        asset = await getPublic(target)
         if (asset.type === 'text/html') throw new ExportError(`Asset returned HTML: ${path}`)
       } catch (error) {
         if (kind !== 'icon') throw error
         warnings.push(`Optional icon unavailable: ${path}`)
         continue
       }
-      seen.add(key)
+      seen.add(target)
       const { data, type } = asset
       if (snapshot.files.has(rel) && !data.equals(await readFile(join(snapshot.slot, rel)))) {
         throw new ExportError(`Baked asset differs from the anonymous response for ${path}.`)
       }
       await write(rel, data)
-      if (rel.endsWith('.css') || type === 'text/css') scanCss(data.toString('utf8'), collectFrom(path))
-      if (/\.m?js$/i.test(rel)) scanScript(data.toString('utf8'), collectFrom(path))
+      if (rel.endsWith('.css') || type === 'text/css') scanCss(data.toString('utf8'), collectFrom(target))
+      if (/\.m?js$/i.test(rel)) scanScript(data.toString('utf8'), collectFrom(target), prefixes)
     }
 
     for (const path of extras) {
@@ -186,7 +149,7 @@ export async function exportSite(
     window.close()
   }
 
-  await write('.htaccess', Buffer.from(APACHE + (pages.has('/404') ? 'ErrorDocument 404 /404.html\n' : '')))
+  await write('.htaccess', Buffer.from(APACHE + (pages.has(NOT_FOUND_ARTEFACT_URL_PATH) ? `ErrorDocument 404 ${NOT_FOUND_ARTEFACT_URL_PATH}.html\n` : '')))
   if (await publishedSnapshot(uploadsDir) !== snapshot.signature) {
     throw new ExportError('The published site changed during export. Try again.')
   }

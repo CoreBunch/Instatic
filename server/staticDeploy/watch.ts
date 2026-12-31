@@ -16,7 +16,7 @@ export function watchPublishedSite(
   let applied = ''
   let stableAt = 0
   let retryAt = 0
-  const interval = settings.poll_seconds * 1000
+  const interval = settings.pollSeconds * 1000
 
   async function poll() {
     let delay = interval
@@ -27,7 +27,7 @@ export function watchPublishedSite(
       const now = performance.now()
       if (signature !== observed) {
         observed = signature
-        stableAt = now + settings.settle_seconds * 1000
+        stableAt = now + settings.settleSeconds * 1000
         retryAt = 0
       }
       if (signature === applied) return

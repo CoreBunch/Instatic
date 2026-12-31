@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  StaticDeployStatusSchema, type StaticDeployConfig, type StaticDeploySettings, type StaticDeployStatus,
+  StaticDeployStatusSchema, type StaticDeployConfig, type StaticDeployRun, type StaticDeploySettings, type StaticDeployStatus,
 } from '@core/staticDeploy'
 import { parseJsonWithFallback } from '@core/utils/jsonValidate'
 import { ExportError } from './paths'
@@ -19,13 +19,6 @@ interface DeployOptions {
   request: (req: Request) => Promise<Response>
   previewHost: string
   previewPort: number
-}
-
-interface RunOptions {
-  revision: string
-  upload: boolean
-  force: boolean
-  confirmUpload: boolean
 }
 
 const idle: StaticDeployStatus = {
@@ -90,7 +83,7 @@ export class StaticDeployService {
     this.config = { settings: maskSettings(settings), revision, previewUrl: null }
     this.stopWatching?.()
     if (!settings.automatic || this.stopped) return
-    const upload = settings.remote_enabled
+    const upload = settings.remoteEnabled
     this.stopWatching = watchPublishedSite(
       this.options.uploadsDir, this.config.settings,
       () => !!this.running || this.saving,
@@ -123,7 +116,7 @@ export class StaticDeployService {
     this.saving = true
     try {
       const next = resolveDraft(draft, await this.current(revision), false)
-      if (next.automatic && next.remote_enabled && !confirmUpload) {
+      if (next.automatic && next.remoteEnabled && !confirmUpload) {
         throw new DeployRequestError('Confirm automatic upload before saving.')
       }
       this.configure(next, await saveSettings(this.options.dir, next))
@@ -144,15 +137,15 @@ export class StaticDeployService {
     }
   }
 
-  queue(options: RunOptions) {
+  queue(options: StaticDeployRun) {
     this.begin(options)
     return this.result
   }
 
-  private begin(options: RunOptions, signature?: string) {
+  private begin(options: StaticDeployRun, signature?: string) {
     if (this.running || this.saving || this.stopped) throw new DeployRequestError('Deployment busy.', 409)
     if (options.revision !== this.config.revision) throw new DeployRequestError('Reload the changed settings.', 409)
-    if (options.upload && (!this.config.settings.remote_enabled || !options.confirmUpload)) {
+    if (options.upload && (!this.config.settings.remoteEnabled || !options.confirmUpload)) {
       throw new DeployRequestError('Enable and confirm remote upload first.')
     }
     if (!options.upload && options.force) throw new DeployRequestError('Force applies only to uploads.')
@@ -161,7 +154,7 @@ export class StaticDeployService {
     return this.running
   }
 
-  private async deploy({ revision, upload, force }: RunOptions, signature?: string) {
+  private async deploy({ revision, upload, force }: StaticDeployRun, signature?: string) {
     const { dir, uploadsDir, sourceOrigin, request } = this.options
     let result: StaticDeployStatus
     try {
@@ -186,7 +179,7 @@ export class StaticDeployService {
           // Re-read secrets only when needed. A save during export invalidates
           // this job, even if it changed only the password or deletion policy.
           const fresh = await this.current(revision)
-          if (this.saving || !fresh.remote_enabled || (signature && !fresh.automatic)) {
+          if (this.saving || !fresh.remoteEnabled || (signature && !fresh.automatic)) {
             throw new DeployRequestError('Settings changed before upload.')
           }
           this.result = { ...this.result, state: 'uploading', message: 'Uploading site…' }

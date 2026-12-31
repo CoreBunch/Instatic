@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { StaticDeployConfig } from '@core/staticDeploy'
-import { createCapabilityTestHarness, readJson } from '../../src/__tests__/helpers/capabilityHarness'
+import { createCapabilityTestHarness, expectStepUpRequired, readJson } from '../../src/__tests__/helpers/capabilityHarness'
 import { resetForTests } from '../publish/renderCache'
 import { updateArtefactInPlace } from '../publish/staticArtefact'
 import { handleServerRequest } from '../router'
@@ -15,8 +15,8 @@ import { watchPublishedSite } from './watch'
 const origin = 'http://localhost:3001'
 const api = '/admin/api/cms/static-deploy'
 const target = {
-  ...defaultSettings(), host: 'ftp.example.org', remote_root: '/html', username: 'operator',
-  password: 'example-transfer-secret', remote_enabled: true,
+  ...defaultSettings(), host: 'ftp.example.org', remoteRoot: '/html', username: 'operator',
+  password: 'example-transfer-secret', remoteEnabled: true,
 }
 const local = { upload: false, force: false, confirmUpload: false, revision: 'initial' }
 
@@ -58,7 +58,7 @@ describe('native static deployment', () => {
     request = req => handleServerRequest(req, { db: harness.db, uploadsDir })
     try {
       const cookie = await harness.setupOwner()
-      const reader = await harness.createRoleUser({ slug: 'reader', name: 'Reader', capabilities: ['site.read'] })
+      const reader = await harness.createRoleUser({ slug: 'reader', name: 'Reader', capabilities: ['site.read', 'plugins.configure'] })
       for (const [path, method] of [
         ['/settings', 'GET'], ['/settings', 'PUT'], ['/test', 'POST'], ['/run', 'POST'], ['/status', 'GET'], ['/preview', 'GET'],
       ]) {
@@ -69,7 +69,7 @@ describe('native static deployment', () => {
       expect(res.headers.get('cache-control')).toContain('no-store')
       const config = await readJson<StaticDeployConfig>(res)
       expect(config.settings.automatic).toBeFalse()
-      expect(config.settings.remote_enabled).toBeFalse()
+      expect(config.settings.remoteEnabled).toBeFalse()
       const save = { method: 'PUT', cookie, json: { settings: target, revision: config.revision, confirmUpload: false } }
       const crossSite = new Request(origin + api + '/settings', { method: 'PUT' })
       crossSite.headers.set('origin', 'https://other.example')
@@ -90,6 +90,33 @@ describe('native static deployment', () => {
     }
   }, 15_000)
 
+  it('lets a deployment-only role read the configuration but requires step-up for all writes', async () => {
+    const harness = await createCapabilityTestHarness({ uploadsDir, staticDeploy: service })
+    try {
+      const { cookie } = await harness.createRoleUser({ slug: 'deployer', name: 'Deployer', capabilities: ['deploy.manage'] })
+      expect((await harness.cms(api + '/settings', { cookie })).status).toBe(200)
+      for (const [path, method] of [['/settings', 'PUT'], ['/test', 'POST'], ['/run', 'POST']]) {
+        await expectStepUpRequired(await harness.cms(api + path, { cookie, method }))
+      }
+    } finally {
+      await harness.cleanup()
+    }
+  }, 15_000)
+
+  it('keeps an SSH key passphrase separate from the remote login password', async () => {
+    const saved = await service.save({
+      ...target, protocol: 'sftp', knownHosts: 'example host entry', sshKey: 'example private key',
+    }, 'initial', false)
+    for (const sshKey of ['', 'a new key']) {
+      const draft = { ...saved.settings, sshKey }
+      await expect(service.test(draft, saved.revision)).rejects.toThrow('Re-enter')
+      await expect(service.save(draft, saved.revision, false)).rejects.toThrow('Re-enter')
+    }
+    const updated = await service.save({ ...saved.settings, sshKey: '', password: 'new login' }, saved.revision, false)
+    expect(updated.settings.sshKey).toBe('')
+    expect((await loadSettings(dir, origin)).settings.password).toBe('new login')
+  })
+
   it('seals credentials, rejects stale saves and binds masked secrets to the saved destination', async () => {
     const saved = await service.save(target, 'initial', false)
     expect(saved.settings.password).toBe('***')
@@ -98,7 +125,7 @@ describe('native static deployment', () => {
     expect(() => service.queue({ ...local, revision: saved.revision, upload: true })).toThrow('confirm')
     await expect(service.save(target, 'initial', false)).rejects.toThrow('Reload')
     await expect(service.save({ ...saved.settings, automatic: true }, saved.revision, false)).rejects.toThrow('Confirm')
-    for (const changes of [{ host: 'other.example' }, { port: 23 }, { username: 'another' }, { remote_root: '/public' }]) {
+    for (const changes of [{ host: 'other.example' }, { port: 23 }, { username: 'another' }, { remoteRoot: '/public' }]) {
       const draft = { ...saved.settings, ...changes }
       await expect(service.test(draft, saved.revision)).rejects.toThrow('Re-enter')
       await expect(service.save(draft, saved.revision, false)).rejects.toThrow('Re-enter')
@@ -106,17 +133,33 @@ describe('native static deployment', () => {
     await expect(service.test({ ...target, host: '127.0.0.1' }, saved.revision)).rejects.toThrow('public IP')
     expect(service.status.state).toBe('idle')
     expect((await loadSettings(dir, origin)).settings).toEqual(target)
-    const next = await service.save({ ...saved.settings, poll_seconds: 10 }, saved.revision, false)
+    const next = await service.save({ ...saved.settings, pollSeconds: 10 }, saved.revision, false)
     expect((await loadSettings(dir, origin)).settings.password).toBe(target.password)
-    await service.save({ ...next.settings, remote_enabled: false, password: '' }, next.revision, false)
+    await service.save({ ...next.settings, remoteEnabled: false, password: '' }, next.revision, false)
     expect((await loadSettings(dir, origin)).settings.password).toBe('')
+  })
+
+  it('refuses plaintext credentials and altered encrypted settings before starting a job', async () => {
+    await mkdir(dir, { recursive: true })
+    const file = join(dir, 'settings.json')
+    await writeFile(file, JSON.stringify({ revision: 'initial', settings: target }))
+    await expect(loadSettings(dir, origin)).rejects.toThrow('plaintext')
+    await rm(file)
+    const saved = await service.save(target, 'initial', false)
+    const sealed = await readFile(file, 'utf8')
+    expect(sealed).not.toContain(saved.revision)
+    expect(sealed).not.toContain(target.host)
+    await writeFile(file, sealed.replace('"ciphertext":"', '"ciphertext":"AA'))
+    await expect(loadSettings(dir, origin)).rejects.toThrow()
+    expect(service.status.state).toBe('idle')
   })
 
   it('refuses unsafe destinations, missing consent, unverified SSH and invalid origins', () => {
     for (const changes of [
       { protocol: 'ftp' as const }, { protocol: 'sftp' as const }, { password: '' },
-      { remote_root: '/' }, { remote_root: '/html/../other' }, { host: 'ftp://example.org' },
-      { public_origin: 'https://example.com/site' }, { public_origin: 'https://user@site.org' },
+      { sshKey: 'key' }, { knownHosts: '-----BEGIN OPENSSH PRIVATE KEY-----' },
+      { remoteRoot: '/' }, { remoteRoot: '/html/../other' }, { host: 'ftp://example.org' },
+      { publicOrigin: 'https://example.com/site' }, { publicOrigin: 'https://user@site.org' },
     ]) {
       expect(() => resolveDraft({ ...target, ...changes }, defaultSettings(), false)).toThrow()
     }
@@ -155,7 +198,7 @@ describe('native static deployment', () => {
     service.queue({ ...local, revision: saved.revision, upload: true, confirmUpload: true })
     try {
       await started.promise
-      await service.save({ ...saved.settings, remote_enabled: false }, saved.revision, false)
+      await service.save({ ...saved.settings, remoteEnabled: false }, saved.revision, false)
     } finally {
       release.resolve()
     }
@@ -189,7 +232,7 @@ describe('native static deployment', () => {
     await writeFile(join(uploadsDir, 'published/a/index.html'), 'First')
     const applied: string[] = []
     const errors: unknown[] = []
-    const stop = watchPublishedSite(uploadsDir, { ...defaultSettings(), poll_seconds: 0.02, settle_seconds: 0.07 },
+    const stop = watchPublishedSite(uploadsDir, { ...defaultSettings(), pollSeconds: 0.02, settleSeconds: 0.07 },
       () => false, async signature => { applied.push(signature); return true }, error => errors.push(error))
     try {
       await until(() => applied.length === 1)

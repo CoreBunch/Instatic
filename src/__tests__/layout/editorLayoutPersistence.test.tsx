@@ -196,6 +196,7 @@ function renderEditorLayout({
     'plugins.configure',
     'plugins.install',
     'plugins.lifecycle',
+    'deploy.manage',
     'ai.chat',
   ])
   render(
@@ -402,6 +403,7 @@ describe('AdminCanvasLayout — permanent panel rail', () => {
     expect(within(rail).queryByRole('button', { name: /open spacing panel/i })).toBeNull()
     expect(within(rail).queryByRole('button', { name: /open dependencies panel/i })).toBeNull()
     expect(within(rail).queryByRole('button', { name: /open ai assistant panel/i })).toBeNull()
+    expect(within(rail).queryByRole('button', { name: /open local static preview/i })).toBeNull()
 
     const tree = within(sidebar).getByRole('tree', { name: /page element tree/i })
     const treeRows = within(tree).getAllByRole('treeitem')

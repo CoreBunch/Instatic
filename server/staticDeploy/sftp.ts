@@ -1,9 +1,8 @@
 import { createHmac } from 'node:crypto'
-import { stat } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { Client, type SFTPWrapper, type ServerHostKeyAlgorithm } from 'ssh2'
 import type { StaticDeploySettings } from '@core/staticDeploy'
-import { type Remote, TransferError, withinTimeout } from './transferRemote'
+import { type Remote, TemporaryFileError, TransferError, withinTimeout } from './transferRemote'
 
 function matchesHost(entry: string, host: string) {
   if (!entry.startsWith('|1|')) return entry.toLowerCase() === host
@@ -20,13 +19,18 @@ const algorithms: ServerHostKeyAlgorithm[] = [
 ]
 
 function trustedKeys(settings: StaticDeploySettings) {
-  const { host, port, known_hosts } = settings
+  const { host, port, knownHosts } = settings
   const name = (port && port !== 22 ? `[${host}]:${port}` : host).toLowerCase()
   const keys = new Map<string, string>()
-  for (const line of known_hosts.split('\n')) {
-    const [names, type, encoded] = line.trim().split(/\s+/)
-    if (encoded && names.split(',').some(alias => matchesHost(alias, name))) keys.set(encoded, type)
+  const revoked = new Set<string>()
+  for (const line of knownHosts.split('\n')) {
+    const [names, type, encoded, markedKey] = line.trim().split(/\s+/)
+    if (names === '@revoked' && markedKey) revoked.add(markedKey)
+    if (!encoded || names.startsWith('#') || names.startsWith('@') || names.includes('!')) continue
+    if (names.split(',').some(alias => matchesHost(alias, name))) keys.set(encoded, type)
   }
+  // An explicit revocation takes precedence over any ordinary matching lines.
+  for (const key of revoked) keys.delete(key)
   const types = new Set(keys.values())
   const serverHostKey = algorithms.filter(type => types.has(type.startsWith('rsa-') ? 'ssh-rsa' : type))
   if (!serverHostKey.length) throw new TransferError('Provide a verified SSH host key for this host and port.')
@@ -41,7 +45,7 @@ function missing(error: unknown) {
 export async function openSftp(settings: StaticDeploySettings, ip: string, timeout: number): Promise<Remote> {
   const { keys, serverHostKey } = trustedKeys(settings)
   const client = new Client()
-  const request = <T>(operation: (progress: () => void) => Promise<T>) =>
+  const request = <T>(operation: () => Promise<T>) =>
     withinTimeout(timeout, operation, () => client.destroy())
   let keyRejected = false
   let sftp: SFTPWrapper
@@ -65,8 +69,8 @@ export async function openSftp(settings: StaticDeploySettings, ip: string, timeo
             keys.get(key.toString('base64')) !== key.toString('ascii', 4, 4 + key.readUInt32BE(0))
           return !keyRejected
         },
-        ...(settings.ssh_key
-          ? { privateKey: settings.ssh_key, passphrase: settings.password || undefined }
+        ...(settings.sshKey
+          ? { privateKey: settings.sshKey, passphrase: settings.password || undefined }
           : { password: settings.password }),
       })
     }))
@@ -79,6 +83,9 @@ export async function openSftp(settings: StaticDeploySettings, ip: string, timeo
   }
 
   const lstat = promisify(sftp.lstat.bind(sftp))
+  const open = promisify(sftp.open.bind(sftp))
+  const write = promisify(sftp.write.bind(sftp))
+  const close = promisify(sftp.close.bind(sftp))
   const mkdir = promisify(sftp.mkdir.bind(sftp))
   const remove = promisify(sftp.unlink.bind(sftp))
   const rename = promisify(sftp.rename.bind(sftp))
@@ -90,24 +97,38 @@ export async function openSftp(settings: StaticDeploySettings, ip: string, timeo
         parent += '/' + part
         const info = await request(() => lstat(parent)).catch(async error => {
           // A disappearing document root must never be recreated.
-          if (!create || !parent.startsWith(settings.remote_root + '/') || !missing(error)) throw error
+          if (!create || !parent.startsWith(settings.remoteRoot + '/') || !missing(error)) throw error
           await request(() => mkdir(parent))
           return request(() => lstat(parent))
         })
         if (!info.isDirectory()) throw new TransferError('SFTP directories cannot be symlinks.')
       }
-      if (!create && path === settings.remote_root) {
+      if (!create && path === settings.remoteRoot) {
         const handle = await request(() => promisify(sftp.opendir.bind(sftp))(path))
-        await request(() => promisify(sftp.close.bind(sftp))(handle))
+        await request(() => close(handle))
       }
     },
-    async put(local, path) {
-      await request(step => new Promise<void>((resolve, reject) => {
-        sftp.fastPut(local, path, { step }, error => error ? reject(error) : resolve())
-      }))
-      if ((await request(() => lstat(path))).size !== (await stat(local)).size) {
-        throw new TransferError('SFTP upload size mismatch.')
+    async put(data, path) {
+      const handle = await request(() => open(path, 'wx')).catch(error => {
+        throw new TemporaryFileError('SFTP could not create a temporary file.', { cause: error })
+      })
+      try {
+        // Bound each batch independently, so large uploads can keep making
+        // progress without a single stalled write holding the job forever.
+        const chunk = 32 * 1024
+        for (let offset = 0; offset < data.length;) {
+          const batch: Promise<void>[] = []
+          while (batch.length < 16 && offset < data.length) {
+            batch.push(write(handle, data, offset, Math.min(chunk, data.length - offset), offset))
+            offset += chunk
+          }
+          await request(() => Promise.all(batch))
+        }
+      } finally {
+        await request(() => close(handle))
       }
+      const info = await request(() => lstat(path))
+      if (!info.isFile() || info.size !== data.length) throw new TransferError('SFTP upload size mismatch.')
     },
     async rename(from, to) {
       try {

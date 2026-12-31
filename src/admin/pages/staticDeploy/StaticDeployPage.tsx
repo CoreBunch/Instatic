@@ -16,7 +16,7 @@ import { Button } from '@ui/components/Button'
 import { Switch } from '@ui/components/Switch'
 import { pushToast } from '@ui/components/Toast'
 import { ExternalLinkSolidIcon } from 'pixel-art-icons/icons/external-link-solid'
-import { SettingsFields } from './SettingsFields'
+import { SettingsFields, type SettingsDraft } from './SettingsFields'
 import { openStaticPreview, STATIC_DEPLOY_API } from './preview'
 import styles from './StaticDeployPage.module.css'
 
@@ -52,12 +52,16 @@ const operationErrors = {
   deploy: 'Could not start deployment',
 }
 
+function makeDraft(settings: StaticDeployConfig['settings']): SettingsDraft {
+  return { ...settings, password: settings.password ? null : '', sshKey: settings.sshKey ? null : '' }
+}
+
 export function StaticDeployForm({ initial }: { initial: StaticDeployConfig }) {
   const [{ settings, revision }, setConfig] = useState(initial)
-  const [draft, setDraft] = useState<StaticDeploySettings>(settings)
+  const [draft, setDraft] = useState(() => makeDraft(settings))
   const [busy, setBusy] = useState<keyof typeof operationErrors | null>(null)
   const [force, setForce] = useState(false)
-  const dirty = JSON.stringify(draft) !== JSON.stringify(settings)
+  const dirty = JSON.stringify(draft) !== JSON.stringify(makeDraft(settings))
   const confirmAction = useConfirmAction()
   const { runStepUp } = useStepUp()
   useLeaveGuard(dirty, (leave) => confirmAction({
@@ -71,31 +75,41 @@ export function StaticDeployForm({ initial }: { initial: StaticDeployConfig }) {
   const running = status?.state === 'queued' || status?.state === 'exporting' || status?.state === 'uploading'
   useEffect(() => {
     if (loading) return
-    const timer = window.setInterval(refresh, running ? 1500 : 10000)
-    return () => window.clearInterval(timer)
+    const timer = window.setInterval(() => {
+      if (!document.hidden) refresh()
+    }, running ? 1500 : 10000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
   }, [loading, running, refresh])
 
   const secure = window.location.protocol === 'https:' ||
     (window.location.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname))
-  const automaticUpload = draft.automatic && draft.remote_enabled
+  const invalidMask = draft.password === '***' || draft.sshKey === '***'
+  const disableForm = !!busy || !secure || invalidMask
+  const automaticUpload = draft.automatic && draft.remoteEnabled
 
   async function perform(action: keyof typeof operationErrors) {
-    if (busy) return
+    if (disableForm) return
     setBusy(action)
     try {
       if (action === 'test' || action === 'save') {
-        if (!secure) throw new Error('Open Instatic over HTTPS or on localhost to test or save hosting credentials.')
+        const input: StaticDeploySettings = {
+          ...draft, password: draft.password ?? settings.password, sshKey: draft.sshKey ?? settings.sshKey,
+        }
         if (action === 'test') {
-          await apiRequest(`${STATIC_DEPLOY_API}/test`, {
-            method: 'POST', schema: ConnectionSchema, body: { settings: draft, revision },
-          })
+          await runStepUp(() => apiRequest(`${STATIC_DEPLOY_API}/test`, {
+            method: 'POST', schema: ConnectionSchema, body: { settings: input, revision },
+          }))
           pushToast({ kind: 'success', title: 'Connected', body: 'Login and directory access verified. Write access was not tested.' })
         } else {
           const saved = await runStepUp(() => apiRequest(SETTINGS, {
-            method: 'PUT', schema: StaticDeployConfigSchema, body: { settings: draft, revision, confirmUpload: automaticUpload },
+            method: 'PUT', schema: StaticDeployConfigSchema, body: { settings: input, revision, confirmUpload: automaticUpload },
           }))
           setConfig(saved)
-          setDraft(saved.settings)
+          setDraft(makeDraft(saved.settings))
           setForce(false)
           pushToast({ kind: 'success', title: 'Static Deploy settings saved' })
           refresh()
@@ -121,15 +135,15 @@ export function StaticDeployForm({ initial }: { initial: StaticDeployConfig }) {
     confirmAction({
       title: action === 'save' ? 'Save and enable automatic uploads?' : 'Deploy the published site?',
       description: (action === 'save' ? 'Saving can immediately overwrite' : 'This can overwrite') +
-        ` files on ${target.host} in ${target.remote_root}.` +
-        (target.delete_managed ? ' Previously managed files missing from this export will be deleted.' : ''),
+        ` files on ${target.host} in ${target.remoteRoot}.` +
+        (target.deleteManaged ? ' Previously managed files missing from this export will be deleted.' : ''),
       tone: 'danger',
       confirmLabel: action === 'save' ? 'Save settings' : 'Deploy now',
       commit: () => void perform(action),
     })
   }
 
-  const disableRun = dirty || !!busy || running
+  const disableRun = dirty || disableForm || running
   return (
     <div className={styles.layout}>
       <aside className={styles.panel} aria-label="Export status">
@@ -139,11 +153,11 @@ export function StaticDeployForm({ initial }: { initial: StaticDeployConfig }) {
         {!status && loading && <p>Loading status…</p>}
         <div className={styles.actions}>
           <Button variant="secondary" disabled={disableRun} busy={busy === 'export'} onClick={() => void perform('export')}>Export now</Button>
-          {settings.remote_enabled && (
+          {settings.remoteEnabled && (
             <Button variant="primary" disabled={disableRun} busy={busy === 'deploy'} onClick={() => confirmUpload('deploy')}>Deploy now</Button>
           )}
         </div>
-        {settings.remote_enabled && (
+        {settings.remoteEnabled && (
           <Switch checked={force} disabled={disableRun} onCheckedChange={setForce}>Upload unchanged files too</Switch>
         )}
         <p>{dirty ? 'Save or reset changes before running an export.' : 'Export now updates the local copy only.'}</p>
@@ -152,18 +166,18 @@ export function StaticDeployForm({ initial }: { initial: StaticDeployConfig }) {
 
       <form className={styles.form} aria-label="Static Deploy settings" onSubmit={(event) => {
         event.preventDefault()
-        if (!dirty || busy) return
+        if (!dirty || disableForm) return
         if (automaticUpload) confirmUpload('save')
         else void perform('save')
       }}>
-        {!secure && <Alert tone="warning">Open Instatic on localhost or over HTTPS to test and save settings.</Alert>}
-        <SettingsFields draft={draft} saved={settings} disabled={!!busy} onChange={(changes) => setDraft({ ...draft, ...changes })} />
+        {!secure && <Alert tone="warning">Open Instatic on localhost or over HTTPS to configure and run Static Deploy.</Alert>}
+        <SettingsFields draft={draft} saved={settings} disabled={!!busy || !secure} onChange={(changes) => setDraft({ ...draft, ...changes })} />
         <div className={styles.panel}>
           <p>Test the current login and directory without saving, uploading or deleting files.</p>
           <div className={styles.actions}>
-            <Button variant="secondary" disabled={!!busy || !secure} busy={busy === 'test'} onClick={() => void perform('test')}>Test connection</Button>
-            <Button variant="ghost" disabled={!!busy || !dirty} onClick={() => setDraft(settings)}>Reset to saved values</Button>
-            <Button type="submit" variant="primary" disabled={!!busy || !dirty || !secure} busy={busy === 'save'}>Save settings</Button>
+            <Button variant="secondary" disabled={disableForm} busy={busy === 'test'} onClick={() => void perform('test')}>Test connection</Button>
+            <Button variant="ghost" disabled={!!busy || !dirty} onClick={() => setDraft(makeDraft(settings))}>Reset to saved values</Button>
+            <Button type="submit" variant="primary" disabled={!dirty || disableForm} busy={busy === 'save'}>Save settings</Button>
           </div>
         </div>
       </form>
@@ -175,8 +189,8 @@ function RunStatus({ status }: { status: StaticDeployStatus }) {
   const { state, message, transfer, time, files, warnings, optional } = status
   return (
     <>
-      <div role="status">
-        {state === 'error' ? <Alert tone="danger" role="status">{message}</Alert> : <strong>{message || state}</strong>}
+      <div>
+        {state === 'error' ? <Alert tone="danger" role="status">{message}</Alert> : <strong role="status">{message || state}</strong>}
         {time > 0 && <p>{new Date(time).toLocaleString()}</p>}
       </div>
       {files > 0 && <p>{files} files exported</p>}

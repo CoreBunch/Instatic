@@ -146,6 +146,10 @@ export const CAPABILITY_META: Record<CoreCapability, CapabilityMeta> = {
     label: 'Manage email',
     description: 'Open the Email workspace: edit email templates, send tests, and read the delivery activity. Connectors, the sender, and the password reset and invitation emails stay with the owner.',
   },
+  'deploy.manage': {
+    label: 'Manage static deployments',
+    description: 'Export the published site, configure hosting credentials and upload or delete managed files on the remote host.',
+  },
   'members.read': {
     label: 'View members',
     description: 'See the people who have an account on the published site, their tags and their activity.',

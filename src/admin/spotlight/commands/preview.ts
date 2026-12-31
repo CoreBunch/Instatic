@@ -46,7 +46,7 @@ export function getPreviewCommands(): Command[] {
       iconName: 'external-link-solid',
       keywords: ['preview', 'static', 'deploy', 'export'],
       workspaces: ['site', 'staticDeploy'],
-      capability: 'plugins.configure',
+      capability: 'deploy.manage',
       run: (ctx) => {
         ctx.closeSpotlight()
         openStaticPreview()

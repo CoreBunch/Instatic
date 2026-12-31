@@ -154,6 +154,7 @@ describe('readServerConfig', () => {
       npmRegistryUrl: 'https://registry.npmjs.org',
       manager: { token: null, tokenRejected: false, dir: resolve('.tmp/manager') },
       runtimeCacheDir: resolve('.tmp/runtime-cache'),
+      staticDeploy: { dir: resolve('.tmp/static-deploy'), previewHost: '127.0.0.1', previewPort: 8787 },
     })
   })
 
@@ -166,6 +167,9 @@ describe('readServerConfig', () => {
         DATABASE_URL: 'postgres://instatic:secret@postgres:5432/instatic',
         UPLOADS_DIR: '/srv/instatic/uploads',
         STATIC_DIR: '/srv/instatic/dist',
+        STATIC_DEPLOY_ROOT: '/srv/private',
+        STATIC_PREVIEW_HOST: '0.0.0.0',
+        STATIC_PREVIEW_PORT: '8081',
         TRUSTED_PROXY_CIDRS: '10.0.0.0/8, 192.168.0.0/16, ',
         PUBLIC_ORIGIN: 'https://CMS.example.com/, http://localhost:5173',
         RENDER_EXTERNAL_URL: 'https://ignored.onrender.com',
@@ -186,6 +190,7 @@ describe('readServerConfig', () => {
       npmRegistryUrl: 'https://npm.example.com/registry',
       manager: { token: null, tokenRejected: false, dir: resolve('/srv/instatic/manager') },
       runtimeCacheDir: resolve('/srv/instatic/runtime-cache'),
+      staticDeploy: { dir: resolve('/srv/private/static-deploy'), previewHost: '0.0.0.0', previewPort: 8081 },
     })
   })
 })

@@ -2,36 +2,50 @@ import { Type, type Static } from './utils/typeboxHelpers'
 
 // A masked read and an editable draft share a shape. Only the server can
 // resolve "***" to the saved credential for the same destination.
-export const StaticDeploySettingsSchema = Type.Object({
+const StaticDeploySettingsSchema = Type.Object({
   automatic: Type.Boolean(),
-  poll_seconds: Type.Integer({ minimum: 2, maximum: 86400 }),
-  settle_seconds: Type.Integer({ minimum: 5, maximum: 86400 }),
-  public_origin: Type.String({ maxLength: 2048 }),
-  provide_robots: Type.Boolean(),
-  robots_rules: Type.String({ maxLength: 32768 }),
-  provide_sitemap: Type.Boolean(),
-  provide_favicon: Type.Boolean(),
-  remote_enabled: Type.Boolean(),
+  pollSeconds: Type.Integer({ minimum: 2, maximum: 86400 }),
+  settleSeconds: Type.Integer({ minimum: 5, maximum: 86400 }),
+  publicOrigin: Type.String({ maxLength: 2048 }),
+  provideRobots: Type.Boolean(),
+  robotsRules: Type.String({ maxLength: 32768 }),
+  provideSitemap: Type.Boolean(),
+  provideFavicon: Type.Boolean(),
+  remoteEnabled: Type.Boolean(),
   protocol: Type.Union([Type.Literal('ftps'), Type.Literal('sftp'), Type.Literal('ftp')]),
   host: Type.String({ maxLength: 253 }),
   port: Type.Integer({ minimum: 0, maximum: 65535 }),
   username: Type.String({ maxLength: 512 }),
-  remote_root: Type.String({ maxLength: 2048 }),
+  remoteRoot: Type.String({ maxLength: 2048 }),
   password: Type.String({ maxLength: 4096 }),
-  ssh_key: Type.String({ maxLength: 32768 }),
-  known_hosts: Type.String({ maxLength: 32768 }),
+  sshKey: Type.String({ maxLength: 32768 }),
+  knownHosts: Type.String({ maxLength: 32768 }),
   passive: Type.Boolean(),
-  allow_insecure_ftp: Type.Boolean(),
-  delete_managed: Type.Boolean(),
+  allowInsecureFtp: Type.Boolean(),
+  deleteManaged: Type.Boolean(),
 }, { additionalProperties: false })
 export type StaticDeploySettings = Static<typeof StaticDeploySettingsSchema>
+
+const revision = Type.String({ minLength: 1, maxLength: 64 })
+const draft = { settings: StaticDeploySettingsSchema, revision }
+export const StaticDeployDraftSchema = Type.Object(draft, { additionalProperties: false })
+export const StaticDeploySaveSchema = Type.Object({
+  ...draft, confirmUpload: Type.Boolean(),
+}, { additionalProperties: false })
+export const StaticDeployRunSchema = Type.Object({
+  revision,
+  upload: Type.Boolean(),
+  force: Type.Boolean(),
+  confirmUpload: Type.Boolean(),
+}, { additionalProperties: false })
+export type StaticDeployRun = Static<typeof StaticDeployRunSchema>
 
 const SecretMask = Type.Union([Type.Literal(''), Type.Literal('***')])
 export const StaticDeployConfigSchema = Type.Object({
   settings: Type.Object({
-    ...StaticDeploySettingsSchema.properties, password: SecretMask, ssh_key: SecretMask,
+    ...StaticDeploySettingsSchema.properties, password: SecretMask, sshKey: SecretMask,
   }, { additionalProperties: false }),
-  revision: Type.String(),
+  revision,
   previewUrl: Type.Union([Type.String(), Type.Null()]),
 })
 export type StaticDeployConfig = Static<typeof StaticDeployConfigSchema>
@@ -51,6 +65,6 @@ export const StaticDeployStatusSchema = Type.Object({
     deleted: Type.Integer(),
     unchanged: Type.Integer(),
     retained: Type.Integer(),
-  })),
-})
+  }, { additionalProperties: false })),
+}, { additionalProperties: false })
 export type StaticDeployStatus = Static<typeof StaticDeployStatusSchema>

@@ -312,7 +312,7 @@ export function canAccessWorkspace(user: CmsCurrentUser | null, workspace: Admin
     case 'email':
       return hasCapability(user, 'mail.manage')
     case 'staticDeploy':
-      return canConfigurePlugins(user)
+      return hasCapability(user, 'deploy.manage')
     case 'account':
       // Self-targeted page — every authenticated user can manage their own
       // profile + devices. Anonymous visitors fall through to false.
@@ -324,7 +324,7 @@ export function firstAccessibleWorkspace(user: CmsCurrentUser | null): AdminWork
   // Dashboard comes first — it's the canonical admin home. Falls through to
   // the next accessible workspace for users whose role doesn't grant
   // `dashboard.read` (rare; only happens with hand-edited custom roles).
-  const order: AdminWorkspace[] = ['dashboard', 'site', 'content', 'data', 'media', 'plugins', 'users', 'ai', 'email']
+  const order: AdminWorkspace[] = ['dashboard', 'site', 'content', 'data', 'media', 'plugins', 'users', 'ai', 'email', 'staticDeploy']
   return order.find((workspace) => canAccessWorkspace(user, workspace)) ?? null
 }
 

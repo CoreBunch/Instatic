@@ -62,6 +62,8 @@ export const CORE_CAPABILITIES = [
   'audit.read',
   // Outgoing mail: the SMTP account every account email is sent through.
   'mail.manage',
+  // Static hosting credentials, exports and remote file changes.
+  'deploy.manage',
   // Site members (people who sign in on the published site, not admin
   // users): `read` lists and views them, `manage` changes them and the
   // member settings.

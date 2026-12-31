@@ -5,7 +5,7 @@ import { ExportError } from './paths'
 export type ReferenceKind = 'asset' | 'icon' | 'link'
 type Collect = (value: string, kind?: ReferenceKind) => void
 
-const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)|@import\s+(?:"([^"]+)"|'([^']+)')/gi
+const CSS_URL = /url\((?:\s*"([^"]*)"\s*|\s*'([^']*)'\s*|([^)]*))\)|@import\s+(?:"([^"]+)"|'([^']+)')/gi
 
 export function scanCss(text: string, collect: Collect) {
   for (const match of text.matchAll(CSS_URL)) {
@@ -16,17 +16,26 @@ export function scanCss(text: string, collect: Collect) {
 
 const js = new Bun.Transpiler({ loader: 'js' })
 
-export function scanScript(text: string, collect: Collect) {
+export function scanScript(text: string, collect: Collect, prefixes: ReadonlyMap<string, string>) {
   if (/\/(?:admin\/|_instatic\/(?:hole|loop|plugins\/|form|member|mcp|mail))/.test(text)) {
     throw new ExportError('A script requires the Instatic server at runtime.')
   }
+  let imports
   try {
-    for (const item of js.scanImports(text)) {
-      // Bare specifiers resolve through the page's import map.
-      if (/^(?:\.{1,2}\/|\/|https?:)/i.test(item.path)) collect(item.path)
-    }
+    imports = js.scanImports(text)
   } catch (error) {
     throw new ExportError('Could not inspect JavaScript dependencies.', { cause: error })
+  }
+  for (const { path } of imports) {
+    if (/^(?:\.{1,2}\/|\/|https?:)/i.test(path)) {
+      collect(path)
+      continue
+    }
+    // Exact bare entries are collected with the import map. For a subpath
+    // follow only the imported file, never the entire installed package.
+    const name = path.match(/^(?:@[^/]+\/)?[^/]+\//)?.[0]
+    const root = name && prefixes.get(name)
+    if (root) collect(root + path.slice(name.length))
   }
 }
 
@@ -36,19 +45,28 @@ const ImportMapSchema = Type.Object({
   scopes: Type.Optional(Type.Record(Type.String(), mapping)),
 })
 
-function scanImportMap(text: string, collect: Collect) {
+function scanImportMap(text: string, collect: Collect, prefixes: Map<string, string>) {
   const parsed = safeParseJson(text, ImportMapSchema)
   if (!parsed.ok) throw new ExportError('Invalid import map')
   for (const entries of [parsed.value.imports ?? {}, ...Object.values(parsed.value.scopes ?? {})]) {
-    for (const url of Object.values(entries)) {
-      if (url.endsWith('/')) throw new ExportError('Import map directory prefixes require manual export.')
-      collect(url)
+    for (const [name, url] of Object.entries(entries)) {
+      if (!url.endsWith('/')) {
+        collect(url)
+        continue
+      }
+      // packageImportmap.ts pairs each entry point with a package prefix
+      // under the site's single dependency-lock hash.
+      const pkg = url.match(/^\/_instatic\/runtime\/cache\/[a-f0-9]{24}\/((?:@[\w.-]+\/)?[\w.-]+\/)$/)?.[1]
+      if (name !== pkg || (prefixes.has(name) && prefixes.get(name) !== url)) {
+        throw new ExportError('Unsupported or ambiguous import map directory prefix.')
+      }
+      prefixes.set(name, url)
     }
   }
 }
 
 /** Collect references without executing scripts or loading subresources. */
-export function scanPage(document: Document, route: string, collect: Collect) {
+export function scanPage(document: Document, route: string, collect: Collect, prefixes: Map<string, string>) {
   const dynamic = document.querySelector('instatic-hole, form, base, iframe, object, embed, [data-instatic-loop-endpoint]')
   if (dynamic) throw new ExportError(`${route} contains an unsupported <${dynamic.localName}> element.`)
 
@@ -79,8 +97,8 @@ export function scanPage(document: Document, route: string, collect: Collect) {
     }
     if (tag === 'script' && !attr('src')) {
       const type = attr('type').trim().toLowerCase()
-      if (type === 'importmap') scanImportMap(element.textContent, collect)
-      else if (!type || type === 'module' || type.includes('javascript')) scanScript(element.textContent, collect)
+      if (type === 'importmap') scanImportMap(element.textContent, collect, prefixes)
+      else if (!type || type === 'module' || type.includes('javascript')) scanScript(element.textContent, collect, prefixes)
     }
   }
   return { noindex }

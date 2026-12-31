@@ -1,4 +1,5 @@
 import { join, resolve } from 'node:path'
+import { readStaticDeployConfig } from './staticDeploy/config'
 import { instanceStateDir } from './instanceDir'
 import { parseNpmRegistryUrl } from './registry/config'
 import { readManagerConfig, type ManagerConfig } from './manager/config'
@@ -26,6 +27,7 @@ interface ServerConfig {
   npmRegistryUrl: string
   /** Manager API token + working directory; see `server/manager/config.ts`. */
   manager: ManagerConfig
+  staticDeploy: ReturnType<typeof readStaticDeployConfig>
   /** Where runtime npm packages are installed; see `readRuntimeCacheDir`. */
   runtimeCacheDir: string
 }
@@ -159,6 +161,7 @@ export function readServerConfig(
     trustedProxyCidrs: readCsvList(env.TRUSTED_PROXY_CIDRS),
     publicOrigins: resolvePublicOrigins(env),
     npmRegistryUrl: parseNpmRegistryUrl(env.NPM_REGISTRY_URL),
+    staticDeploy: readStaticDeployConfig(env, uploadsDir, databaseUrl),
     manager: readManagerConfig(env, uploadsDir, databaseUrl),
     runtimeCacheDir: readRuntimeCacheDir(env),
   }

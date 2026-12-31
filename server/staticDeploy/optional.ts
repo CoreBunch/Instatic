@@ -53,16 +53,16 @@ async function toIcon(data: Buffer) {
 
 export function optionalPaths(settings: StaticDeploySettings): string[] {
   const paths = []
-  if (settings.provide_sitemap) paths.push('/sitemap.xml')
-  if (settings.provide_robots) paths.push('/robots.txt')
-  if (settings.provide_favicon) paths.push('/favicon.ico')
+  if (settings.provideSitemap) paths.push('/sitemap.xml')
+  if (settings.provideRobots) paths.push('/robots.txt')
+  if (settings.provideFavicon) paths.push('/favicon.ico')
   return paths
 }
 
 export async function fallbackFile(
   path: string, settings: StaticDeploySettings, routes: string[], icons: Set<string>, outputDir: string,
 ) {
-  const origin = new URL(settings.public_origin).origin
+  const origin = new URL(settings.publicOrigin).origin
   if (path === '/sitemap.xml') {
     const urls = routes.sort().map(route =>
       `  <url><loc>${origin.replaceAll('&', '&amp;')}${encodePath(route)}</loc></url>`)
@@ -73,8 +73,8 @@ export async function fallbackFile(
     ].join('\n'))
   }
   if (path === '/robots.txt') {
-    let rules = settings.robots_rules.trim()
-    if (settings.provide_sitemap && !/^\s*sitemap\s*:/im.test(rules)) rules += `\n\nSitemap: ${origin}/sitemap.xml`
+    let rules = settings.robotsRules.trim()
+    if (settings.provideSitemap && !/^\s*sitemap\s*:/im.test(rules)) rules += `\n\nSitemap: ${origin}/sitemap.xml`
     return Buffer.from(rules.trim() + '\n')
   }
   for (const rel of icons) {

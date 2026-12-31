@@ -72,6 +72,32 @@ describe('CMS migrations', () => {
     }
   })
 
+  it('grants deployment only to Owner and Admin and preserves existing role grants', () => {
+    const db = new Database(':memory:')
+    try {
+      db.exec(`
+        create table roles (id text primary key, capabilities_json text not null, updated_at text);
+        insert into roles (id, capabilities_json) values
+          ('owner', '["roles.manage"]'),
+          ('admin', '["plugins.configure","deploy.manage"]'),
+          ('custom', '["plugins.configure"]');
+      `)
+      const migration = sqliteMigrations.find(candidate => candidate.id === '058_static_deploy_capability')
+      if (!migration) throw new Error('Missing deployment capability migration')
+      db.exec(migration.sql)
+      const grants = db.query<{ id: string; capabilities_json: string }, []>(
+        'select id, capabilities_json from roles order by id',
+      ).all()
+      expect(grants).toEqual([
+        { id: 'admin', capabilities_json: '["plugins.configure","deploy.manage"]' },
+        { id: 'custom', capabilities_json: '["plugins.configure"]' },
+        { id: 'owner', capabilities_json: '["roles.manage","deploy.manage"]' },
+      ])
+    } finally {
+      db.close()
+    }
+  })
+
   it('removes legacy roles.manage grants only from non-Owner roles', () => {
     const db = new Database(':memory:')
     try {

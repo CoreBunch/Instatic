@@ -9,7 +9,7 @@ Admin requests resolve the session cookie and check the required capability. Ope
 ## TL;DR
 
 - **Sessions** are token-cookie based. Cookie name: `SESSION_COOKIE_NAME` (`instatic_admin_session`). Tokens are hashed before storage; the cookie carries the raw token.
-- **Capabilities** are the access model. 43 `CoreCapability` strings defined in `src/core/capabilities.ts` (`@core/capabilities`). Roles are sets of capabilities. Handlers gate on capability, not role.
+- **Capabilities** are the access model. 44 `CoreCapability` strings defined in `src/core/capabilities.ts` (`@core/capabilities`). Roles are sets of capabilities. Handlers gate on capability, not role.
 - **`requireCapability(req, db, 'site.read')`** is the canonical handler entrypoint. Returns the `AuthUser` or a 401/403 `Response`.
 - **MFA (TOTP)** is per-user opt-in. TOTP seeds are encrypted at rest with `INSTATIC_SECRET_KEY`; recovery codes are one-way hashes. Sessions for MFA-enrolled users are `pending_mfa` until verified, then become `active`. Failed MFA codes go through `mfaRateLimit` AND increment the per-account lockout counter — the same counter the password step uses. A locked account is rejected at the MFA step before any code is checked.
 - **Step-up auth** gates sensitive actions (delete user, revoke another device, sign out all) unless the user disables it in Account → Overview → Confirm sensitive actions. The default window is 15 minutes; users can configure 5, 15, 30, or 60 minutes.
@@ -122,13 +122,14 @@ Users can list active sessions and revoke them individually. `revokeOtherSession
 
 ## Capabilities
 
-38 core capabilities. The canonical list is in `src/core/capabilities.ts` (`@core/capabilities`) as an `as const` array; `CoreCapability` is derived from it via `typeof CORE_CAPABILITIES[number]`:
+The canonical list is in `src/core/capabilities.ts` (`@core/capabilities`) as an `as const` array. `CoreCapability` is derived from it via `typeof CORE_CAPABILITIES[number]`.
 
 ```ts
 // src/core/capabilities.ts — source of truth
 export const CORE_CAPABILITIES = [
   'dashboard.read', 'site.read',
   'site.structure.edit', 'site.content.edit', 'site.style.edit',
+  'site.branches.create', 'site.branches.manage',
   'pages.edit', 'pages.publish',
   'content.create', 'content.edit.own', 'content.edit.any',
   'content.publish.own', 'content.publish.any', 'content.manage',
@@ -136,6 +137,7 @@ export const CORE_CAPABILITIES = [
   'runtime.dependencies', 'storage.elect', 'storage.migrate',
   'plugins.read', 'plugins.configure', 'plugins.install', 'plugins.lifecycle',
   'users.manage', 'roles.manage', 'audit.read',
+  'mail.manage', 'deploy.manage', 'members.read', 'members.manage',
   'data.custom.tables.read', 'data.custom.tables.manage',
   'data.system.tables.read', 'data.system.tables.manage',
   'data.rows.move', 'data.export', 'data.import',

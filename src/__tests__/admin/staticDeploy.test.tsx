@@ -8,11 +8,11 @@ import type { StaticDeployConfig } from '@core/staticDeploy'
 const config: StaticDeployConfig = {
   revision: 'original', previewUrl: null,
   settings: {
-    public_origin: 'https://example.com', automatic: false, poll_seconds: 3, settle_seconds: 6,
-    provide_robots: true, robots_rules: 'User-agent: *', provide_sitemap: true, provide_favicon: true,
-    remote_enabled: true, delete_managed: true, protocol: 'ftps', host: 'ftp.example.com',
-    port: 0, remote_root: '/html', username: 'operator', password: '***', passive: true,
-    allow_insecure_ftp: false, known_hosts: '', ssh_key: '',
+    publicOrigin: 'https://example.com', automatic: false, pollSeconds: 3, settleSeconds: 6,
+    provideRobots: true, robotsRules: 'User-agent: *', provideSitemap: true, provideFavicon: true,
+    remoteEnabled: true, deleteManaged: true, protocol: 'ftps', host: 'ftp.example.com',
+    port: 0, remoteRoot: '/html', username: 'operator', password: '***', passive: true,
+    allowInsecureFtp: false, knownHosts: '', sshKey: '',
   },
 }
 
@@ -22,7 +22,7 @@ afterEach(() => {
   globalThis.fetch = fetchBefore
 })
 
-async function setup() {
+async function setup(initial = config, requireStepUp = false) {
   const calls: Array<{ path: string; method: string; body: unknown }> = []
   const status = { state: 'idle', time: 0, message: 'No exports yet', warnings: [], files: 0, optional: {} }
   globalThis.fetch = async (input, init) => {
@@ -31,10 +31,12 @@ async function setup() {
     const method = init?.method ?? 'GET'
     if (method !== 'GET') calls.push({ path, method, body: JSON.parse(String(init?.body)) })
     if (path.endsWith('/settings')) return Response.json({ ...config, revision: 'updated' })
-    if (path.endsWith('/test')) return Response.json({ ok: true })
+    if (path.endsWith('/test')) return requireStepUp
+      ? Response.json({ error: 'step_up_required' }, { status: 403 })
+      : Response.json({ ok: true })
     return Response.json(status)
   }
-  render(<StepUpProvider><ConfirmDeleteProvider><StaticDeployForm initial={config} /></ConfirmDeleteProvider></StepUpProvider>)
+  render(<StepUpProvider><ConfirmDeleteProvider><StaticDeployForm initial={initial} /></ConfirmDeleteProvider></StepUpProvider>)
   await screen.findByText('No exports yet')
   return calls
 }
@@ -55,10 +57,38 @@ describe('Static Deploy', () => {
     fireEvent.click(save)
     await waitFor(() => expect(field.value).toBe(''))
     expect(calls[1]).toMatchObject({ method: 'PUT', body: { confirmUpload: false } })
-    fireEvent.click(screen.getByRole('button', { name: 'Clear on save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear password on save' }))
     fireEvent.click(save)
     await waitFor(() => expect(calls[2]).toMatchObject({
       body: { settings: { password: '' }, revision: 'updated' },
+    }))
+  })
+
+  it('can cancel a step-up challenge when testing the unsaved draft', async () => {
+    const calls = await setup(config, true)
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+    const dialog = await screen.findByTestId('step-up-dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByTestId('step-up-dialog')).toBeNull())
+    expect(calls.map(call => call.path)).toEqual(['/admin/api/cms/static-deploy/test'])
+  })
+
+  it('preserves passwords beginning with the reserved mask and hides private keys on blur', async () => {
+    const calls = await setup({ ...config, settings: { ...config.settings, protocol: 'sftp' } })
+    const password = screen.getByLabelText<HTMLInputElement>('Password or key passphrase')
+    const key = screen.getByLabelText<HTMLTextAreaElement>('SSH private key')
+    const test = screen.getByRole<HTMLButtonElement>('button', { name: 'Test connection' })
+    fireEvent.change(password, { target: { value: '***' } })
+    expect(test.disabled).toBe(true)
+    expect(password.value).toBe('***')
+    fireEvent.change(password, { target: { value: '***passphrase' } })
+    fireEvent.change(key, { target: { value: 'test key' } })
+    fireEvent.blur(key)
+    expect(key.value).toBe('')
+    expect(screen.getByText('New key entered. Paste again to replace.')).toBeDefined()
+    fireEvent.click(test)
+    await waitFor(() => expect(calls[0]).toMatchObject({
+      body: { settings: { password: '***passphrase', sshKey: 'test key' } },
     }))
   })
 

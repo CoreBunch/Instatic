@@ -1,11 +1,12 @@
-import { encodePath, ExportError } from './paths'
+import { ExportError } from './paths'
 
 export const MAX_FILE = 100 * 1024 * 1024
 
 /** Run the same anonymous GET that a visitor would make, with no redirects or session. */
 export function publicSource(origin: string, request: (req: Request) => Promise<Response>) {
-  return async (path: string, search = '') => {
-    const url = new URL(origin + encodePath(path) + search)
+  return async (target: string) => {
+    const url = new URL(origin + target)
+    const path = url.pathname
     if (url.origin !== origin || path.startsWith('//')) throw new ExportError('Invalid source path')
     const response = await request(new Request(url.href, {
       credentials: 'omit',
@@ -20,6 +21,9 @@ export function publicSource(origin: string, request: (req: Request) => Promise<
       }
       if (/private|no-store/i.test(response.headers.get('cache-control') ?? '')) {
         throw new ExportError(`Non-public cache policy for ${path}`)
+      }
+      if (response.headers.has('set-cookie') || /\b(cookie|authorization)\b/i.test(response.headers.get('vary') ?? '')) {
+        throw new ExportError(`Session-dependent response for ${path}`)
       }
       const chunks: Uint8Array[] = []
       let size = 0

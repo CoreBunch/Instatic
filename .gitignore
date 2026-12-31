@@ -92,5 +92,4 @@ docs/superpowers/
 .windsurf/
 
 # Private deployment state and generated static site
-/static-deploy/
-/data/static-deploy/
+**/static-deploy/

@@ -160,7 +160,7 @@ export function getNavigationCommands(): Command[] {
       iconName: 'cloud-upload-solid',
       keywords: ['export', 'static', 'deploy', 'upload', 'hosting', 'ftp', 'sftp'],
       workspaces: ['any'],
-      capability: 'plugins.configure',
+      capability: 'deploy.manage',
       run: (ctx) => {
         ctx.navigate('/admin/static-deploy')
         ctx.closeSpotlight()

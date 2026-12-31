@@ -3,10 +3,12 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTestDb } from '../../src/__tests__/helpers/createTestDb'
+import { setCookieHeader } from '../http'
 import { resetForTests as resetRenderCache } from '../publish/renderCache'
 import { prepareInactiveSlot, swapSlot, updateArtefactInPlace, writeArtefact, writeStaticAsset } from '../publish/staticArtefact'
 import { handleServerRequest } from '../router'
 import { ExportError, exportSite, publishedSnapshot } from './export'
+import { safeRelativePath } from './paths'
 import { defaultSettings } from './settings'
 
 const source = 'http://localhost:3001'
@@ -48,6 +50,7 @@ describe('static export', () => {
     await writeArtefact(slotDir, '/blog/post', '<a href="/">Home</a>')
     await writeArtefact(slotDir, '/404', 'Not found')
     await writeArtefact(slotDir, '/hidden', '<meta name="robots" content="follow, NOINDEX">')
+    await writeStaticAsset(slotDir, '/llms.txt', Buffer.from('Public guide'))
     await writeStaticAsset(slotDir, css, Buffer.from('@import "reset-abcdef123456.css";'))
     await writeStaticAsset(slotDir, '/_instatic/css/reset-abcdef123456.css', Buffer.from('body{background:url(/uploads/bg.png)}'))
     await writeStaticAsset(slotDir, '/_instatic/assets/main.js', Buffer.from('import "./chunk.js";'))
@@ -71,9 +74,10 @@ describe('static export', () => {
         'uploads/a.png', 'uploads/b.png', 'uploads/bg.png', 'uploads/logo.png',
         css.slice(1), '_instatic/css/reset-abcdef123456.css',
         '_instatic/assets/main.js', '_instatic/assets/chunk.js', '_instatic/assets/lib.js',
-        'robots.txt', 'sitemap.xml', 'favicon.ico',
+        'robots.txt', 'sitemap.xml', 'favicon.ico', 'llms.txt',
       ].sort())
       expect(result.files['index.html']).toBe(Bun.SHA256.hash(html, 'hex'))
+      expect(await readFile(join(output, 'llms.txt'), 'utf8')).toBe('Public guide')
       expect(await readFile(join(output, '.htaccess'), 'utf8')).toContain('ErrorDocument 404 /404.html')
       expect(await readFile(join(output, 'robots.txt'), 'utf8')).toContain('Sitemap: https://www.example.org/sitemap.xml')
       const xml = await readFile(join(output, 'sitemap.xml'), 'utf8')
@@ -84,6 +88,40 @@ describe('static export', () => {
     } finally {
       await cleanup()
       resetRenderCache()
+    }
+  })
+
+  it('resolves scoped runtime package entries and only the statically referenced subpaths', async () => {
+    const pkg = '/_instatic/runtime/cache/0123456789abcdef01234567/@vendor/example/'
+    const imports = { '@vendor/example': pkg + 'index.js', '@vendor/example/': pkg }
+    const html = `<script type="importmap">${JSON.stringify({ imports })}</script>
+      <script type="module">import "@vendor/example/widgets/button.js"</script>`
+    await writeArtefact(slotDir, '/', html)
+    const result = await exportSite(uploads, output, source, settings, async req => {
+      const { pathname } = new URL(req.url)
+      if (pathname === '/') return response(html)
+      if (pathname === pkg + 'widgets/button.js') return response('import "../shared.js"', 'text/javascript')
+      if (pathname === pkg + 'index.js' || pathname === pkg + 'shared.js') return response('export {}', 'text/javascript')
+      return new Response(null, { status: 404 })
+    })
+    expect(Object.keys(result.files).filter(name => name.startsWith('_instatic/')).sort())
+      .toEqual(['index.js', 'shared.js', 'widgets/button.js'].map(name => pkg.slice(1) + name))
+  })
+
+  it('does not stage private assets or a stale public asset for a different generation', async () => {
+    const path = '/_instatic/assets/script.js'
+    const html = `<script src="${path}"></script>`
+    await writeArtefact(slotDir, '/', html)
+    await writeStaticAsset(slotDir, path, Buffer.from('export {}'))
+    for (const asset of [
+      new Response('export {}', { headers: { 'cache-control': 'private', 'content-type': 'text/javascript' } }),
+      response('export const stale = true', 'text/javascript'),
+    ]) {
+      const dir = join(output, crypto.randomUUID())
+      await expect(exportSite(uploads, dir, source, settings, async req =>
+        new URL(req.url).pathname === '/' ? response(html) : asset,
+      )).rejects.toThrow(ExportError)
+      expect(await Bun.file(join(dir, path)).exists()).toBeFalse()
     }
   })
 
@@ -106,6 +144,8 @@ describe('static export', () => {
       new Response(null, { status: 403 }),
       new Response(null, { status: 302, headers: { location: '/login' } }),
       new Response('Home', { headers: { 'content-type': 'text/html', 'cache-control': 'private, no-store' } }),
+      new Response('Home', { headers: { 'content-type': 'text/html', vary: 'Cookie' } }),
+      setCookieHeader(response('Home'), 'preview=on'),
       response('Login'),
     ]) {
       await expect(exportSite(uploads, output, source, settings, async () => res)).rejects.toThrow(ExportError)
@@ -154,5 +194,23 @@ describe('static export', () => {
   it.skipIf(process.platform === 'win32')('does not follow symbolic links inside the published slot', async () => {
     await symlink(root, join(slotDir, 'link'))
     await expect(publishedSnapshot(uploads)).rejects.toThrow('symbolic link')
+  })
+
+  it.skipIf(process.platform === 'win32')('rejects references through symlinked uploads before dispatch', async () => {
+    const html = '<img src="/uploads/images/private.png">'
+    await writeArtefact(slotDir, '/', html)
+    await symlink(root, join(uploads, 'images'))
+    const requests: string[] = []
+    await expect(exportSite(uploads, output, source, settings, async req => {
+      requests.push(new URL(req.url).pathname)
+      return response(html)
+    })).rejects.toThrow('Symbolic link')
+    expect(requests).toEqual(['/'])
+  })
+
+  it('refuses unsafe names shared by staging, preview and remote manifests', () => {
+    for (const path of ['*.js', 'img[12].png', 'a?.html', 'CON.txt', 'x/null/../private', 'x.php.jpg', 'a\\b']) {
+      expect(() => safeRelativePath(path)).toThrow(ExportError)
+    }
   })
 })
