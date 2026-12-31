@@ -30,6 +30,7 @@ export function serverArtifactPlugins(root: string): BunPlugin[] {
     inlineJsdomDefaultStylesheet(),
     disableJsdomSyncXhrWorker(),
     relocateEsbuildEntry(),
+    relocateSsh2Module(),
   ]
 }
 
@@ -161,6 +162,24 @@ function relocateEsbuildEntry(): BunPlugin {
         const contents = source
           .replace(/\b__filename\b/g, () => '"/$bunfs/root/node_modules/esbuild/lib/main.js"')
           .replace(/\b__dirname\b/g, () => '"/$bunfs/root/node_modules/esbuild/lib"')
+        return { contents, loader: 'js' }
+      })
+    },
+  }
+}
+
+/** The SSH client embeds its WASM payload but the generated loader still
+ * captures its source filename. Keep the build host's path out of releases. */
+function relocateSsh2Module(): BunPlugin {
+  return {
+    name: 'relocate-ssh2-module',
+    setup(build) {
+      build.onLoad({ filter: /[\\/]ssh2[\\/]lib[\\/]protocol[\\/]crypto[\\/]poly1305\.js$/ }, (args) => {
+        const source = readFileSync(args.path, 'utf-8')
+        if (!source.includes('__filename')) {
+          throw new Error(`${args.path} no longer captures its filename; update relocateSsh2Module`)
+        }
+        const contents = source.replace(/\b__filename\b/g, () => '"/$bunfs/root/node_modules/ssh2/lib/protocol/crypto/poly1305.js"')
         return { contents, loader: 'js' }
       })
     },

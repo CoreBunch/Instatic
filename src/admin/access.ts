@@ -311,6 +311,8 @@ export function canAccessWorkspace(user: CmsCurrentUser | null, workspace: Admin
       return canAccessAiWorkspace(user)
     case 'email':
       return hasCapability(user, 'mail.manage')
+    case 'staticDeploy':
+      return canConfigurePlugins(user)
     case 'account':
       // Self-targeted page — every authenticated user can manage their own
       // profile + devices. Anonymous visitors fall through to false.
@@ -346,6 +348,8 @@ export function workspacePath(workspace: AdminWorkspace): string {
       return '/admin/ai'
     case 'email':
       return '/admin/email'
+    case 'staticDeploy':
+      return '/admin/static-deploy'
     case 'branchReview':
       return '/admin/site'
     case 'pluginPage':

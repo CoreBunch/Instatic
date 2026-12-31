@@ -15,6 +15,10 @@ The Data workspace's **Export site** ZIP is a portable content backup: it includ
 | Railway SQLite | Back up the app volume mounted at `/app/storage` | Same app volume, under `/app/storage/uploads` |
 | Railway Postgres | Back up the Postgres service volume/database | Back up the app volume mounted at `/app/storage` |
 
+## Static Deploy state
+
+If you use [Static Deploy](../features/static-deploy.md), stop the app and back up its private `static-deploy/` directory separately, including the managed file manifests and encrypted settings. Both Compose variants store this in `/app/data/static-deploy`. Keep the matching `INSTATIC_SECRET_KEY` in a separate secret store. A restored instance with automatic uploads enabled can write to the configured destination on startup. Keep those settings off staging copies.
+
 ## Postgres mode — backup
 
 Create a local backup directory:

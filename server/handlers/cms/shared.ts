@@ -14,6 +14,7 @@
  * surface along with it.
  */
 import { Type } from '@core/utils/typeboxHelpers'
+import type { StaticDeployService } from '../../staticDeploy/service'
 import type { DbClient } from '../../db/client'
 import type { CollabRelay } from '../../collab/relay'
 import type { BranchScope } from '../../branches/scope'
@@ -43,6 +44,7 @@ export interface CmsHandlerOptions {
    * after the rows are gone. Absent in handler tests that run without one.
    */
   collabRelay?: CollabRelay
+  staticDeploy?: StaticDeployService
 }
 
 export function requestAuditContext(req: Request): { ipAddress: string | null; userAgent: string | null } {

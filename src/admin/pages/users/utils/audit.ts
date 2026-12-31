@@ -157,6 +157,10 @@ export function auditTitle(
       return `${pluginId} was deleted`
     case 'plugin.pack.install':
       return `${pluginId} pack was installed`
+    case 'staticDeploy.settings':
+      return 'Static Deploy settings were updated'
+    case 'staticDeploy.run':
+      return 'A static export was queued'
     case 'plugin.settings.update':
       return `${pluginId} settings were updated`
     case 'mail.connector.create':

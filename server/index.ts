@@ -5,6 +5,7 @@ import { settleUnreadUpload } from './unreadUpload'
 import { createDbClient } from './db'
 import { runMigrations } from './db/runMigrations'
 import { syncSystemRoles } from './repositories/roles'
+import { startStaticDeploy } from './staticDeploy/boot'
 import { readServerConfig } from './config'
 import { configureNpmRegistryUrl } from './registry/config'
 import { DEV_ORIGIN_ALLOWLIST, configurePublicOrigins, configureTrustedProxyCidrs, stampPrivateSite, stampSocketIp, stampUnixSocketIp } from './auth/security'
@@ -133,6 +134,9 @@ startConversationPurgeTick(db)
 // the multiplexed y-protocols wire (see server/collab/socket.ts).
 const collabRelay = createCollabRelay(db)
 const collabSocket = createCollabSocketLayer(collabRelay, db)
+const staticDeploy = await startStaticDeploy(config, req => handleServerRequest(req, {
+  db, uploadsDir: config.uploadsDir, staticDir: config.staticDir,
+}))
 
 /**
  * Build the CORS response headers for an incoming request.
@@ -220,6 +224,7 @@ async function respond(req: Request, server: Bun.Server<unknown>, privateSite: b
       uploadsDir: config.uploadsDir,
       databaseUrl: config.databaseUrl,
       collabRelay,
+      staticDeploy,
       manager: privateSite ? undefined : {
         config: config.manager,
         knownMigrationIds: migrations.map((migration) => migration.id),
@@ -308,6 +313,7 @@ async function shutdown(signal: string, exitCode = 0): Promise<void> {
   await flushBackgroundMail()
   await stopCampaigns()
   await stopMailQueue()
+  await staticDeploy?.stop()
   privateSite?.stop()
   server.stop()
   process.exit(exitCode)

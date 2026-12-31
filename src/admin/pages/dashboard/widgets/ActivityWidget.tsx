@@ -83,6 +83,10 @@ function actionVerb(action: string): string {
       return 'removed plugin'
     case 'plugin.pack.install':
       return 'installed plugin pack'
+    case 'staticDeploy.settings':
+      return 'updated Static Deploy settings'
+    case 'staticDeploy.run':
+      return 'queued a static export'
     case 'plugin.settings.update':
       return 'updated settings for'
     case 'mail.connector.create':

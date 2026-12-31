@@ -2,10 +2,10 @@
  * Preview commands — §4.2 (canvas mode / preview) of the master plan.
  *
  * Toggle preview overlay, switch between the Select and Hand tools, control zoom.
- * All gated to workspace: ['site'] and capability `site.read` — these are
- * pure viewing affordances against the canvas.
+ * The canvas needs site.read. The static export uses the deployment gate.
  */
 
+import { openStaticPreview } from '@admin/pages/staticDeploy/preview'
 import type { Command } from '../types'
 
 const PREVIEW_CAPABILITY = 'site.read'
@@ -35,6 +35,21 @@ export function getPreviewCommands(): Command[] {
         } catch (err) {
           console.error('[spotlight] togglePreview failed:', err)
         }
+      },
+    },
+
+    {
+      id: 'preview.staticDeploy',
+      title: 'Open local static preview',
+      subtitle: 'View the last exported site on the server computer',
+      group: 'preview',
+      iconName: 'external-link-solid',
+      keywords: ['preview', 'static', 'deploy', 'export'],
+      workspaces: ['site', 'staticDeploy'],
+      capability: 'plugins.configure',
+      run: (ctx) => {
+        ctx.closeSpotlight()
+        openStaticPreview()
       },
     },
 

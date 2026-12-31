@@ -3,10 +3,14 @@ import { useEditorStore } from '@site/store/store'
 import type { LeftSidebarPanelId } from '@site/store/slices/leftDock'
 import type { IconComponent } from 'pixel-art-icons/types'
 import { AiSettingsSolidIcon } from 'pixel-art-icons/icons/ai-settings-solid'
+import { ExternalLinkSolidIcon } from 'pixel-art-icons/icons/external-link-solid'
 import { DatabaseSolidIcon } from 'pixel-art-icons/icons/database-solid'
 import { BoxStackSolidIcon } from 'pixel-art-icons/icons/box-stack-solid'
 import { PaintBucketSolidIcon } from 'pixel-art-icons/icons/paint-bucket-solid'
 import { ColorsSwatchSolidIcon } from 'pixel-art-icons/icons/colors-swatch-solid'
+import { canAccessWorkspace } from '@admin/access'
+import { useCurrentAdminUser } from '@admin/sessionContext'
+import { openStaticPreview } from '@admin/pages/staticDeploy/preview'
 import { Button } from '@ui/components/Button'
 import { pushToast } from '@ui/components/Toast'
 import { getErrorMessage } from '@core/utils/errorMessage'
@@ -65,6 +69,14 @@ const PRIMARY_RAIL_ITEMS: PrimaryRailItem[] = [
   },
 ]
 
+const STATIC_PREVIEW = {
+  id: 'static-preview',
+  label: 'Open local static preview',
+  icon: ExternalLinkSolidIcon,
+  iconName: 'external-link-solid',
+  onToggle: openStaticPreview,
+}
+
 const EMAIL_RAIL_IDS = new Set<LeftSidebarPanelId>(['explorer', 'selectors'])
 
 const GLOBAL_RAIL_ITEMS: PrimaryRailItem[] = [
@@ -98,6 +110,7 @@ export function PanelRail({
   canUseAiChat = true,
   railOnly = false,
 }: PanelRailProps) {
+  const user = useCurrentAdminUser()
   const explorerOpen = useEditorStore((s) => s.explorerPanelOpen)
   const selectorsOpen = useEditorStore((s) => s.selectorsPanelOpen)
   const frameworkOpen = useEditorStore((s) => s.frameworkPanelOpen)
@@ -146,7 +159,9 @@ export function PanelRail({
     : PRIMARY_RAIL_ITEMS.filter((item) => READ_ONLY_RAIL_IDS.has(item.id))
   const visibleGlobalItems = canUseAiChat ? GLOBAL_RAIL_ITEMS : []
 
-  function railIdentity(item: PrimaryRailItem) {
+  const showPreview = editable && workspace === 'site' && canAccessWorkspace(user, 'staticDeploy')
+
+  function railIdentity(item: Pick<RailItem, 'id' | 'label'>) {
     return `${workspace}:${item.id}:${item.label}`
   }
 
@@ -181,7 +196,7 @@ export function PanelRail({
   // collision shift) — consolidating Layers/Site/Media into one rail button
   // shouldn't change its established color.
   const primaryAccents = assignRailAccents(
-    visiblePrimaryItems,
+    showPreview ? [...visiblePrimaryItems, STATIC_PREVIEW] : visiblePrimaryItems,
     railIdentity,
     (item) => (item.id === 'explorer' ? 'gold' : null),
   )
@@ -192,6 +207,9 @@ export function PanelRail({
   const primaryItems: RailItem[] = visiblePrimaryItems.map((item, index) => (
     toRailItem(item, primaryAccents[index] ?? 'mint')
   ))
+  if (showPreview) {
+    primaryItems.push({ ...STATIC_PREVIEW, accent: primaryAccents[primaryItems.length] ?? 'mint' })
+  }
   const globalItems: RailItem[] = visibleGlobalItems.map((item, index) => (
     toRailItem(item, globalAccents[index] ?? 'mint')
   ))

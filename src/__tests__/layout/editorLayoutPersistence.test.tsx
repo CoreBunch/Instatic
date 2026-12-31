@@ -464,12 +464,14 @@ describe('AdminCanvasLayout — permanent panel rail', () => {
       'panel-rail-framework',
       'panel-rail-selectors',
       'panel-rail-dependencies',
+      'panel-rail-static-preview',
     ])
     expect(primaryButtons.map((button) => button.getAttribute('data-icon'))).toEqual([
       'database-solid',
       'colors-swatch',
       'paint-bucket',
       'box-stack',
+      'external-link-solid',
     ])
     const primaryAccents = primaryButtons.map((button) => button.getAttribute('data-accent'))
     expect(primaryAccents.every(Boolean)).toBe(true)

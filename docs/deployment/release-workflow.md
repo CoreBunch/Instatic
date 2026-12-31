@@ -196,11 +196,14 @@ build loads its data through `createRequire(import.meta.url)` (which resolves
 against `/$bunfs`). `scripts/lib/serverArtifactPlugins.ts` inlines the
 stylesheet, drops the worker (the server never issues synchronous XHR), and
 routes `css-tree` to its CJS build, whose requires the bundler embeds.
-`scripts/lib/serverArtifactPlugins.test.ts` compiles the production sanitizer,
-checks the binary for the build machine's `node_modules` path, and boots it
-with `node_modules` reads denied, so a regression fails `bun test` rather than
-a release. esbuild, which the publisher runs at publish time, spawns a Go
-binary it locates relative to `__dirname`; the artifact embeds the target's
+It also replaces the source filename captured by the SFTP client's embedded
+WASM loader (`ssh2/lib/protocol/crypto/poly1305.js`) with a `/$bunfs` path.
+`scripts/lib/serverArtifactPlugins.test.ts` compiles the production sanitizer
+and static deployment transports, checks each binary for the build machine's
+`node_modules` path, and boots it with `node_modules` reads denied.
+
+esbuild, which the publisher runs at publish time, spawns a Go binary it
+locates relative to `__dirname`. The artifact embeds the target's
 binary, extracts it at boot to a per-version temp directory
 (`scripts/lib/serverArtifactRuntime.ts`), and points `ESBUILD_BINARY_PATH` at
 it. The compile itself fails if the finished binary still contains the build

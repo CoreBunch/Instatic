@@ -18,6 +18,9 @@ const archivePath = join(OUT_DIR, `${bundleName}-release-bundle.tar.gz`)
 const bundleFiles = [
   'compose.prod.yml',
   'compose.sqlite.yml',
+  'compose.static-preview.yml',
+  'docs/features/static-deploy.md',
+  'server/staticDeploy/LICENSE',
   'compose.tls.yml',
   '.env.production.example',
   'docs/deployment/README.md',
