@@ -4,6 +4,7 @@ import { isAbortError } from '@core/http'
 import { buildCmsRuntimePreview } from '@core/persistence'
 import type { TemplateRenderDataContext } from '@core/templates/dynamicBindings'
 import { useAsyncResource } from '@admin/lib/useAsyncResource'
+import { prepareSandboxedPreviewHtml } from './prepareSandboxedPreviewHtml'
 
 /**
  * How long the draft must stay unchanged before the preview rebuilds. Every
@@ -31,6 +32,15 @@ interface RuntimePreviewDocumentState {
   refresh: () => void
 }
 
+interface UseRuntimePreviewDocumentOptions {
+  /**
+   * When true, prepares the rendered HTML for a fully sandboxed
+   * (`sandbox=""`) iframe by inlining authenticated same-origin assets as
+   * `data:` URIs and redirecting non-fragment links to an in-document notice.
+   */
+  sandboxed?: boolean
+}
+
 /**
  * Build a server-resolved preview document for an in-memory draft page.
  *
@@ -42,7 +52,9 @@ export function useRuntimePreviewDocument(
   site: SiteDocument,
   page: Page,
   templatePreviewContext: TemplateRenderDataContext | undefined,
+  options?: UseRuntimePreviewDocumentOptions,
 ): RuntimePreviewDocumentState {
+  const sandboxed = options?.sandboxed ?? false
   const contextKey = JSON.stringify(templatePreviewContext ?? null)
   const settledSite = useSettledSite(site)
   const { data, loading, error, refresh } = useAsyncResource<LoadedPreviewDocument>(
@@ -56,10 +68,13 @@ export function useRuntimePreviewDocument(
           },
           { signal },
         )
+        const html = sandboxed
+          ? await prepareSandboxedPreviewHtml(preview.html, { signal })
+          : preview.html
         return {
           pageId: page.id,
           contextKey,
-          html: preview.html,
+          html,
         }
       } catch (err) {
         if (!signal.aborted && !isAbortError(err)) {
@@ -68,7 +83,7 @@ export function useRuntimePreviewDocument(
         throw err
       }
     },
-    [settledSite, page.id, contextKey],
+    [settledSite, page.id, contextKey, sandboxed],
     { fallbackError: 'Preview build failed' },
   )
 
