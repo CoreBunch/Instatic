@@ -23,7 +23,7 @@ fail() {
   exit 1
 }
 trap 'fail "line $LINENO"' ERR
-visitors() { rm -f "$work/stop"; "$bun" "$here/traffic.ts" $site "$work/stop" > "$work/traffic" & traffic=$!; sleep 2; }
+visitors() { rm -f "$work/stop"; "$bun" "$here/traffic.ts" $site "$work/stop" "${1:-0}" > "$work/traffic" & traffic=$!; sleep 2; }
 settle() { sleep 1; touch "$work/stop"; wait $traffic || { cat "$work/traffic"; fail "visitors noticed: $1"; }; echo "$1: $(cat "$work/traffic")"; }
 version() { instatic health shop | grep -q "\"version\":\"$1\"" || fail "expected version $1"; }
 database() { setpriv --reuid=inst-shop --regid=inst-shop --clear-groups sqlite3 $data/site.db "$1"; }
@@ -73,7 +73,8 @@ cmp /etc/instatic/Caddyfile "$here/../fixtures/v1.1.0/Caddyfile.one"
 cmp /etc/systemd/system/instatic-shop.service.d/instatic-proxy.conf "$here/../fixtures/v1.1.0/instatic-proxy.conf"
 
 say 'Upgrade the tool with the 1.1.0 tool itself, which needs a second run'
-visitors
+# Loads another web server configuration, which can reset a connection.
+visitors 3
 instatic upgrade-cli 1.1.90 "$releases/1.1.90"
 if instatic restart shop 2> "$work/error"; then fail 'expected a half upgraded host'; fi
 grep -q 'once more' "$work/error"
@@ -150,7 +151,7 @@ kept third
 settled
 
 say 'Move the web server to a replaced file'
-visitors
+visitors 3
 NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --reinstall caddy > /dev/null
 systemctl start instatic.renewal
 journalctl --no-pager -u instatic.renewal | grep -q 'web server' || fail 'nothing renewed'

@@ -1,7 +1,9 @@
 // Visit a site the way new visitors arrive, until the file named STOP exists.
 // Every answer must come from the site itself: a 5xx or no answer is a failure.
+// RESETS connections may be reset before an answer. Caddy does that now and then
+// to one it has just been handed while it loads another configuration.
 export {}
-const [host, stop] = Bun.argv.slice(2)
+const [host, stop, resets = '0'] = Bun.argv.slice(2)
 if (!host || !stop) throw new Error('Expected a hostname and a file to wait for')
 let visits = 0
 let longest = 0
@@ -30,5 +32,6 @@ await Promise.all(
     }
   }),
 )
-console.log(JSON.stringify({ visits, failed: failures.length, longest, failures: failures.slice(0, 10) }))
-process.exit(failures.length || visits < 50 ? 1 : 0)
+const reset = failures.filter((failure) => failure.includes(' 000 ') && failure.includes('reset by peer')).length
+console.log(JSON.stringify({ visits, failed: failures.length, reset, longest, failures: failures.slice(0, 10) }))
+process.exit(failures.length > reset || reset > Number(resets) || visits < 50 ? 1 : 0)

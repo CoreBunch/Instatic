@@ -69,7 +69,7 @@ Keep free space for one more copy of the database and a verified copy of the sit
 
 A program keeps using the old version of a system library until it restarts. Ubuntu restarts every affected service by itself, all at once, which refuses visitors for a few seconds. `/etc/needrestart/conf.d/instatic.conf` tells it to leave the Instatic services alone.
 
-`instatic.renewal.timer` does it instead, every night between 04:30 and 05:00 in the server's time zone. It restarts only what still runs a replaced file. A second copy of the web server answers on the same ports while the main one restarts, and visitors of a site that restarts wait in the web server for a few seconds. Run `systemctl start instatic.renewal` to apply a fix right away, and read `journalctl -u instatic.renewal` for the outcome. The machine itself still needs a restart after a kernel update.
+`instatic.renewal.timer` does it instead, every night between 04:30 and 05:00 in the server's time zone. It restarts only what still runs a replaced file. A second copy of the web server answers on the same ports while the main one restarts, and visitors of a site that restarts wait in the web server for a few seconds. On a very busy server a rare connection can still be reset while the web server itself restarts or loads new settings. Site updates do not touch it. Run `systemctl start instatic.renewal` to apply a fix right away, and read `journalctl -u instatic.renewal` for the outcome. The machine itself still needs a restart after a kernel update.
 
 ### Addresses with and without `www`
 
