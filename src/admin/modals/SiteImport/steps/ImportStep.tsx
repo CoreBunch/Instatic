@@ -140,7 +140,7 @@ export function ImportStep({
             </span>
             <h3 className={styles.failedTitle}>Import didn’t finish</h3>
             <p className={styles.failedSub}>
-              {progress.errorMessage ?? 'Something went wrong while importing. No changes were applied.'}
+              {progress.errorMessage ?? 'Something went wrong while importing.'}
             </p>
           </div>
         ) : done ? (

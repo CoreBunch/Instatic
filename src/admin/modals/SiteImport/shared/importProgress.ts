@@ -66,7 +66,10 @@ export function makeInitialRunProgress(): RunProgress {
  * committed; media is the only incremental category, the rest flip pending →
  * done together once the atomic commit completes.
  */
-export function makeStaticRunProgress(plan: ImportPlan): RunProgress {
+export function makeStaticRunProgress(
+  plan: ImportPlan,
+  reuseUploaded?: Readonly<Record<string, string>>,
+): RunProgress {
   const progress = makeInitialRunProgress()
   progress.phase = 'uploading'
   progress.categories.pages = { done: 0, total: plan.pages.length }
@@ -76,6 +79,11 @@ export function makeStaticRunProgress(plan: ImportPlan): RunProgress {
   const reused = new Set(
     plan.conflicts.media.filter((c) => c.defaultResolution.action === 'skip').map((c) => c.sourcePath),
   )
+  if (reuseUploaded) {
+    for (const [sourcePath, url] of Object.entries(reuseUploaded)) {
+      if (url.length > 0) reused.add(sourcePath)
+    }
+  }
   const reusedCount = plan.assets.filter((asset) => reused.has(asset.sourcePath)).length
   progress.categories.media = { done: reusedCount, total: plan.assets.length }
   progress.categories.colors = { done: 0, total: plan.colors.length }

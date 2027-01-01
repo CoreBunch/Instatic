@@ -428,8 +428,8 @@ So an edit made in Instatic is never discarded by default, and a kept stylesheet
 
 | Phase | Guarantee |
 |---|---|
-| Asset uploads (Step A) | Network, not reversible. Per-asset failures are caught, recorded as `asset-upload-failed` warnings, and the import continues. Folder placement after a successful upload is best-effort: it can only add an `asset-folder-failed` warning, never fail the asset. Orphaned uploads are harmless — left in the media library for manual cleanup. |
-| Store mutation (Step C) | Single `adapter.commit` call. The admin adapter wraps it in one `mutateAllPagesAndSite` call — one patch-based undo entry. Cmd+Z reverts pages, style rules, stylesheet files, fonts, color tokens, and scripts together in one step. |
+| Asset uploads (Step A) | Network, not reversible. Per-asset failures are caught, recorded as `asset-upload-failed` warnings, and the import continues. Folder placement after a successful upload is best-effort: it can only add an `asset-folder-failed` warning, never fail the asset. If the later store commit fails, `ImportCommitFailedError` carries the `sourcePath → media URL` map; Retry passes that map as `reuseUploaded` so those files are not uploaded again. |
+| Store mutation (Step C) | Single `adapter.commit` call. The admin adapter wraps it in one `mutateAllPagesAndSite` call — one patch-based undo entry. Cmd+Z reverts pages, style rules, stylesheet files, fonts, color tokens, and scripts together in one step. If the commit succeeded and saving the draft then fails, Retry saves the draft again and does not commit a second time. |
 
 ---
 

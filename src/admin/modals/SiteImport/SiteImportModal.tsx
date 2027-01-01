@@ -35,6 +35,7 @@ import {
   ingestInput,
   buildImportPlan,
   commitImportPlan,
+  ImportCommitFailedError,
   detectPluginPackage,
   withPageSlugs,
   type FileMap,
@@ -165,6 +166,13 @@ export function SiteImportModal({ onCmsBundleImportComplete }: SiteImportModalPr
   const latestFileMapRef = useRef<FileMap | null>(null)
   // The file map of the plan on screen, for when a newer build fails.
   const shownFileMapRef = useRef<FileMap | null>(null)
+  // Uploads from a static run whose store commit failed. Retry reuses these
+  // URLs so the same files are not uploaded again.
+  const uploadedRef = useRef<Record<string, string>>({})
+  // True after the store commit landed and only the draft save is left.
+  const commitDoneRef = useRef(false)
+  const lastImportResultRef = useRef<ImportResult | null>(null)
+  const lastResolvedPlanRef = useRef<ImportPlan | null>(null)
 
   const siteName = useEditorStore((s) => s.site?.name) ?? 'this site'
   const currentUser = useCurrentAdminUser()
@@ -406,12 +414,22 @@ export function SiteImportModal({ onCmsBundleImportComplete }: SiteImportModalPr
 
   // ── Run ───────────────────────────────────────────────────────────────────
 
-  async function kickOffRun(planToRun: ImportPlan, resolutionMaps: ConflictResolutionMaps) {
+  async function kickOffRun(
+    planToRun: ImportPlan,
+    resolutionMaps: ConflictResolutionMaps,
+    reuseUploaded?: Record<string, string>,
+  ) {
     const resolvedPlan = buildResolvedPlan(planToRun, resolutionMaps)
+    lastResolvedPlanRef.current = resolvedPlan
+    if (!reuseUploaded) {
+      uploadedRef.current = {}
+      commitDoneRef.current = false
+      lastImportResultRef.current = null
+    }
 
     setLogOpen(false)
     setResult(null)
-    setRunProgress(makeStaticRunProgress(resolvedPlan))
+    setRunProgress(makeStaticRunProgress(resolvedPlan, reuseUploaded))
     setStep('run')
 
     const abortController = new AbortController()
@@ -447,41 +465,84 @@ export function SiteImportModal({ onCmsBundleImportComplete }: SiteImportModalPr
     try {
       const importResult = await commitImportPlan(resolvedPlan, adapter, {
         signal: abortController.signal,
+        ...(reuseUploaded ? { reuseUploaded } : {}),
       })
-      setRunProgress((prev) => ({
-        ...prev,
-        phase: 'applying',
-        currentItem: 'Saving imported draft…',
-      }))
-      await saveImportedDraftSite()
-      const doneProgress = makeStaticRunDoneProgress(resolvedPlan, importResult)
-      setRunProgress(doneProgress)
-      setResult(importResult)
-      // A run that lost uploads or references is not a clean success: say so,
-      // and open the log so the affected paths are on screen without a click.
-      const needsAttention = importNeedsAttention(doneProgress, importResult)
-      setLogOpen(needsAttention)
-      const media = doneProgress.categories.media
-      const mediaSummary = media.done < media.total
-        ? `${media.done} of ${media.total} assets uploaded`
-        : `${media.done} assets`
-      pushToast({
-        kind: needsAttention ? 'warning' : 'success',
-        title: needsAttention ? 'Site imported with warnings' : 'Site imported',
-        body: describeStaticImportResult(importResult, mediaSummary),
-        location: 'site-workspace',
-      })
+      commitDoneRef.current = true
+      lastImportResultRef.current = importResult
+      uploadedRef.current = Object.fromEntries(
+        importResult.assets.map((asset) => [asset.sourcePath, asset.mediaUrl]),
+      )
+      await finishImportedDraft(resolvedPlan, importResult)
     } catch (err) {
       // A cancelled run already closed the modal and toasted from
       // handleRunCancel — it is not a failure.
       if (isAbortError(err)) return
-      console.error('[SiteImportModal] commit failed:', err)
-      const msg = getErrorMessage(err, 'Unknown import error')
-      setRunProgress((prev) => ({ ...prev, phase: 'failed', currentItem: '', errorMessage: msg }))
-      pushToast({ kind: 'error', title: 'Import failed', body: msg })
+      if (err instanceof ImportCommitFailedError) {
+        uploadedRef.current = err.uploaded
+        commitDoneRef.current = false
+      }
+      reportStaticRunFailure(err, commitDoneRef.current)
     } finally {
       if (runAbortRef.current === abortController) runAbortRef.current = null
     }
+  }
+
+  async function finishImportedDraft(resolvedPlan: ImportPlan, importResult: ImportResult) {
+    setRunProgress((prev) => ({
+      ...prev,
+      phase: 'applying',
+      currentItem: 'Saving imported draft…',
+    }))
+    await saveImportedDraftSite()
+    const doneProgress = makeStaticRunDoneProgress(resolvedPlan, importResult)
+    setRunProgress(doneProgress)
+    setResult(importResult)
+    uploadedRef.current = {}
+    commitDoneRef.current = false
+    lastImportResultRef.current = null
+    // A run that lost uploads or references is not a clean success: say so,
+    // and open the log so the affected paths are on screen without a click.
+    const needsAttention = importNeedsAttention(doneProgress, importResult)
+    setLogOpen(needsAttention)
+    const media = doneProgress.categories.media
+    const mediaSummary = media.done < media.total
+      ? `${media.done} of ${media.total} assets uploaded`
+      : `${media.done} assets`
+    pushToast({
+      kind: needsAttention ? 'warning' : 'success',
+      title: needsAttention ? 'Site imported with warnings' : 'Site imported',
+      body: describeStaticImportResult(importResult, mediaSummary),
+      location: 'site-workspace',
+    })
+  }
+
+  function reportStaticRunFailure(err: unknown, draftSaveFailed: boolean) {
+    console.error('[SiteImportModal] commit failed:', err)
+    const base = getErrorMessage(err, 'Unknown import error')
+    const uploadedCount = Object.keys(uploadedRef.current).length
+    const msg = draftSaveFailed
+      ? `Pages were committed, but saving the draft failed: ${base}`
+      : uploadedCount > 0
+        ? `${base} ${uploadedCount} ${uploadedCount === 1 ? 'file' : 'files'} already uploaded ${uploadedCount === 1 ? 'stays' : 'stay'} in the Media Library. Retry reuses ${uploadedCount === 1 ? 'it' : 'them'}.`
+        : base
+    setRunProgress((prev) => ({ ...prev, phase: 'failed', currentItem: '', errorMessage: msg }))
+    pushToast({ kind: 'error', title: 'Import failed', body: msg })
+  }
+
+  function handleRunRetry() {
+    if (cmsBundleState) return
+    if (commitDoneRef.current && lastResolvedPlanRef.current && lastImportResultRef.current) {
+      void (async () => {
+        try {
+          await finishImportedDraft(lastResolvedPlanRef.current!, lastImportResultRef.current!)
+        } catch (err) {
+          reportStaticRunFailure(err, true)
+        }
+      })()
+      return
+    }
+    if (!plan) return
+    void kickOffRun(plan, resolutions, uploadedRef.current)
   }
 
   async function kickOffCmsRun(selectionToImport: BundleImportSelection) {
@@ -603,6 +664,7 @@ export function SiteImportModal({ onCmsBundleImportComplete }: SiteImportModalPr
           onConflictsImport={handleConflictsImport}
           classNameProblemCount={classNameProblems.size}
           onRunCancel={handleRunCancel}
+          onRunRetry={handleRunRetry}
           onToggleLog={() => setLogOpen((o) => !o)}
           onOpenSite={handleOpenSite}
         />

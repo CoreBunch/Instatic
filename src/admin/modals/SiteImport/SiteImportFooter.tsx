@@ -31,6 +31,7 @@ interface SiteImportFooterProps {
   /** Class rename targets on the Conflicts step that must be fixed before importing. */
   classNameProblemCount: number
   onRunCancel: () => void
+  onRunRetry: () => void
   onToggleLog: () => void
   onOpenSite: () => void
 }
@@ -53,6 +54,7 @@ export function SiteImportFooter({
   onConflictsImport,
   classNameProblemCount,
   onRunCancel,
+  onRunRetry,
   onToggleLog,
   onOpenSite,
 }: SiteImportFooterProps) {
@@ -171,6 +173,11 @@ export function SiteImportFooter({
           <Button variant="secondary" type="button" onClick={onClose}>
             Close
           </Button>
+          {!cmsBundleState && (
+            <Button variant="primary" type="button" onClick={onRunRetry}>
+              Retry
+            </Button>
+          )}
         </>
       )
     }
