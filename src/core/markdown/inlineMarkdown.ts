@@ -73,7 +73,9 @@ function piecesToMarkdown(pieces: InlineRun[]): string {
   while (index < pieces.length) {
     const piece = pieces[index]
     if (piece.marks.length === 0) {
-      out += escapeMarkdownText(piece.text)
+      const text = escapeMarkdownText(piece.text)
+      // A `!` right before a link would make it an image.
+      out += text.endsWith('!') && pieces[index + 1]?.marks.some((mark) => mark.type === 'link') ? `${text.slice(0, -1)}\\!` : text
       index++
       continue
     }

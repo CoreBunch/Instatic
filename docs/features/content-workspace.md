@@ -63,6 +63,12 @@ The inline serializer (`src/core/markdown/inlineMarkdown.ts`) writes the marks o
 
 The serializer produces stable, idempotent output. Existing entries load with no migration; the grammar is a strict superset of what was stored before.
 
+Text that would read back as another block is escaped at the start of its line (`escapeBlockStarts` in `markdownDocument.ts`): a paragraph that says `- note`, `1. note` or `## note` is stored as `\- note`, `1\. note`, `\## note`. Only real markers are escaped, so `-5` and `#tag` are stored as typed.
+
+Inline parsing lives in `src/core/markdown/inlineTokens.ts`. Media is a block in the editor, so a paragraph, list item or table cell is split at each image (`inlineTokensToBlocks`). An image inside a link is the exception: it becomes its alt text.
+
+A table cell in the editor holds blocks, a GFM cell holds one line of inline text. `src/core/markdown/tableCells.ts` bridges the two: a single paragraph is stored as its text, every other block as a plain HTML tag with markdown inside (`<ul><li>**one**</li></ul>`, `<p>…</p>`, `<pre><code>…</code></pre>`), images as `![alt](src)`. Only the exact tags it writes are read back as blocks. Tags with other attributes, or that do not match up, stay source text.
+
 Raw HTML is editable source text. Serialization preserves complete HTML blocks and inline tag syntax, including image URLs and attribute values, using the same `marked` grammar as parsing. Ordinary text outside inline tags still receives Markdown escaping. Published HTML continues through the publisher's sanitizer; preserving source does not bypass sanitization.
 
 ### Supported grammar
@@ -76,7 +82,7 @@ Raw HTML is editable source text. Serialization preserves complete HTML blocks a
 | Block quote | `> ` |
 | Code block | triple-backtick fence with optional language |
 | Horizontal rule | `---` |
-| Tables | GFM pipe-table syntax. A `\|` in a cell is saved as `\\|`, also inside code. The editor writes every separator cell as `---`, so a column alignment written by hand (`:---:`) is lost the first time the entry is saved from the editor |
+| Tables | GFM pipe-table syntax. A `\|` in a cell is saved as `\\|`, also inside code. Lists, images, several paragraphs and other blocks in a cell are saved as HTML tags on the same line, and published. The editor writes every separator cell as `---`, so a column alignment written by hand (`:---:`) is lost the first time the entry is saved from the editor |
 | Media | `![alt](src)` for images, `@[video](src)` for videos (a video is stored and shown in the editor but is not published, see below) |
 | Raw HTML | HTML blocks and inline tags retain their source syntax through edits |
 | Data tokens | `{source.field}` — plain inline text in the editor; resolved by the publisher at render time |
