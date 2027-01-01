@@ -99,6 +99,40 @@ describe('content markdown ↔ ProseMirror document', () => {
     expect(serialised).toContain('---')
   })
 
+  describe('a pipe inside a table cell', () => {
+    const code = [{ type: 'code' }]
+    const link = [{ type: 'link', attrs: { href: 'https://example.com/?a|b' } }]
+    const table = (cell: JSONNode): JSONNode => {
+      const row = (type: string): JSONNode => ({
+        type: 'tableRow',
+        content: [cell, { type: 'text', text: 'next cell' }].map((text) => ({ type, content: [{ type: 'paragraph', content: [text] }] })),
+      })
+      return { type: 'doc', content: [{ type: 'table', content: [row('tableHeader'), row('tableCell')] }] }
+    }
+
+    it.each([
+      ['plain text', { type: 'text', text: 'a | b' }, 'a \\| b'],
+      ['only pipes', { type: 'text', text: '||' }, '\\|\\|'],
+      ['after a backslash', { type: 'text', text: 'a\\|b' }, 'a\\\\\\|b'],
+      ['bold text', { type: 'text', text: 'a|b', marks: [{ type: 'bold' }] }, '**a\\|b**'],
+      ['code', { type: 'text', text: 'a || b', marks: code }, '`a \\|\\| b`'],
+      ['a link address', { type: 'text', text: 'site', marks: link }, '[site](https://example.com/?a\\|b)'],
+    ])('keeps %s and the cell after it', (_where, cell, written) => {
+      const doc = table(cell)
+      const markdown = proseMirrorDocToMarkdown(doc)
+      expect(markdown).toBe(`| ${written} | next cell |\n| --- | --- |\n| ${written} | next cell |`)
+      const reloaded = markdownToProseMirrorDoc(markdown)
+      expect(reloaded).toEqual(doc)
+      expect(proseMirrorDocToMarkdown(reloaded)).toBe(markdown)
+      expect(renderMarkdownToHtml(markdown).match(/next cell/g)).toHaveLength(2)
+    })
+
+    it('keeps the next cell when code holds a backslash before the pipe', () => {
+      const markdown = proseMirrorDocToMarkdown(table({ type: 'text', text: 'a\\|b', marks: code }))
+      expect(markdownToProseMirrorDoc(markdown)).toEqual(table({ type: 'text', text: 'a|b', marks: code }))
+    })
+  })
+
   it('parses GFM tables into a table node', () => {
     const source = ['| Col A | Col B |', '| --- | --- |', '| a1 | b1 |', '| a2 | b2 |'].join('\n')
     const doc = markdownToProseMirrorDoc(source)
