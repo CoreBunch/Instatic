@@ -12,7 +12,7 @@ const timerPath = '/etc/systemd/system/' + timer
 const s3Override = servicePath + '.d/instatic-s3.conf'
 const snapshot = { id: 'a'.repeat(64), time: '2026-01-01', version: '1.0.0', database: 'sqlite' as const }
 
-function harness(initial = 'active') {
+function harness() {
   const calls: string[] = []
   const files = new Map([
     [unitPath, serviceUnit(id, 'sqlite')],
@@ -20,7 +20,6 @@ function harness(initial = 'active') {
     ['/etc/instatic/backup-keys/alpha', ''],
     ['/var/backups/instatic/alpha', ''],
   ])
-  let state = initial
   const host: NonNullable<Parameters<typeof handleBackup>[1]> = {
     protectedText: (path) => files.get(path)!,
     managedDirectory: (path, mode) => {
@@ -50,9 +49,6 @@ function harness(initial = 'active') {
     initRepository: () => {
       calls.push('initialize')
     },
-    clearIntent: (path) => {
-      files.delete(path)
-    },
     createOnce: (path, content) => {
       if (files.has(path)) expect(files.get(path)).toBe(content)
       files.set(path, content)
@@ -76,16 +72,10 @@ function harness(initial = 'active') {
             return 'enabled'
         }
       }
-      if (args[0] === 'stop') state = 'inactive'
-      if (args[0] === 'start') state = 'active'
-      return args[0] === 'show' ? state : ''
+      return ''
     },
-    waitForSite: async (target) => {
-      calls.push('health ' + target)
-      return { version: '1.0.0', needsSetup: false }
-    },
+    clearDeadLocks: () => {},
     captureBackup: (options, days) => {
-      expect(state).toBe('inactive')
       expect(options).toEqual({
         id,
         repository: '/var/backups/instatic/alpha',
@@ -128,30 +118,27 @@ function harness(initial = 'active') {
   return { calls, files, host, run }
 }
 
-test('protection requires quiescence, preserves retention and makes an independent export', async () => {
-  const protect = (host: ReturnType<typeof harness>['host']) =>
-    handleBackup(['backup', 'create', id], host, 'protect')
-  const running = harness()
-  await expect(protect(running.host)).rejects.toThrow('Stop the site')
-  expect(running.calls).not.toContain('stop ' + site.unit)
-  const stopped = harness('inactive')
-  expect(await protect(stopped.host)).toMatchObject({ sourceSnapshotId: snapshot.id })
-  expect(stopped.calls).toContain('capture preserve')
-  expect(stopped.calls.at(-1)).toBe('export')
+test('protection preserves retention and makes an independent export', async () => {
+  const { host, calls } = harness()
+  expect(await handleBackup(['backup', 'create', id], host, 'protect')).toMatchObject({
+    sourceSnapshotId: snapshot.id,
+  })
+  expect(calls).toContain('capture preserve')
+  expect(calls.at(-1)).toBe('export')
 })
 
-test('create stops only the managed site, captures and waits for recovery', async () => {
-  const { run, calls } = harness()
-  expect(await run('create', id)).toEqual(snapshot)
-  expect(calls.filter((call) => !call.startsWith('dir '))).toEqual([
-    'show --property=ActiveState --value ' + site.unit,
-    'stop ' + site.unit,
-    'show --property=ActiveState --value ' + site.unit,
-    'capture 7',
-    'start ' + site.unit,
-    'health alpha',
-    'verify and prune',
-  ])
+test('a backup never stops, starts or restarts the site', async () => {
+  for (const args of [['create', id], ['create', id, '21'], ['init', id]]) {
+    const { run, calls, host, files } = harness()
+    if (args[0] === 'init') {
+      host.listBackups = () => []
+      files.delete('/etc/instatic/backup-keys/alpha')
+      files.delete('/var/backups/instatic/alpha')
+    }
+    await run(...args)
+    expect(calls).toContain('capture ' + (args[2] ?? 7))
+    expect(calls.filter((call) => call.endsWith(' ' + site.unit))).toEqual([])
+  }
 })
 
 test('portable snapshots can be imported without the original host', async () => {
@@ -161,29 +148,6 @@ test('portable snapshots can be imported without the original host', async () =>
   await expect(run('import', id, 'b'.repeat(64))).resolves.toHaveProperty('directory', '/isolated')
   await expect(run('import', id, '../foreign')).rejects.toThrow('Expected backup')
   expect(calls.filter((item) => !item.startsWith('dir '))).toEqual(['export', 'import'])
-})
-
-test('preserves a stopped site and rejects ambiguous service state', async () => {
-  const stopped = harness('inactive')
-  await stopped.run('create', id, '21')
-  expect(stopped.calls.slice(-2)).toEqual(['capture 21', 'verify and prune'])
-  const busy = harness('activating')
-  await expect(busy.run('create', id)).rejects.toThrow('active or inactive')
-  expect(busy.calls).not.toContain('stop ' + site.unit)
-})
-
-test('failed capture restarts a previously active site and failed health checks are reported', async () => {
-  const failed = harness()
-  failed.host.captureBackup = () => {
-    throw new Error('disk full')
-  }
-  await expect(failed.run('create', id)).rejects.toThrow('disk full')
-  expect(failed.calls.slice(-2)).toEqual(['start ' + site.unit, 'health alpha'])
-  const unhealthy = harness()
-  unhealthy.host.waitForSite = async () => {
-    throw new Error('health check failed')
-  }
-  await expect(unhealthy.run('create', id)).rejects.toThrow('health check failed')
 })
 
 test('invalid inputs and repository, database or unit conflicts never interrupt a site', async () => {
@@ -258,8 +222,7 @@ test('init verifies the first capture before enabling seven-day daily backups', 
     snapshot,
     recoveryPasswordFile: '/etc/instatic/backup-keys/alpha',
   })
-  expect(calls.indexOf('initialize')).toBeLessThan(calls.indexOf('stop ' + site.unit))
-  expect(calls.indexOf('health alpha')).toBeLessThan(calls.indexOf('verify and prune'))
+  expect(calls.indexOf('initialize')).toBeLessThan(calls.indexOf('capture 7'))
   expect(calls.indexOf('verify and prune')).toBeLessThan(calls.indexOf('enable --now ' + timer))
   expect(files.get('/etc/systemd/system/' + service)).toContain('backup scheduled alpha 7')
   calls.length = 0
@@ -288,7 +251,7 @@ test('conflicts, invalid sites and setup failures never stop a site or enable a 
   }
 })
 
-test('failed verification leaves the site running and never enables a schedule', async () => {
+test('failed verification never enables a schedule', async () => {
   const { host, calls, run } = harness()
   host.listBackups = () => []
   host.captureBackup = () => ({
@@ -297,18 +260,7 @@ test('failed verification leaves the site running and never enables a schedule',
     },
   })
   await expect(run('init', id)).rejects.toThrow('checksum failure')
-  expect(calls.at(-1)).toBe('health alpha')
   expect(calls).not.toContain('enable --now ' + timer)
-})
-
-test('a same-boot retry restores a previously interrupted active site', async () => {
-  const { files, calls, run } = harness('inactive')
-  const intent = '/run/instatic.admin/backup-alpha.restart'
-  files.set(intent, site.unit)
-  await run('init', id)
-  expect(calls).toContain('start ' + site.unit)
-  expect(calls.indexOf('health alpha')).toBeLessThan(calls.indexOf('initialize'))
-  expect(files.has(intent)).toBe(false)
 })
 
 test('only PostgreSQL schedules need network access and site credentials stay out of units', async () => {
@@ -328,13 +280,10 @@ test('only PostgreSQL schedules need network access and site credentials stay ou
   expect(pg.calls.join(' ')).not.toContain('example-secret')
 })
 
-test('missing PostgreSQL tools and interrupted dumps keep the running site online', async () => {
+test('missing PostgreSQL tools keep the running site online', async () => {
   const { host, calls, files, run } = harness()
   files.set(site.configDir + '/site.env', 'DATABASE_URL=postgres://cms:example-secret@db.example.org/site')
   files.set(unitPath, serviceUnit(id, 'postgres'))
-  files.set('/var/lib/instatic/backup-work/alpha', '')
-  await expect(run('create', id)).rejects.toThrow('interrupted PostgreSQL')
-  files.delete('/var/lib/instatic/backup-work/alpha')
   await expect(run('create', id)).rejects.toThrow('INSTATIC_POSTGRES_ID')
   host.checkPostgresTools = () => {
     throw new Error('missing client')

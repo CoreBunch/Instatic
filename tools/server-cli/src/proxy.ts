@@ -1,4 +1,13 @@
-import { existsSync, lstatSync, readdirSync, unlinkSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { Value } from '@sinclair/typebox/value'
 import { connect } from 'node:tls'
 import { createHash } from 'node:crypto'
@@ -7,11 +16,13 @@ import { environmentValue, paths, serviceUnit } from './service'
 import { createOnce, managedDirectory, protectedText, replace, run, syncDirectory } from './host'
 import { probeSite, waitForSite } from './install'
 import { inspectHost } from './inspect'
-import { caddyfile, Challenge, domainName, proxyAdmin } from './domains'
+import { caddyfile, Challenge, domainName, impatientCaddyfile, proxyAdmin, standbyCaddyfile } from './domains'
 import type { installedService } from './lifecycle'
 import { domainChange, restoreRoutes, rollbackPlan } from './proxyJournal'
 
-const unit = 'instatic.proxy.service'
+export const proxyUnit = 'instatic.proxy.service'
+export const standbyUnit = 'instatic.standby.service'
+const unit = proxyUnit
 const file = '/etc/instatic/Caddyfile'
 const units = '/etc/systemd/system'
 const proxyUser = 'instatic-web'
@@ -45,6 +56,16 @@ PrivateTmp=yes
 WantedBy=multi-user.target
 `
 
+const standbyFile = '/run/instatic.standby/Caddyfile'
+
+/** The same web server beside the real one. It never starts with the machine. */
+export const standbyService = proxyService
+  .replace('HTTPS proxy', 'HTTPS proxy while the main one restarts')
+  .replace('RuntimeDirectory=instatic.proxy\nRuntimeDirectoryMode=0700\n', '')
+  .replace(file, standbyFile)
+  .replace('ExecReload=/usr/local/bin/instatic proxy-reload\n', '')
+  .replace(/\n\[Install\][^]*/, '')
+
 // systemd runs this as the proxy user, during the supervisor's exclusive
 // transaction. Older Caddy CLIs send an invalid Host over a Unix socket.
 // Keep the address private and use the same validated file as ExecStart.
@@ -66,16 +87,69 @@ export async function reloadProxy() {
   return { reloaded: true }
 }
 
-// Both commands run as the site user. Only the socket directory is shared.
-// The socket is created with a private umask. Apply its ACL after each bind.
+export const isActive = (name: string) => ctl('show', '--property=ActiveState', '--value', name) === 'active'
+
+const holds = '/run/instatic.hold'
+
+// The gate is a second name for the socket. Requests with a body wait for it.
+const opensGate = (id: string) => ` && /usr/bin/ln -sfn cms.sock /run/instatic-${id}/gate.sock`
+
+// Every command runs as the site user. Only the socket directory is shared.
+// The socket is created with a private umask. Apply its ACL after each bind,
+// but not while an update still checks the version that just started.
 export function proxyAccess(id: string) {
   paths(id)
   return `[Service]
 Environment=INSTATIC_TRUST_UNIX_PROXY=1
 RuntimeDirectoryMode=0710
 ExecStartPre=/usr/bin/setfacl -m u:${proxyUser}:--x /run/instatic-${id}
-ExecStartPost=/usr/bin/timeout 35 /bin/sh -c 'until test -S /run/instatic-${id}/cms.sock; do sleep 0.1; done; exec /usr/bin/setfacl -m u:${proxyUser}:rw- /run/instatic-${id}/cms.sock'
+ExecStartPost=/usr/bin/timeout 45 /bin/sh -c 'until test -S /run/instatic-${id}/cms.sock && ! test -e ${holds}/${id}; do sleep 0.1; done; /usr/bin/setfacl -m u:${proxyUser}:rw- /run/instatic-${id}/cms.sock${opensGate(id)}'
 `
+}
+
+/** The rule written by release 1.1.0, which shared every socket at once. */
+function eagerProxyAccess(id: string) {
+  return proxyAccess(id)
+    .replace('timeout 45', 'timeout 35')
+    .replace(` && ! test -e ${holds}/${id}`, '')
+    .replace('done; /usr/bin/setfacl', 'done; exec /usr/bin/setfacl')
+    .replace(opensGate(id), '')
+}
+
+/** Keep the next version private until admitVisitors. A reboot forgets this, so it can never strand a site. */
+export function holdVisitors(id: string) {
+  managedDirectory(holds, 0o755)
+  createOnce(join(holds, id), paths(id).unit, 0o644)
+}
+
+export const visitorsHeld = (id: string) => present(join(holds, id))
+
+export function admitVisitors(id: string) {
+  if (visitorsHeld(id)) unlinkSync(join(holds, id))
+}
+
+export function openRequests(table: string, socket: string) {
+  // Num RefCount Protocol Flags Type St Inode Path. St 03 is a connected peer.
+  return table.split('\n').filter((line) => {
+    const fields = line.trim().split(/\s+/)
+    return fields[5] === '03' && fields[7] === socket
+  }).length
+}
+
+/**
+ * Stop sending visitors to a site that is about to restart. New requests wait
+ * in the web server and the ones already inside get a moment to finish. The gate
+ * closes first, so that a request with a body that just passed it still gets in.
+ */
+export async function pauseVisitors(id: string) {
+  const runtime = '/run/instatic-' + id
+  if (!present(join(units, paths(id).unit + '.d', 'instatic-proxy.conf')) || !present(runtime)) return
+  rmSync(join(runtime, 'gate.sock'), { force: true })
+  await Bun.sleep(300)
+  run('/usr/bin/setfacl', ['-x', 'u:' + proxyUser, runtime])
+  const deadline = Date.now() + 3000
+  while (openRequests(readFileSync('/proc/net/unix', 'utf8'), runtime + '/cms.sock') && Date.now() < deadline)
+    await Bun.sleep(20)
 }
 
 const present = (path: string) => !!lstatSync(path, { throwIfNoEntry: false })
@@ -114,7 +188,7 @@ export async function verifiedDomain(id: string) {
   if (hostname) {
     if (
       protectedText(file, 0o644) !== caddyfile(hosts) ||
-      ctl('show', '--property=ActiveState', '--value', unit) !== 'active'
+      !isActive(unit)
     )
       throw new Error('Check managed proxy configuration')
     const leafSha256 = await awaitCertificate(hostname, 3000)
@@ -169,19 +243,19 @@ function ensureProxy() {
   const proxyPath = join(units, unit)
   if (existsSync(proxyPath) && protectedText(proxyPath, 0o644) !== proxyService)
     throw new Error('Conflicting proxy service')
-  const active = ctl('show', '--property=ActiveState', '--value', unit)
-  if (active !== 'active') {
+  const active = isActive(unit)
+  if (!active) {
     const ports = inspectHost().occupiedPorts
     if (!ports || ports.length)
       throw new Error('Web ports unavailable. Keep the existing web server and use manual integration.')
   } else if (!existsSync(proxyPath)) throw new Error('Existing proxy unit is unmanaged')
   proxyAccount()
   createOnce(proxyPath, proxyService, 0o644)
-  if (active !== 'active') {
+  if (!active) {
     syncDirectory(units)
     ctl('daemon-reload')
   }
-  return active === 'active'
+  return active
 }
 
 // Dial this machine only. SNI and normal CA validation must both succeed.
@@ -294,6 +368,85 @@ function reload(config: string) {
   ctl('reload', unit)
 }
 
+/**
+ * Bring the web server files of an existing host up to this release. Runs while
+ * the tool itself is replaced, on a quiet host, and can be repeated. Anything
+ * other than the exact earlier or current text is left for the administrator.
+ */
+export function refreshProxy() {
+  const hosts = registeredHosts()
+  const rules = hosts.flatMap(({ id }) => {
+    const path = join(units, paths(id).unit + '.d', 'instatic-proxy.conf')
+    const text = readManaged(path, 0o644)
+    if (text === proxyAccess(id)) return []
+    if (text !== eagerProxyAccess(id)) throw new Error('Unexpected proxy access configuration')
+    return [{ path, text: proxyAccess(id) }]
+  })
+  // The rule opens the gate on every start. These sites are already running.
+  for (const { id } of hosts) {
+    const runtime = '/run/instatic-' + id
+    const gate = join(runtime, 'gate.sock')
+    if (present(join(runtime, 'cms.sock')) && !present(gate)) symlinkSync('cms.sock', gate)
+  }
+  const next = caddyfile(hosts)
+  const previous = present(file) ? readManaged(file, 0o644) : null
+  if (previous !== null && previous !== next && previous !== impatientCaddyfile(hosts))
+    throw new Error('Proxy configuration differs from managed routes')
+  if (previous === null && hosts.length) throw new Error('Missing managed proxy configuration')
+  if (previous !== null && previous !== next) {
+    validateProxy(next)
+    update(file, next, 0o644)
+    if (isActive(unit))
+      try {
+        ctl('reload', unit)
+      } catch (cause) {
+        reload(previous)
+        throw new Error('The web server refused its new configuration. The earlier one is back.', { cause })
+      }
+  }
+  for (const { path, text } of rules) update(path, text, 0o644)
+  // Repeat after an interruption between writing a rule and loading it.
+  if (hosts.length) ctl('daemon-reload')
+}
+
+// Move connections nobody has picked up yet to the other web server. Without it
+// the kernel refuses them when a listener closes.
+const migrateConnections = '/proc/sys/net/ipv4/tcp_migrate_req'
+
+/**
+ * Restart the web server without refusing a visitor. A second one joins it on
+ * the same ports first. If the main one does not come back, the second one keeps
+ * serving and the next run tries again.
+ */
+export async function renewProxy() {
+  const config = readManaged(file, 0o644)
+  if (config !== caddyfile(registeredHosts())) throw new Error('Proxy configuration differs from managed routes')
+  managedProxyAccess(unit, false)
+  const standby = standbyCaddyfile(config)
+  validateProxy(config, standby)
+  managedDirectory(dirname(standbyFile))
+  replace(standbyFile, standby, 0o644)
+  createOnce(join(units, standbyUnit), standbyService, 0o644)
+  ctl('daemon-reload')
+  ctl('start', standbyUnit)
+  const previous = readFileSync(migrateConnections, 'utf8')
+  writeFileSync(migrateConnections, '1')
+  try {
+    try {
+      ctl('restart', unit)
+    } catch (cause) {
+      // systemd tries again by itself a few times.
+      const deadline = Date.now() + 15000
+      while (!isActive(unit) && Date.now() < deadline) await Bun.sleep(500)
+      if (!isActive(unit))
+        throw new Error('The web server did not start again. A second one keeps serving visitors.', { cause })
+    }
+    ctl('stop', standbyUnit)
+  } finally {
+    writeFileSync(migrateConnections, previous)
+  }
+}
+
 /** Host administrator only, under the exclusive lock. Repeatable even after an interrupted rollback. */
 export async function resumeDomain(id: string) {
   const site = paths(id)
@@ -323,7 +476,7 @@ export async function resumeDomain(id: string) {
     checkAccess(access, id)
   )
   validateProxy(plan.isolated, ...(plan.original ? [plan.original] : []))
-  const active = ctl('show', '--property=ActiveState', '--value', unit) === 'active'
+  const active = isActive(unit)
   await restoreRoutes(plan, {
     isolate(config) {
       if (config === null) {
@@ -363,6 +516,8 @@ async function changeDomain(
   const site = paths(id)
   const env = readManaged(join(site.configDir, 'site.env'))
   if (!name && !config) throw new Error('Missing managed proxy configuration')
+  // It would keep answering with the routes from before this change.
+  if (isActive(standbyUnit)) await renewProxy()
   const plan = domainChange(id, version, hosts, name, env, config)
   const active = name ? ensureProxy() : true
   const access = managedProxyAccess(site.unit, active)

@@ -13,13 +13,14 @@ import {
 } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
+import { testSite } from './testSite'
 import { captureBackup, initRepository, listBackups, stageRestore } from '../src/backup'
 import {
   checkPostgresUrl,
-  dumpParent,
+  workParent,
   normalizePostgresUrl,
   restorePostgresDump,
-  withPostgresDump,
+  dumpPostgres,
 } from '../src/postgresBackup'
 import { paths, siteEnvironment } from '../src/service'
 
@@ -127,11 +128,12 @@ test.skipIf(!bin || !existsSync(restic))(
         postgresBin: bin,
         repository: join(root, 'repo'),
         passwordFile: join(root, 'key'),
+        live: testSite(root, restic),
       }
       for (const path of [
         runtime,
         staging,
-        join(root, dumpParent),
+        join(root, workParent),
         dirname(join(root, site.release)),
         join(root, site.configDir),
         join(data, 'uploads'),
@@ -151,11 +153,11 @@ test.skipIf(!bin || !existsSync(restic))(
       initRepository(options)
       expect(() => captureBackup(options)).toThrow('External media')
       expect(readdirSync(runtime)).toEqual([])
-      expect(readdirSync(join(root, dumpParent))).toEqual([])
+      expect(readdirSync(join(root, workParent))).toEqual([])
       sql("UPDATE media_assets SET variants_json='[]'")
       const pending = captureBackup(options)
       expect(readdirSync(runtime)).toEqual([])
-      expect(readdirSync(join(root, dumpParent))).toEqual([])
+      expect(readdirSync(join(root, workParent))).toEqual([])
       sql("UPDATE fixture SET title='after'")
       const snapshot = pending.finish()
       expect(snapshot.database).toBe('postgres')
@@ -196,7 +198,7 @@ test.skipIf(!bin || !existsSync(restic))(
 test('client arguments, environment and failure messages never expose PostgreSQL credentials', () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'pg-args-'))
   const runtime = join(root, 'run/instatic.admin')
-  const work = join(root, dumpParent)
+  const work = join(root, workParent)
   try {
     mkdirSync(runtime, { mode: 0o700, recursive: true })
     mkdirSync(work, { mode: 0o700, recursive: true })
@@ -219,7 +221,7 @@ exit 1
       passwordFile: join(root, 'key'),
     }
     const raw = 'postgres://private_user:private_password@private.example.org/private_database'
-    expect(() => withPostgresDump(options, raw, () => '')).toThrow(
+    expect(() => dumpPostgres(options, raw, join(work, 'database.dump'))).toThrow(
       /^psql failed\. Check PostgreSQL client versions, access, TLS and available space\.$/
     )
     expect(readFileSync(join(root, 'arguments'), 'utf8')).not.toContain('private_')

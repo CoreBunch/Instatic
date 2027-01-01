@@ -21,6 +21,7 @@ import { siteState, waitForSite } from './install'
 import { siteFingerprint } from './installationReceipt'
 import { installedService, requireStartable } from './lifecycle'
 import { isolatedBoot } from './rehearse'
+import { visitorsHeld } from './proxy'
 import { paths, environmentValue, siteEnvironment, requireIdle } from './service'
 
 import { pendingUpdate, StableVersion, switchRelease } from './update'
@@ -199,7 +200,7 @@ export async function restore(id: string, exportId: string, approval?: string, d
 
 export async function recoverUpdate(id: string, approval?: string, databaseFile?: string) {
   const change = pendingUpdate(id)
-  if (change.phase !== 'switch' || exists(join(paths(id).configDir, 'update-hold')))
+  if (change.phase !== 'switch' || exists(join(paths(id).configDir, 'update-hold')) || visitorsHeld(id))
     throw new Error('Finish the interrupted release switch with update-resume first')
   const archive = protectedText(join('/opt/instatic/releases', change.from, '.archive'))
   return prepareRestore(id, change.exportId, approval, databaseFile, {
@@ -224,8 +225,6 @@ async function prepareRestore(
   if (recovery ? site.version !== recovery.from : field('ActiveState') !== 'active')
     throw new Error('Unexpected site or release')
   if (!recovery) requireStartable(site)
-  if (exists('/run/instatic.admin/backup-' + id + '.restart'))
-    throw new Error('Finish the interrupted backup first')
   const old = protectedText(env)
   const previous = siteFingerprint(old)
   const target = confirmation(id, version, previous, exportId)

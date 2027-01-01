@@ -96,6 +96,10 @@ export function rehearsalPlan(nonce: string, version: string, systemd: number) {
     'TasksMax=256',
     'MemoryMax=1G',
     'CPUQuota=100%',
+    // The live site keeps serving visitors beside this copy.
+    'Nice=10',
+    'CPUWeight=20',
+    'OOMScoreAdjust=500',
     'RuntimeMaxSec=120s',
     'TimeoutStopSec=15s',
   ]

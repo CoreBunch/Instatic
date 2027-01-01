@@ -53,6 +53,22 @@ function read(path: string) {
   } // An unavailable host fact must be reported as unknown.
 }
 
+/** Totals and what is left, for a person deciding whether another site fits. */
+export function hostCapacity() {
+  const memory = (name: string) => {
+    const kilobytes = new RegExp('^' + name + ':\\s+(\\d+) kB$', 'm').exec(read('/proc/meminfo'))?.[1]
+    if (!kilobytes) throw new Error('Cannot read host memory')
+    return Number(kilobytes) * 1024
+  }
+  const disk = statfsSync('/var')
+  return {
+    memoryBytes: memory('MemTotal'),
+    memoryFreeBytes: memory('MemAvailable'),
+    diskBytes: disk.blocks * disk.bsize,
+    diskFreeBytes: disk.bavail * disk.bsize,
+  }
+}
+
 export function inspectHost(): Inspection {
   const linux = process.platform === 'linux'
   const tables = ['/proc/net/tcp']

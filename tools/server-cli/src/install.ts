@@ -238,7 +238,7 @@ export async function waitForSite(id: string) {
         throw new Error('Site did not become ready. Check ' + paths(id).unit + ' in the system journal.', {
           cause,
         })
-      await Bun.sleep(300)
+      await Bun.sleep(100)
     }
   }
 }

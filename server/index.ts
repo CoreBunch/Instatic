@@ -289,6 +289,18 @@ const privateSite = config.socket && process.env.INSTATIC_SITE_TUNNEL === '1' &&
   ? listen(config.socket + '.site', true)
   : null
 
+// Requests already inside get a moment to finish, so a restart never cuts a
+// page or a form half way. The bound leaves room for the flushes below within
+// the ten seconds a container gets.
+async function drainRequests(): Promise<void> {
+  const listeners = [server, ...(privateSite ? [privateSite] : [])]
+  for (const listener of listeners) void listener.stop()
+  const deadline = Date.now() + 5000
+  while (listeners.some((listener) => listener.pendingRequests > 0) && Date.now() < deadline) {
+    await Bun.sleep(20)
+  }
+}
+
 // Graceful shutdown: the relay persists on an 800 ms debounce, so a redeploy
 // (SIGTERM) or Ctrl-C (SIGINT) mid-window would drop the un-persisted edits
 // the old transactional save made durable on ack. Flush every dirty doc
@@ -297,7 +309,8 @@ let shuttingDown = false
 async function shutdown(signal: string, exitCode = 0): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
-  console.log(`[server] ${signal} received — flushing collab docs before exit`)
+  console.log(`[server] ${signal} received — finishing open requests and flushing collab docs before exit`)
+  await drainRequests()
   try {
     await collabRelay.destroy() // final-persists every live doc, detaches sources
   } catch (err) {
@@ -308,8 +321,6 @@ async function shutdown(signal: string, exitCode = 0): Promise<void> {
   await flushBackgroundMail()
   await stopCampaigns()
   await stopMailQueue()
-  privateSite?.stop()
-  server.stop()
   process.exit(exitCode)
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))

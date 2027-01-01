@@ -14,6 +14,13 @@ import { handleBackup } from './backupCommands'
 import { SiteId } from './contract'
 import { createOnce, managedDirectory, protectedText, replace, run, syncDirectory } from './host'
 import { checkData, probeSite, stageRelease, validateRelease, waitForSite } from './install'
+import { admitVisitors, holdVisitors, pauseVisitors, visitorsHeld } from './proxy'
+import {
+  checkSavedDatabaseSpace,
+  discardSavedDatabase,
+  putBackDatabase,
+  saveDatabase,
+} from './savedDatabase'
 import { installedService, requireStartable } from './lifecycle'
 import { rehearse } from './rehearse'
 import { paths, requireIdle } from './service'
@@ -27,6 +34,7 @@ const base = { id: SiteId, from: StableVersion, to: StableVersion }
 const closed = { additionalProperties: false }
 const Journal = Type.Union([
   Type.Object({ ...base, phase: Type.Literal('prepare') }, closed),
+  Type.Object({ ...base, phase: Type.Literal('return') }, closed),
   Type.Object(
     {
       ...base,
@@ -98,57 +106,191 @@ export function switchRelease(
   syncDirectory(configDir)
 }
 
-// Entered under the administrator lock. A prepare record only permits a return
-// to the old, untouched release. Once the switch is durable we only go forward:
-// the new CMS could already have migrated data or accepted a request.
-async function complete(change: Change) {
-  const { id, from, to, phase } = change
-  const { configDir, unit, journal, hold } = files(id)
-  const record = installedService(id, phase === 'switch' ? change : undefined)
-  const version = phase === 'prepare' ? from : to
-  if (
-    (change.phase === 'switch' && record.sqlite === !!change.postgres) ||
-    !checkData(id, record.uid, record.sqlite).initialized
-  )
+type Switch = Extract<Change, { phase: 'switch' }>
+
+function checkStorage(record: ReturnType<typeof installedService>) {
+  if (!checkData(record.id, record.uid, record.sqlite).initialized)
     throw new Error('Review site storage before resuming the update')
-  const held = exists(hold)
-  if (held && protectedText(hold) !== unit) throw new Error('Unexpected update hold')
-  if (change.phase === 'switch' && change.postgres) {
-    const work = join('/var/lib/instatic/restores', id, change.postgres.staging)
-    const file = join(configDir, 'site.env')
-    const live = protectedText(file)
-    const next = await verifySwitch(id, work, live, change.postgres, held)
-    if (live !== next) {
-      if (record.field('ActiveState') !== 'inactive') throw new Error('Expected stopped site')
-      replace(file, next, 0o600)
-      syncDirectory(configDir)
-    }
-  }
-  if (phase === 'switch' && held) switchRelease(record, from, to, change.archive)
+}
+
+function isHeld(id: string) {
+  const { hold, unit } = files(id)
+  if (!exists(hold)) return false
+  if (protectedText(hold) !== unit) throw new Error('Unexpected update hold')
+  return true
+}
+
+function hold(id: string) {
+  const { hold, configDir, unit } = files(id)
+  createOnce(hold, unit)
+  syncDirectory(configDir)
+}
+
+function stop(record: ReturnType<typeof installedService>) {
+  const { unit } = record.site
+  ctl('stop', unit)
+  // A version that kept crashing is "failed", which is stopped as well.
+  if (record.field('ActiveState') === 'failed') ctl('reset-failed', unit)
+  if (record.field('ActiveState') !== 'inactive') throw new Error('Site failed to stop')
+}
+
+const runs = (id: string, version: string) =>
+  readlinkSync(paths(id).release) === '/opt/instatic/releases/' + version
+
+function release(id: string, version: string) {
+  const { hold, configDir } = files(id)
   const ready = installedService(id)
   if (ready.version !== version) throw new Error('Release change incomplete')
   requireStartable(ready)
-  if (held) {
+  if (isHeld(id)) {
     unlinkSync(hold)
     syncDirectory(configDir)
   }
-  if (ready.field('ActiveState') !== 'active') {
-    ctl('reset-failed', unit)
-    ctl('start', unit)
-  }
-  const health = await waitForSite(id)
+  return ready
+}
+
+function start({ site, field }: ReturnType<typeof installedService>) {
+  if (field('ActiveState') === 'active') return
+  ctl('reset-failed', site.unit)
+  // Starting completes only once visitors are let in. Do not wait for that.
+  ctl('start', '--no-block', site.unit)
+}
+
+function requireHealthy(health: Awaited<ReturnType<typeof probeSite>>, version: string) {
   if (health.version !== version || health.needsSetup)
     throw new Error('Site did not return with the expected version and owner')
-  // Keep the journal and the independent export after any failed health check.
-  if (phase === 'switch') replace(join(configDir, 'last-update.json'), JSON.stringify(change), 0o600)
+}
+
+// A version that crashes on its first start will not do better on the next.
+// Give up at once instead of keeping visitors waiting.
+async function firstStart(record: ReturnType<typeof installedService>, version: string) {
+  const { id, field, site } = record
+  start(record)
+  const deadline = Date.now() + 30000
+  while (true) {
+    try {
+      return requireHealthy(await probeSite(id), version)
+    } catch (cause) {
+      // While the unit waits to admit visitors, systemd neither restarts nor
+      // fails a process that has already ended.
+      const ended = field('SubState') === 'start-post' && field('MainPID') === '0'
+      const crashed = ended || field('NRestarts') !== '0' || field('ActiveState') === 'failed'
+      if (crashed || Date.now() > deadline)
+        throw new Error('The new version is not healthy. Check ' + site.unit + ' in the system journal.', { cause })
+      await Bun.sleep(100)
+    }
+  }
+}
+
+function finish(change: Change) {
+  const { id } = change
+  const { configDir, journal } = files(id)
+  if (change.phase === 'switch') replace(join(configDir, 'last-update.json'), JSON.stringify(change), 0o600)
   unlinkSync(journal)
   syncDirectory(configDir)
-  return {
-    id,
-    version,
-    healthy: true,
-    ...(phase === 'switch' ? { snapshot: change.snapshot, exportId: change.exportId } : {}),
+  discardSavedDatabase(id)
+}
+
+/** Nothing was switched. Make sure the untouched site runs, and forget the attempt. */
+async function abandon(change: Change) {
+  const { id, from } = change
+  checkStorage(installedService(id))
+  start(release(id, from))
+  requireHealthy(await waitForSite(id), from)
+  finish(change)
+  return { id, version: from, healthy: true }
+}
+
+/** Return to the old release and to the database it left behind. Every step can be repeated. */
+async function goBack(change: Change) {
+  const { id, from, to } = change
+  const record = installedService(id, change)
+  if (!isHeld(id) && runs(id, to)) hold(id)
+  if (isHeld(id)) {
+    stop(record)
+    putBackDatabase(id)
+    switchRelease(record, to, from, protectedText(join('/opt/instatic/releases', from, '.archive')))
   }
+  admitVisitors(id)
+  start(release(id, from))
+  requireHealthy(await waitForSite(id), from)
+  finish(change)
+  return { id, version: from, healthy: true }
+}
+
+/**
+ * The only part that visitors can notice, as a request that takes longer. The
+ * old release stops, its last writes are kept, the new one starts and has to
+ * answer before anyone is let in. If it does not, nobody has used it yet, and
+ * the old release continues with the kept database.
+ */
+async function switchSite(change: Switch) {
+  const { id, from, to } = change
+  const { configDir, journal } = files(id)
+  const record = installedService(id, change)
+  if (!record.sqlite) throw new Error('Unexpected site database')
+  checkStorage(record)
+  if (!isHeld(id) && runs(id, from)) hold(id)
+  if (isHeld(id) || visitorsHeld(id)) {
+    try {
+      if (isHeld(id)) {
+        await pauseVisitors(id)
+        stop(record)
+        saveDatabase(id, record.uid)
+        switchRelease(record, from, to, change.archive)
+        holdVisitors(id)
+      }
+      await firstStart(release(id, to), to)
+    } catch (cause) {
+      const back = checkUpdate({ id, from, to, phase: 'return' }, id)
+      replace(journal, JSON.stringify(back), 0o600)
+      syncDirectory(configDir)
+      await goBack(back)
+      throw new Error('Version ' + to + ' did not start properly. The site is back on ' + from + '.', { cause })
+    }
+    admitVisitors(id)
+  }
+  // From here on visitors may have written to the new version. A failure
+  // keeps the journal, and only update-recover returns to the export.
+  start(release(id, to))
+  requireHealthy(await waitForSite(id), to)
+  await admitted(record)
+  finish(change)
+  return { id, version: to, healthy: true, snapshot: change.snapshot, exportId: change.exportId }
+}
+
+async function admitted({ field }: ReturnType<typeof installedService>) {
+  const deadline = Date.now() + 10000
+  while (field('ActiveState') !== 'active') {
+    if (Date.now() > deadline) throw new Error('Visitors cannot reach the new version. Check the site service.')
+    await Bun.sleep(100)
+  }
+}
+
+// PostgreSQL moves to a new database, prepared while the site is stopped.
+// Once that switch is durable it only goes forward: the new CMS could already
+// have accepted a request.
+async function switchPostgres(change: Switch, postgres: NonNullable<Switch['postgres']>) {
+  const { id, from, to } = change
+  const { configDir } = files(id)
+  const record = installedService(id, change)
+  if (record.sqlite) throw new Error('Unexpected site database')
+  checkStorage(record)
+  const held = isHeld(id)
+  const work = join('/var/lib/instatic/restores', id, postgres.staging)
+  const file = join(configDir, 'site.env')
+  const live = protectedText(file)
+  const next = await verifySwitch(id, work, live, postgres, held)
+  if (live !== next) {
+    if (record.field('ActiveState') !== 'inactive') throw new Error('Expected stopped site')
+    replace(file, next, 0o600)
+    syncDirectory(configDir)
+  }
+  if (held) switchRelease(record, from, to, change.archive)
+  start(release(id, to))
+  requireHealthy(await waitForSite(id), to)
+  finish(change)
+  return { id, version: to, healthy: true, snapshot: change.snapshot, exportId: change.exportId }
 }
 
 export function pendingUpdate(id: string) {
@@ -163,7 +305,10 @@ export function pendingUpdate(id: string) {
 }
 
 export async function resumeUpdate(id: string) {
-  return complete(pendingUpdate(id))
+  const change = pendingUpdate(id)
+  if (change.phase === 'prepare') return abandon(change)
+  if (change.phase === 'return') return goBack(change)
+  return change.postgres ? switchPostgres(change, change.postgres) : switchSite(change)
 }
 
 export type UpdateDatabase = {
@@ -177,29 +322,32 @@ export async function update(id: string, to: string, dir: string, database?: Upd
   const record = installedService(id)
   const { version: from, field } = record
   const prepare = checkUpdate({ id, from, to, phase: 'prepare' }, id)
-  const { configDir, hold, journal, unit } = files(id)
+  const { configDir, journal } = files(id)
   const url = resolveDestination(record.sqlite, database?.file)
   const current = protectedText(join(configDir, 'site.env'))
   if (url) database?.verify?.(current, url)
   if (url) await admitDestination(id, current, url)
   requireStartable(record)
-  if (exists('/run/instatic.admin/backup-' + id + '.restart'))
-    throw new Error('Finish the interrupted backup first')
   const health = await probeSite(id)
   if (field('ActiveState') !== 'active' || health.needsSetup || health.version !== from)
     throw new Error('Update requires a healthy, claimed site')
   const target = stageRelease(to, dir)
   const archive = protectedText(join(target, '.archive'))
   await handleBackup(['backup', 'list', id])
+  if (record.sqlite) {
+    discardSavedDatabase(id)
+    checkSavedDatabaseSpace(id)
+  }
   // Consume a one-use grant durably before any interruption or database write.
   if (url) database?.consume?.(current, url)
   createOnce(journal, JSON.stringify(prepare))
   syncDirectory(configDir)
   try {
-    createOnce(hold, unit)
-    syncDirectory(configDir)
-    ctl('stop', unit)
-    if (field('ActiveState') !== 'inactive') throw new Error('Site failed to stop')
+    // SQLite sites are saved and rehearsed while they keep serving visitors.
+    if (url) {
+      hold(id)
+      stop(record)
+    }
     const copy = await handleBackup(['backup', 'create', id], undefined, 'protect')
     if (
       !('sourceSnapshotId' in copy) ||

@@ -57,6 +57,13 @@ assert a client IP. The CMS accepts one bare IPv4 or IPv6 address. Missing
 or invalid headers and lists leave the client IP unknown. This setting has no
 effect on origin checks. Enabling it on a TCP listener prevents startup.
 
+On `SIGTERM` the server stops accepting connections, gives open requests up to
+five seconds to finish, saves open editor documents and queued email, then
+exits. To hide a restart from visitors, let the reverse proxy retry a refused
+connection instead of answering 502 at once (Caddy's `lb_try_duration`, with
+`keepalive off` towards the site). The [Server CLI](../../tools/server-cli/README.md)
+configures this for the sites it manages.
+
 Generate `INSTATIC_SECRET_KEY` with `bun run scripts/generate-secret-key.ts` before adding Anthropic, OpenAI, or OpenRouter credentials or enabling TOTP MFA in production. Without it, the admin can load but saving reversible secrets fails because there is no stable encryption key.
 
 The Docker image sets:

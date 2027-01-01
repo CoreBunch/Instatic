@@ -18,13 +18,14 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import { createOnce } from './host'
-import { checkDump, checkPostgresUrl, dumpPath, withPostgresDump } from './postgresBackup'
+import { liveSite, SiteChanged, withWorkspace, type LiveSite } from './liveSite'
+import { checkDump, checkPostgresUrl, dumpPath, dumpPostgres } from './postgresBackup'
 import { releaseName } from './release'
 import { checkSpace } from './storage'
 import { environmentValue, paths, siteEnvironment } from './service'
 
 // Paths and the optional test root/binary are supplied by the local operator,
-// never by a remote request. The caller holds the site lock through restart.
+// never by a remote request. The caller holds the host lock.
 export interface BackupOptions {
   id: string
   repository: string
@@ -32,6 +33,7 @@ export interface BackupOptions {
   root?: string
   restic?: string
   postgresBin?: string
+  live?: LiveSite
 }
 
 export function localBackup(id: string): BackupOptions {
@@ -104,22 +106,26 @@ function checkPaths(options: BackupOptions, staging?: string) {
 
 export type Repository = BackupOptions & { s3?: { credentialsFile: string; region: string } }
 
+function resticArguments(options: Repository, command: string, ...args: string[]) {
+  return [
+    '--no-cache',
+    '--repo',
+    options.repository,
+    '--password-file',
+    options.passwordFile,
+    ...(options.s3 ? ['-o', 's3.region=' + options.s3.region, '-o', 's3.bucket-lookup=path'] : []),
+    command,
+    ...args,
+  ]
+}
+
 export function restic(options: Repository, command: string, ...args: string[]) {
   const binary = options.restic ?? '/usr/bin/restic'
   if (!isAbsolute(binary)) throw new Error('Expected an absolute restic executable')
   try {
     return execFileSync(
       binary,
-      [
-        '--no-cache',
-        '--repo',
-        options.repository,
-        '--password-file',
-        options.passwordFile,
-        ...(options.s3 ? ['-o', 's3.region=' + options.s3.region, '-o', 's3.bucket-lookup=path'] : []),
-        command,
-        ...args,
-      ],
+      resticArguments(options, command, ...args),
       {
         cwd: options.root ?? '/',
         encoding: 'utf8',
@@ -264,6 +270,7 @@ export function requireNoTransfer(data: string) {
   }
 }
 
+/** Validate the site's own files. The database is checked separately, from a copy that cannot change. */
 function checkSite(root: string, id: string) {
   const { configDir, dataDir } = paths(id)
   const env = join(root, configDir, 'site.env')
@@ -286,11 +293,13 @@ function checkSite(root: string, id: string) {
     throw new Error('Invalid site data directory')
   const bytes = checkTree(data)
   requireNoTransfer(data)
-  if (databaseUrl) {
-    if (existsSync(join(data, 'site.db'))) throw new Error('Unexpected SQLite file in PostgreSQL site')
-    return { url: databaseUrl, bytes }
-  }
-  const db = new Database(join(data, 'site.db'), { readonly: true })
+  if (databaseUrl && existsSync(join(data, 'site.db')))
+    throw new Error('Unexpected SQLite file in PostgreSQL site')
+  return { url: databaseUrl, bytes }
+}
+
+function checkDatabase(file: string) {
+  const db = new Database(file, { readonly: true })
   try {
     db.exec('PRAGMA trusted_schema = OFF')
     if (!db.query("SELECT 1 FROM pragma_quick_check WHERE quick_check = 'ok'").get()) {
@@ -310,12 +319,19 @@ function checkSite(root: string, id: string) {
   } finally {
     db.close()
   }
-  return { url: undefined, bytes }
 }
 
 export function verifyBackups(options: BackupOptions) {
   checkPaths(options)
   restic(options, 'check', '--read-data')
+}
+
+/**
+ * A backup cut off by a power loss leaves its lock behind, and restic would
+ * refuse every later one. It removes only locks whose process is gone.
+ */
+export function clearDeadLocks(options: Repository) {
+  if (readdirSync(join(options.repository, 'locks')).length) restic(options, 'unlock')
 }
 
 export function listBackups(options: BackupOptions) {
@@ -352,62 +368,106 @@ export function verifiedInventory(options: Repository) {
   })
 }
 
-/** Stop site writers for capture only. Finalization reads the encrypted repository. */
+// Published pages live in two slots. A publish during the capture can switch
+// between them and leave the saved slot half old, half new.
+function publishedSlot(data: string) {
+  const pointer = lstatSync(join(data, 'uploads/published/current'), { throwIfNoEntry: false })
+  return pointer ? pointer.ino + ':' + pointer.mtimeMs : ''
+}
+
+// A temporary file can disappear between listing a folder and looking at it.
+const vanished = (error: unknown, data: string) =>
+  error instanceof Error &&
+  'code' in error &&
+  error.code === 'ENOENT' &&
+  'path' in error &&
+  String(error.path).startsWith(data + '/')
+
+/**
+ * Save the site while it keeps serving visitors. Its database is copied in one
+ * consistent step and archived in place of the live file. Uploads are only
+ * ever added or replaced whole, so they are read directly, after the database:
+ * everything it mentions is already on disk.
+ */
 export function captureBackup(options: BackupOptions, keepDays: number | 'preserve' = 7) {
   if (keepDays !== 'preserve' && (!Number.isSafeInteger(keepDays) || keepDays < 1))
     throw new Error('Invalid backup retention')
   checkPaths(options)
   const { id, root = '/' } = options
-  const { configDir, dataDir, release } = paths(id)
+  const { dataDir, release } = paths(id)
   const target = readlinkSync(join(root, release))
   const version = basename(target)
   releaseName(version, process.arch)
   if (target !== '/opt/instatic/releases/' + version) throw new Error('Invalid release pin')
-  const { url, bytes } = checkSite(root, id)
-  checkSpace(options.repository, bytes)
   const host = 'instatic-' + id
-  const run = 'run:' + crypto.randomUUID()
-  const capture = (...extra: string[]) =>
-    restic(
-      options,
-      'backup',
-      '--json',
-      '--host',
-      host,
-      '--tag',
-      'cms:' + version,
-      '--tag',
-      run,
-      configDir.slice(1) + '/site.env',
-      dataDir.slice(1),
-      ...extra
-    )
-  const output = url
-    ? withPostgresDump(options, url, (dump) => {
-        checkSpace(options.repository, bytes + lstatSync(join(root, dump)).size)
-        return capture(dump)
-      })
-    : capture()
-  const summary = decode(
-    output.trim().split('\n').at(-1) ?? '',
-    Type.Object({
-      message_type: Type.Literal('summary'),
-      snapshot_id: Type.String({ pattern: '^[a-f0-9]{8,64}$' }),
-    })
-  )
-  return {
-    finish: (beforeRetention?: () => void) =>
-      finishBackup(
-        options,
-        keepDays,
-        host,
-        run,
-        version,
-        summary.snapshot_id,
-        url ? 'postgres' : 'sqlite',
-        beforeRetention
-      ),
+  for (let attempt = 1; ; attempt++) {
+    const run = 'run:' + crypto.randomUUID()
+    try {
+      const { snapshotId, database } = captureOnce(options, ['--host', host, '--tag', 'cms:' + version, '--tag', run])
+      return {
+        finish: (beforeRetention?: () => void) =>
+          finishBackup(options, keepDays, host, run, version, snapshotId, database, beforeRetention),
+      }
+    } catch (error) {
+      if (!(error instanceof SiteChanged) && !vanished(error, join(root, dataDir))) throw error
+      if (attempt === 4) throw new SiteChanged()
+    }
   }
+}
+
+function captureOnce(options: BackupOptions, labels: string[]) {
+  const { id, root = '/', repository, passwordFile, live = liveSite } = options
+  const { configDir, dataDir } = paths(id)
+  const data = join(root, dataDir)
+  const { url, bytes } = checkSite(root, id)
+  checkSpace(repository, bytes)
+  const work = dirname(join(root, dumpPath(id)))
+  return withWorkspace(work, () => {
+    const database = url ? join(root, dumpPath(id)) : join(work, 'site.db')
+    if (url) dumpPostgres(options, url, database)
+    else {
+      checkSpace(work, 2 * lstatSync(join(data, 'site.db')).size)
+      live.copyDatabase(id, database)
+      checkDatabase(database)
+    }
+    checkSpace(repository, bytes + lstatSync(database).size)
+    const slot = publishedSlot(data)
+    const { exitCode, output } = live.archive(
+      {
+        id,
+        repository,
+        passwordFile,
+        database,
+        args: resticArguments(
+          options,
+          'backup',
+          '--json',
+          ...labels,
+          ...['wal', 'shm', 'journal'].map((name) => '--exclude=' + dataDir + '/site.db-' + name),
+          configDir.slice(1) + '/site.env',
+          dataDir.slice(1),
+          ...(url ? [dumpPath(id).slice(1)] : [])
+        ),
+      },
+      work
+    )
+    // Restic reports 3 when a file disappeared before it could be read.
+    if (exitCode !== 0 && exitCode !== 3) throw resticError(undefined, 'backup')
+    const summary = decode(
+      output.trim().split('\n').at(-1) ?? '',
+      Type.Object({
+        message_type: Type.Literal('summary'),
+        snapshot_id: Type.String({ pattern: '^[a-f0-9]{8,64}$' }),
+      })
+    )
+    if (exitCode === 3 || publishedSlot(data) !== slot) {
+      restic(options, 'forget', summary.snapshot_id)
+      throw new SiteChanged()
+    }
+    requireNoTransfer(data)
+    const kind: DatabaseKind = url ? 'postgres' : 'sqlite'
+    return { snapshotId: summary.snapshot_id, database: kind }
+  })
 }
 
 function finishBackup(
@@ -508,6 +568,7 @@ export function stageVerified(options: Repository, snapshotId: string, stagingPa
       checkDump(options, databaseDump)
       return { directory, databaseDump, ...snapshot }
     }
+    checkDatabase(join(directory, paths(options.id).dataDir, 'site.db'))
     return { directory, ...snapshot }
   } catch (error) {
     rmSync(directory, { recursive: true, force: true })

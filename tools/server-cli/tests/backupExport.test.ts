@@ -18,6 +18,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { workParent } from '../src/postgresBackup'
+import { testSite } from './testSite'
 import { captureBackup, initRepository, listBackups, restic } from '../src/backup'
 import { exportSnapshot, importSnapshot } from '../src/backupExport'
 import { paths, siteEnvironment } from '../src/service'
@@ -32,13 +34,14 @@ function machine() {
   const exports = join(root, 'var/backups/instatic-exports', id)
   const keys = join(root, 'etc/instatic/export-keys', id)
   const restores = join(root, 'var/lib/instatic/restores', id)
-  for (const path of [exports, keys, restores]) mkdirSync(path, { mode: 0o700, recursive: true })
+  for (const path of [exports, keys, restores, join(root, workParent)]) mkdirSync(path, { mode: 0o700, recursive: true })
   const options = {
     root,
     id,
     restic: binary,
     repository: join(root, 'local'),
     passwordFile: join(root, 'local-key'),
+    live: testSite(root, binary),
   }
   return { root, exports, keys, restores, options }
 }
@@ -152,5 +155,6 @@ test.skipIf(!existsSync(binary))(
     expect(readdirSync(dest.restores)).toHaveLength(1)
     expect(readFileSync(join(staged.directory, site.dataDir, 'uploads/image.png'), 'utf8')).toBe('first')
   },
-  120000
+  // Older restic retries a damaged pack for up to two minutes before it gives up.
+  300_000
 )

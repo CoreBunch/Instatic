@@ -1,0 +1,51 @@
+import { expect, test } from 'bun:test'
+import { archivePlan } from '../src/liveSite'
+import { openRequests, proxyAccess } from '../src/proxy'
+
+const capture = {
+  id: 'alpha',
+  repository: '/var/backups/instatic/alpha',
+  passwordFile: '/etc/instatic/backup-keys/alpha',
+  database: '/var/lib/instatic/backup-work/alpha/site.db',
+  args: ['--no-cache', 'backup'],
+}
+const nonce = 'a'.repeat(24)
+
+test('the archiver sees one site and its repository, and only the repository is writable', () => {
+  const args = archivePlan(capture, '/jail', nonce)
+  const field = (name: string) =>
+    args.filter((arg) => arg.startsWith('--property=' + name + '=')).map((arg) => arg.slice(name.length + 12))
+  expect(field('RootDirectory')).toEqual(['/jail'])
+  expect(field('MountAPIVFS')).toEqual(['no'])
+  expect(field('BindPaths')).toEqual([capture.repository])
+  expect(field('CapabilityBoundingSet')).toEqual(['CAP_DAC_READ_SEARCH'])
+  expect(field('PrivateNetwork')).toEqual(['yes'])
+  expect(field('BindReadOnlyPaths')).toEqual([
+    '/usr/lib -/usr/lib64 /usr/bin/restic /etc/instatic/sites/alpha/site.env /var/lib/instatic/sites/alpha ' +
+      '/etc/instatic/backup-keys/alpha ' +
+      '/var/lib/instatic/backup-work/alpha/site.db:/var/lib/instatic/sites/alpha/site.db',
+  ])
+  expect(args.slice(-3)).toEqual(['/usr/bin/restic', '--no-cache', 'backup'])
+  const dump = '/var/lib/instatic/backup-work/alpha/database.dump'
+  expect(archivePlan({ ...capture, database: dump }, '/jail', nonce).join('\n')).toContain(' ' + dump + '\n')
+  expect(() => archivePlan({ ...capture, id: '../beta' }, '/jail', nonce)).toThrow('Invalid site ID')
+  expect(() => archivePlan(capture, '/jail', 'x y')).toThrow('Invalid capture ID')
+})
+
+test('only connected visitors of one site count as open requests', () => {
+  const table = `Num       RefCount Protocol Flags    Type St Inode Path
+0000000000000000: 00000002 00000000 00010000 0001 01 21501 /run/instatic-alpha/cms.sock
+0000000000000000: 00000003 00000000 00000000 0001 03 21777 /run/instatic-alpha/cms.sock
+0000000000000000: 00000003 00000000 00000000 0001 03 21778
+0000000000000000: 00000003 00000000 00000000 0001 03 21779 /run/instatic-beta/cms.sock
+0000000000000000: 00000003 00000000 00000000 0001 03 21780 /run/instatic-alpha/cms.sock.site`
+  expect(openRequests(table, '/run/instatic-alpha/cms.sock')).toBe(1)
+})
+
+test('visitors are admitted by the site account only after an update lets them', () => {
+  const rule = proxyAccess('alpha')
+  expect(rule).toContain('! test -e /run/instatic.hold/alpha')
+  expect(rule).toMatch(/cms\.sock && \S+ -sfn cms\.sock \/run\/instatic-alpha\/gate\.sock'/)
+  // Changing an ACL as root would follow a link planted by the site.
+  expect(rule).not.toMatch(/Exec\w+=[+!-]/)
+})

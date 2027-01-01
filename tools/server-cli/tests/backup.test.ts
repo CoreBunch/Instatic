@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
   captureBackup,
+  clearDeadLocks,
   initRepository,
   listBackups,
   stageRestore,
@@ -26,6 +27,8 @@ import {
   type BackupOptions,
 } from '../src/backup'
 import { paths, siteEnvironment } from '../src/service'
+import { workParent } from '../src/postgresBackup'
+import { testSite } from './testSite'
 import { s3Backup, s3Config, s3Dir } from '../src/backupS3'
 
 const id = 'alpha'
@@ -44,7 +47,7 @@ let data: string
 
 beforeEach(() => {
   root = mkdtempSync(join(realpathSync(tmpdir()), 'instatic-backup-'))
-  options = { id, root, restic, repository: join(root, 'repo'), passwordFile: join(root, 'password') }
+  options = { id, root, restic, repository: join(root, 'repo'), passwordFile: join(root, 'password'), live: testSite(root, restic) }
   staging = join(root, 'staging')
   data = join(root, site.dataDir)
   env = join(root, site.configDir, 'site.env')
@@ -54,6 +57,7 @@ beforeEach(() => {
     dirname(env),
     dirname(join(root, site.release)),
     join(data, 'uploads'),
+    join(root, workParent),
   ]) {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
   }
@@ -101,6 +105,55 @@ test('refuses symlinks to external files and unsupported version targets', () =>
   rmSync(join(root, site.release))
   symlinkSync('/elsewhere/1.0.0', join(root, site.release))
   expect(() => captureBackup(options)).toThrow('release pin')
+})
+
+test('a site that changes while it is read is saved again, and never half', () => {
+  const pointer = join(data, 'uploads/published/current')
+  mkdirSync(dirname(pointer))
+  writeFileSync(pointer, 'a')
+  const calls: string[] = []
+  const output = JSON.stringify({ message_type: 'summary', snapshot_id: 'a'.repeat(64) })
+  // Only the incomplete snapshot is forgotten.
+  const recorder = join(root, 'recorder')
+  writeFileSync(recorder, '#!/bin/sh\nwhile [ "$1" != forget ]; do shift; done\necho "$@" >> forgotten\n', { mode: 0o700 })
+  const run = (attempt: (count: number) => number) =>
+    captureBackup({
+      ...options,
+      restic: recorder,
+      live: {
+        ...testSite(root, restic),
+        archive: ({ database }) => {
+          expect(new Database(database, { readonly: true }).query('SELECT count(*) AS n FROM media_assets').get()).toEqual({ n: 1 })
+          calls.push('archive')
+          return { exitCode: attempt(calls.length), output }
+        },
+      },
+    })
+  run((count) => {
+    if (count === 1) return 3
+    if (count === 2) {
+      rmSync(pointer)
+      writeFileSync(pointer, 'b' + count)
+    }
+    return 0
+  })
+  expect(calls).toHaveLength(3)
+  expect(readFileSync(join(root, 'forgotten'), 'utf8').trim().split('\n')).toHaveLength(2)
+  calls.length = 0
+  expect(() => run(() => 3)).toThrow('kept changing')
+  expect(calls).toHaveLength(4)
+  calls.length = 0
+  expect(() => run(() => 1)).toThrow('restic backup failed')
+  expect(calls).toHaveLength(1)
+  expect(readdirSync(join(root, workParent))).toEqual([])
+})
+
+test('a leftover work directory from an interrupted backup does not block the next one', () => {
+  mkdirSync(join(root, workParent, id), { mode: 0o700 })
+  writeFileSync(join(root, workParent, id, 'site.db'), 'partial')
+  expect(() =>
+    captureBackup({ ...options, live: { ...testSite(root, restic), archive: () => ({ exitCode: 1, output: '' }) } })
+  ).toThrow('restic backup failed')
 })
 
 test('never saves a pending Manager restore or transfer', () => {
@@ -158,6 +211,24 @@ test.skipIf(!existsSync(restic))(
 )
 
 test.skipIf(!existsSync(restic))(
+  'a backup killed half way does not block the next one',
+  async () => {
+    const base = ['--no-cache', '-r', options.repository, '--password-file', options.passwordFile]
+    execFileSync(restic, [...base, 'init'])
+    const locks = () => readdirSync(join(options.repository, 'locks'))
+    const cut = Bun.spawn([restic, ...base, 'backup', '--stdin'], { stdin: 'pipe', stdout: 'ignore' })
+    while (!locks().length) await Bun.sleep(20)
+    clearDeadLocks(options)
+    expect(locks()).toHaveLength(1)
+    cut.kill('SIGKILL')
+    await cut.exited
+    clearDeadLocks(options)
+    expect(locks()).toHaveLength(0)
+  },
+  30_000
+)
+
+test.skipIf(!existsSync(restic))(
   'retention keeps a second copy, and a damaged repository blocks expiration',
   () => {
     const run = (...args: string[]) =>
@@ -199,7 +270,8 @@ test.skipIf(!existsSync(restic))(
     expect(() => captureBackup(options).finish()).toThrow('restic')
     expect(listBackups(options)).toEqual(retained)
   },
-  90_000
+  // restic retries a damaged file for most of a minute, twice here.
+  240_000
 )
 
 test('init refuses unmarked resources, symlinks, overlapping paths and failed restic setup', () => {

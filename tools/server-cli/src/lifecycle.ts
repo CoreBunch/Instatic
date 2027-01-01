@@ -6,7 +6,7 @@ import { managedDirectory, protectedText, run } from './host'
 import { environmentValue, paths, serviceUnit } from './service'
 import { checkData, installEnvironment, siteIdentity, waitForSite, validateRelease } from './install'
 import { releaseName } from './release'
-import { proxyAccess } from './proxy'
+import { pauseVisitors, proxyAccess } from './proxy'
 
 const Entry = Type.Object({
   __REALTIME_TIMESTAMP: Type.String({ pattern: '^[0-9]{1,17}$' }),
@@ -104,8 +104,6 @@ export async function lifecycle(args: string[]) {
     ])
     return { id, version, events: journalSummary(id, raw) }
   }
-  if (lstatSync('/run/instatic.admin/backup-' + id + '.restart', { throwIfNoEntry: false }))
-    throw new Error('Resume the interrupted backup before changing service state')
   if (action === 'stop') {
     ctl('stop', unit)
     if (field('ActiveState') !== 'inactive') throw new Error('Site did not stop cleanly')
@@ -116,6 +114,7 @@ export async function lifecycle(args: string[]) {
   // otherwise stop a healthy site and then hit its crash-loop burst limit.
   // Reset only this administrator-selected unit after all preflight checks.
   ctl('reset-failed', unit)
+  if (action === 'restart') await pauseVisitors(id)
   ctl(action, unit)
   const result = await waitForSite(id)
   if (result.version !== version) throw new Error('Unexpected running release')
