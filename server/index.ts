@@ -299,6 +299,9 @@ async function shutdown(signal: string, exitCode = 0): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
   console.log(`[server] ${signal} received — finishing open requests and flushing collab docs before exit`)
+  // Start no more emails. The one being sent gets all the time there is, or it
+  // could go out again after the restart.
+  const mailStopped = Promise.all([stopCampaigns(), stopMailQueue()])
   // Save right away as well. A supervisor with little patience could end the
   // process before the open requests are done.
   await Promise.all([
@@ -313,11 +316,9 @@ async function shutdown(signal: string, exitCode = 0): Promise<void> {
   } catch (err) {
     console.error('[server] collab flush on shutdown failed:', err)
   }
-  // Emails a request handed over a moment ago reach the queue first; then
-  // the one being sent finishes. The rest waits in the queue.
+  // Emails a request handed over a moment ago wait in the queue for the restart.
   await flushBackgroundMail()
-  await stopCampaigns()
-  await stopMailQueue()
+  await mailStopped
   process.exit(exitCode)
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))

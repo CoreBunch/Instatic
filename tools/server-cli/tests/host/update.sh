@@ -14,10 +14,12 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 say() { printf '\n== %s\n' "$*"; }
 fail() {
+  trap - ERR
   echo "FAILED: $*"
+  cat "$work/error" 2>/dev/null || true
   ls -la $config /var/lib/instatic/hold /var/lib/instatic/updates || true
   systemctl status --no-pager 'instatic*' | tail -60 || true
-  journalctl --no-pager -n 80 -u 'instatic*' || true
+  journalctl --no-pager -n 120 -u 'instatic*' || true
   exit 1
 }
 trap 'fail "line $LINENO"' ERR
@@ -110,7 +112,7 @@ unused=$(exports)
 visitors
 late second
 if instatic update shop 1.1.91 "$releases/1.1.91" 2> "$work/error"; then fail 'expected a failed update'; fi
-grep -q 'The site is back on 1.1.90' "$work/error" || { cat "$work/error"; fail 'unexpected error'; }
+grep -q 'The site is back on 1.1.90' "$work/error" || fail 'unexpected error'
 wait $writer
 settle 'failed update'
 version 1.1.90

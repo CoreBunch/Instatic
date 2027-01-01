@@ -20,32 +20,25 @@ done
 (cd "$out/1.1.0" && sha256sum --check --ignore-missing instatic-*-checksums.txt)
 
 cd "$root"
-cp package.json "$out/package.json"
-trap 'cp "$out/package.json" "$root/package.json"' EXIT
+cp package.json server/index.ts "$out/"
+trap 'cp "$out/package.json" "$root/"; cp "$out/index.ts" "$root/server/"' EXIT
 # 1.1.90 is this source tree. 1.1.91 passes its rehearsal and breaks on the live site.
 for version in 1.1.90 1.1.91; do
   sed -i "s/^  \"version\": .*/  \"version\": \"$version\",/" package.json
+  if [[ $version = 1.1.91 ]]; then
+    cat - "$out/index.ts" > server/index.ts <<'X'
+if (process.env.INSTATIC_SOCKET?.startsWith('/run/instatic-shop/')) {
+  await Bun.write('/var/lib/instatic/sites/shop/site.db', 'broken')
+  process.exit(1)
+}
+X
+  fi
   bun scripts/build-server-artifact.ts linux-$arch
   mkdir "$out/$version"
   (cd tools/server-cli && bun build src/cli.ts --compile --define "INSTATIC_CLI_RELEASE=\"$version\"" \
     --outfile "$out/$version/instatic-cli-$version-linux-$arch")
   cp .tmp/server-artifacts/instatic-server-$version-linux-$arch.tar.gz "$out/$version/"
 done
-
-cd "$out/1.1.91"
-name=instatic-server-1.1.91-linux-$arch
-tar -xzf $name.tar.gz
-mv $name/instatic-server $name/instatic-server.real
-cat > $name/instatic-server <<'X'
-#!/usr/bin/dash
-case "$INSTATIC_SOCKET" in
-  /run/instatic-shop/*) echo broken > /var/lib/instatic/sites/shop/site.db; exit 1 ;;
-esac
-exec "${0%/*}/instatic-server.real" "$@"
-X
-chmod 755 $name/instatic-server
-tar -czf $name.tar.gz $name
-rm -r $name
 
 for version in 1.1.90 1.1.91; do
   cd "$out/$version"

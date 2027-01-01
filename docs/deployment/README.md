@@ -59,10 +59,13 @@ effect on origin checks. Enabling it on a TCP listener prevents startup.
 
 On `SIGTERM` the server stops accepting connections and saves open editor
 documents and queued email, while open requests get up to five seconds to
-finish. Streams of open admin tabs end at once and reconnect. Then it exits. To hide a restart from visitors, let the reverse proxy retry a refused
-connection instead of answering 502 at once (Caddy's `lb_try_duration`, with
-`keepalive off` towards the site). The [Server CLI](../../tools/server-cli/README.md)
-configures this for the sites it manages.
+finish. Streams of open admin tabs end at once and reconnect. Then it exits.
+
+A reverse proxy can hide a restart from page views by retrying a refused
+connection. Let it retry only refused connections, never a request that already
+reached the site. Form submissions and uploads can still fail. The
+[Server CLI](../../tools/server-cli/README.md) configures all of this for the
+sites it manages.
 
 Generate `INSTATIC_SECRET_KEY` with `bun run scripts/generate-secret-key.ts` before adding Anthropic, OpenAI, or OpenRouter credentials or enabling TOTP MFA in production. Without it, the admin can load but saving reversible secrets fails because there is no stable encryption key.
 
