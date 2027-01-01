@@ -28,7 +28,9 @@
 import { Marked, type Tokens, type Token } from 'marked'
 import { isRawHtmlBlock } from './htmlPassthrough'
 import { inlineToMarkdown } from './inlineMarkdown'
-import { sameMark, type JSONMark, type JSONNode } from './proseMirrorJson'
+import { htmlTokenIs, inlineTokensToBlocks, inlineTokensToNodes, mediaNode } from './inlineTokens'
+import { startWithParagraph, type JSONNode } from './proseMirrorJson'
+import { cellToMarkdown, cellTokensToBlocks } from './tableCells'
 
 type DocNode = JSONNode & { type: 'doc' }
 
@@ -111,7 +113,7 @@ function tokensToBlockNodes(tokens: Token[]): JSONNode[] {
 function tokenToBlockNode(token: Token): JSONNode | JSONNode[] | null {
   switch (token.type) {
     case 'paragraph':
-      return paragraphTokenToNode(token as Tokens.Paragraph)
+      return inlineTokensToBlocks((token as Tokens.Paragraph).tokens)
     case 'heading':
       return headingTokenToNode(token as Tokens.Heading)
     case 'blockquote':
@@ -151,48 +153,9 @@ function tokenToBlockNode(token: Token): JSONNode | JSONNode[] | null {
   }
 }
 
-function paragraphTokenToNode(token: Tokens.Paragraph): JSONNode | JSONNode[] {
-  // An "image-only" paragraph (just `![alt](src)`) is promoted to a
-  // block-level media node — that's the shape the editor renders, and
-  // the shape the publisher already supports.
-  const inline = token.tokens ?? []
-  if (inline.length === 1 && inline[0].type === 'image') {
-    const img = inline[0] as Tokens.Image
-    return mediaNode('image', img.href, img.text)
-  }
-
-  // Multiple inline tokens but the only non-text content is an image →
-  // split the paragraph at the image boundary.
-  const onlyImagesAndText = inline.every((t) => t.type === 'image' || t.type === 'text' || t.type === 'space')
-  if (onlyImagesAndText && inline.some((t) => t.type === 'image')) {
-    const nodes: JSONNode[] = []
-    let buffer: Token[] = []
-    const flush = () => {
-      if (buffer.length === 0) return
-      const content = inlineTokensToNodes(buffer, [])
-      if (content.length > 0) nodes.push({ type: 'paragraph', content })
-      buffer = []
-    }
-    for (const t of inline) {
-      if (t.type === 'image') {
-        flush()
-        const img = t as Tokens.Image
-        nodes.push(mediaNode('image', img.href, img.text))
-      } else {
-        buffer.push(t)
-      }
-    }
-    flush()
-    return nodes
-  }
-
-  const content = inlineTokensToNodes(inline, [])
-  return { type: 'paragraph', content: content.length > 0 ? content : undefined }
-}
-
 function headingTokenToNode(token: Tokens.Heading): JSONNode {
   const level = clampHeadingLevel(token.depth)
-  const content = inlineTokensToNodes(token.tokens ?? [], [])
+  const content = inlineTokensToNodes(token.tokens)
   return {
     type: 'heading',
     attrs: { level },
@@ -205,11 +168,7 @@ function listTokenToNode(token: Tokens.List): JSONNode {
     // A list item's `tokens` may be a flat list of inline tokens (tight
     // list) or a sequence of block tokens (loose list). Normalise by
     // wrapping any leading inline run in a paragraph.
-    const itemBlocks = listItemTokensToBlocks(item.tokens)
-    return {
-      type: 'listItem',
-      content: itemBlocks.length > 0 ? itemBlocks : [emptyParagraph()],
-    }
+    return { type: 'listItem', content: startWithParagraph(listItemTokensToBlocks(item.tokens)) }
   })
 
   if (token.ordered) {
@@ -227,9 +186,7 @@ function listItemTokensToBlocks(tokens: Token[]): JSONNode[] {
   const blocks: JSONNode[] = []
   let inlineBuffer: Token[] = []
   const flushInline = () => {
-    if (inlineBuffer.length === 0) return
-    const content = inlineTokensToNodes(inlineBuffer, [])
-    if (content.length > 0) blocks.push({ type: 'paragraph', content })
+    blocks.push(...inlineTokensToBlocks(inlineBuffer))
     inlineBuffer = []
   }
   for (const token of tokens) {
@@ -260,213 +217,17 @@ function tableTokenToNode(token: Tokens.Table): JSONNode {
     type: 'tableRow',
     content: token.header.map((cell) => ({
       type: 'tableHeader',
-      content: [paragraphFromInline(cell.tokens)],
+      content: cellTokensToBlocks(cell.tokens),
     })),
   }
   const bodyRows: JSONNode[] = token.rows.map((row) => ({
     type: 'tableRow',
     content: row.map((cell) => ({
       type: 'tableCell',
-      content: [paragraphFromInline(cell.tokens)],
+      content: cellTokensToBlocks(cell.tokens),
     })),
   }))
   return { type: 'table', content: [headerRow, ...bodyRows] }
-}
-
-function paragraphFromInline(tokens: Token[]): JSONNode {
-  const content = inlineTokensToNodes(tokens ?? [], [])
-  return { type: 'paragraph', content: content.length > 0 ? content : undefined }
-}
-
-// ---------------------------------------------------------------------------
-// Inline token walker — accumulates marks down the recursion stack
-// ---------------------------------------------------------------------------
-
-function inlineTokensToNodes(tokens: Token[], marks: JSONMark[]): JSONNode[] {
-  const out: JSONNode[] = []
-  pushInlineGroup(out, tokens, marks)
-  return mergeAdjacentText(out)
-}
-
-/**
- * Expand inline `<u>` … `</u>` HTML pairs into synthetic `instaticUnderline`
- * tokens, then walk each resulting token with the given mark stack.
- * Called at the entry point AND whenever the walker recurses into a
- * marked child group (em / strong / del / link / instaticUnderline), so nested
- * underlines inside bold / italic / etc. survive the round-trip.
- *
- * Markdown has no native underline syntax — we round-trip it as inline
- * HTML, which is the only stable way to keep underline marks across
- * save + reload cycles.
- */
-function pushInlineGroup(out: JSONNode[], tokens: Token[], marks: JSONMark[]): void {
-  const expanded = expandInlineHtmlMarkPairs(tokens, '<u>', '</u>', 'instaticUnderline')
-  for (const token of expanded) pushInline(out, token, marks)
-}
-
-function expandInlineHtmlMarkPairs(
-  tokens: Token[],
-  openTag: string,
-  closeTag: string,
-  syntheticType: string,
-): Token[] {
-  const out: Token[] = []
-  let i = 0
-  while (i < tokens.length) {
-    const t = tokens[i]
-    if (t.type === 'html' && htmlTokenIs(t, openTag)) {
-      // Scan ahead for the matching close tag at the same nesting level.
-      let depth = 1
-      let j = i + 1
-      while (j < tokens.length && depth > 0) {
-        const candidate = tokens[j]
-        if (candidate.type === 'html') {
-          if (htmlTokenIs(candidate, openTag)) depth++
-          else if (htmlTokenIs(candidate, closeTag)) depth--
-        }
-        if (depth === 0) break
-        j++
-      }
-      if (j < tokens.length && depth === 0) {
-        const inner = tokens.slice(i + 1, j)
-        out.push({
-          type: syntheticType,
-          raw: '',
-          tokens: expandInlineHtmlMarkPairs(inner, openTag, closeTag, syntheticType),
-        } as unknown as Token)
-        i = j + 1
-        continue
-      }
-    }
-    out.push(t)
-    i++
-  }
-  return out
-}
-
-function htmlTokenIs(token: Token, tag: string): boolean {
-  if (token.type !== 'html') return false
-  const text = ((token as Tokens.HTML).text ?? '').trim().toLowerCase()
-  return text === tag.toLowerCase()
-}
-
-function pushInline(out: JSONNode[], token: Token, marks: JSONMark[]): void {
-  switch (token.type) {
-    case 'text': {
-      const t = token as Tokens.Text
-      // Marked nests inline tokens inside `text` when it contains parsed
-      // children (e.g. links inside a text span). Honour that.
-      if (t.tokens && t.tokens.length > 0) {
-        for (const inner of t.tokens) pushInline(out, inner, marks)
-      } else if (t.text) {
-        out.push(textNode(decodeEntities(t.text), marks))
-      }
-      return
-    }
-    case 'escape': {
-      out.push(textNode((token as Tokens.Escape).text, marks))
-      return
-    }
-    case 'em': {
-      pushInlineGroup(out, (token as Tokens.Em).tokens ?? [], addMark(marks, { type: 'italic' }))
-      return
-    }
-    case 'strong': {
-      pushInlineGroup(out, (token as Tokens.Strong).tokens ?? [], addMark(marks, { type: 'bold' }))
-      return
-    }
-    case 'del': {
-      pushInlineGroup(out, (token as Tokens.Del).tokens ?? [], addMark(marks, { type: 'strike' }))
-      return
-    }
-    case 'codespan': {
-      out.push(textNode(decodeEntities((token as Tokens.Codespan).text), addMark(marks, { type: 'code' })))
-      return
-    }
-    case 'link': {
-      const link = token as Tokens.Link
-      // The title is only set when the markdown has one, so a link without
-      // a title keeps the same attrs it always had.
-      const linkMark: JSONMark = {
-        type: 'link',
-        attrs: link.title ? { href: link.href, title: link.title } : { href: link.href },
-      }
-      pushInlineGroup(out, link.tokens ?? [], addMark(marks, linkMark))
-      return
-    }
-    case 'image': {
-      // Inline image embedded mid-paragraph — render as a media node
-      // sibling. Tiptap's schema doesn't allow inline non-text nodes
-      // inside paragraphs by default; pushing it as a sibling at the
-      // block level via the paragraph walker is handled above. Here we
-      // fall through to plain alt-text so paragraphs still serialise.
-      const img = token as Tokens.Image
-      if (img.text) out.push(textNode(img.text, marks))
-      return
-    }
-    case 'br':
-      out.push({ type: 'hardBreak' })
-      return
-    case 'html': {
-      // The serialiser writes a hard break as inline `<br>`.
-      if (htmlTokenIs(token, '<br>')) {
-        out.push({ type: 'hardBreak' })
-        return
-      }
-      const raw = (token as Tokens.HTML).text
-      if (raw) out.push(textNode(raw, marks))
-      return
-    }
-    case 'instaticUnderline': {
-      const inner = (token as unknown as { tokens?: Token[] }).tokens ?? []
-      pushInlineGroup(out, inner, addMark(marks, { type: 'underline' }))
-      return
-    }
-    default: {
-      const text = (token as { text?: string }).text
-      if (typeof text === 'string') out.push(textNode(decodeEntities(text), marks))
-    }
-  }
-}
-
-function textNode(text: string, marks: JSONMark[]): JSONNode {
-  return marks.length > 0
-    ? { type: 'text', text, marks: marks.map(cloneMark) }
-    : { type: 'text', text }
-}
-
-function addMark(marks: JSONMark[], mark: JSONMark): JSONMark[] {
-  if (marks.some((m) => sameMark(m, mark))) return marks
-  return [...marks, mark]
-}
-
-function cloneMark(mark: JSONMark): JSONMark {
-  return mark.attrs ? { type: mark.type, attrs: { ...mark.attrs } } : { type: mark.type }
-}
-
-function mergeAdjacentText(nodes: JSONNode[]): JSONNode[] {
-  const out: JSONNode[] = []
-  for (const node of nodes) {
-    const previous = out[out.length - 1]
-    if (
-      node.type === 'text' &&
-      previous &&
-      previous.type === 'text' &&
-      sameMarks(previous.marks, node.marks)
-    ) {
-      previous.text = (previous.text ?? '') + (node.text ?? '')
-    } else {
-      out.push(node)
-    }
-  }
-  return out
-}
-
-function sameMarks(a: JSONMark[] | undefined, b: JSONMark[] | undefined): boolean {
-  const aArr = a ?? []
-  const bArr = b ?? []
-  if (aArr.length !== bArr.length) return false
-  return aArr.every((mark, index) => sameMark(mark, bArr[index]))
 }
 
 // ---------------------------------------------------------------------------
@@ -483,11 +244,13 @@ function blockNodeToMarkdown(node: JSONNode): string {
       const content = node.content ?? []
       const raw = content.every((child) => child.type === 'text' && !child.marks?.length)
         ? content.map((child) => child.text ?? '').join('') : ''
-      return isRawHtmlBlock(raw) ? raw : inlineToMarkdown(content)
+      return isRawHtmlBlock(raw) ? raw : escapeBlockStarts(inlineToMarkdown(content))
     }
     case 'heading': {
       const level = clampHeadingLevel(numberAttr(node, 'level', 2))
-      return `${'#'.repeat(level)} ${inlineToMarkdown(node.content ?? [])}`
+      // A heading ends at a loose run of `#`, which markdown reads as decoration.
+      const text = inlineToMarkdown(node.content ?? []).replace(/(^|\s)(#+\s*)$/, '$1\\$2')
+      return `${'#'.repeat(level)} ${text}`
     }
     case 'blockquote':
       return blockNodesToMarkdown(node.content ?? [])
@@ -539,8 +302,8 @@ function tableToMarkdown(node: JSONNode): string {
   const rows = node.content ?? []
   if (rows.length === 0) return ''
   const headerRow = rows[0]
-  const headerCells = (headerRow.content ?? []).map(cellToInline)
-  const bodyRows = rows.slice(1).map((row) => (row.content ?? []).map(cellToInline))
+  const headerCells = (headerRow.content ?? []).map(cellToMarkdown)
+  const bodyRows = rows.slice(1).map((row) => (row.content ?? []).map(cellToMarkdown))
   const columnCount = Math.max(headerCells.length, ...bodyRows.map((row) => row.length))
   if (columnCount === 0) return ''
   const pad = (cells: string[]) => {
@@ -554,19 +317,19 @@ function tableToMarkdown(node: JSONNode): string {
   return body.length > 0 ? `${header}\n${separator}\n${body}` : `${header}\n${separator}`
 }
 
-function cellToInline(cell: JSONNode): string {
-  const paragraphs = (cell.content ?? []).filter((c) => c.type === 'paragraph')
-  return escapeCellPipes(paragraphs.map((p) => inlineToMarkdown(p.content ?? [])).join(' '))
-}
-
 /**
- * A bare `|` ends the cell, also inside code. The parser takes one backslash
- * off each escaped pipe before it reads the cell, so `\\|` stays a backslash
- * and a pipe. Code that already holds `\|` cannot be written in a table with
- * its backslash: it is left alone, which keeps the cells and loses only that.
+ * Escape what would turn a line of a paragraph into another block: list
+ * markers, `#`, `>`, rules, table separators and, under another line, the
+ * `=` underline of a heading. Spaces at the start go too, since markdown
+ * ignores up to three and reads four as code. A later line that is indented
+ * by four or more cannot start a block, so it is left as it is.
  */
-function escapeCellPipes(cell: string): string {
-  return cell.replace(/(\\*)\|/g, (pipe, slashes: string) => (slashes.length % 2 === 0 ? `${slashes}\\|` : pipe))
+function escapeBlockStarts(paragraph: string): string {
+  return paragraph
+    .replace(/^[ \t]+/, '')
+    .replace(/^( {0,3})(?=[-+](?:[ \t]|$)|[-:|][-:| \t]*$|#{1,6}(?:[ \t]|$)|>)/gm, '$1\\')
+    .replace(/^( {0,3}\d{1,9})(?=[.)](?:[ \t]|$))/gm, '$1\\')
+    .replace(/(\n {0,3})(?==+[ \t]*(?:\n|$))/g, '$1\\')
 }
 
 // ---------------------------------------------------------------------------
@@ -581,13 +344,6 @@ function clampHeadingLevel(level: number): 2 | 3 | 4 {
 
 function emptyParagraph(): JSONNode {
   return { type: 'paragraph' }
-}
-
-function mediaNode(mediaType: 'image' | 'video', src: string, alt: string): JSONNode {
-  return {
-    type: 'media',
-    attrs: { mediaType, src, alt },
-  }
 }
 
 function isInlineTokenType(type: string): boolean {
@@ -613,17 +369,6 @@ function numberAttr(node: JSONNode, key: string, fallback: number): number {
 function stringAttr(node: JSONNode, key: string, fallback: string): string {
   const value = node.attrs?.[key]
   return typeof value === 'string' ? value : fallback
-}
-
-function decodeEntities(text: string): string {
-  // Marked HTML-encodes `&`, `<`, `>`, `"`, `'`; decode the fixed set back.
-  // `&amp;` MUST be last, else `&amp;lt;`→`<` double-unescapes (js/double-escaping).
-  return text
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
 }
 
 /**

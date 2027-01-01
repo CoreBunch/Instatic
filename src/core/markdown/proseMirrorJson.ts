@@ -1,6 +1,7 @@
 /**
  * ProseMirror JSON shape shared by the markdown parser
- * (`markdownDocument.ts`) and the inline serialiser (`inlineMarkdown.ts`).
+ * (`markdownDocument.ts`, `inlineTokens.ts`), the inline serialiser
+ * (`inlineMarkdown.ts`) and the table cell codec (`tableCells.ts`).
  *
  * Just enough of it: we don't pull in @tiptap/pm here so these modules stay
  * usable from non-DOM contexts like Bun tests.
@@ -28,4 +29,9 @@ export function sameMark(a: JSONMark, b: JSONMark): boolean {
     if (aAttrs[key] !== bAttrs[key]) return false
   }
   return true
+}
+
+/** A list item has to open with a paragraph, even an empty one. */
+export function startWithParagraph(blocks: JSONNode[]): JSONNode[] {
+  return blocks[0]?.type === 'paragraph' ? blocks : [{ type: 'paragraph' }, ...blocks]
 }
