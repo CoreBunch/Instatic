@@ -10,7 +10,7 @@
  *
  * Why these chunks
  * ----------------
- * `index` and `react-vendor` are downloaded on **every** admin first paint
+ * `admin-main` and `react-vendor` are downloaded on **every** admin first paint
  * — they are the cost of opening any /admin route. `cmsAuth` is the narrow
  * pre-auth client; it deliberately replaced the old full persistence barrel
  * on startup. `validation-vendor` is still eager because boot responses use
@@ -18,7 +18,7 @@
  * chunk so React startup cannot accidentally depend on it again.
  *
  * `CodeMirrorEditor` is the heaviest lazy chunk and the most attractive
- * target for regression (a single static import unifies it with `index`
+ * target for regression (a single static import unifies it with `admin-main`
  * — the codemirror-lazy-only gate prevents that *path*, this gate
  * prevents the *size* from growing unnoticed).
  *
@@ -78,8 +78,13 @@ const BUDGETS: ChunkBudget[] = [
   // Top-level eager chunks (loaded on every /admin first paint).
   {
     prefix: 'index-',
+    maxBytes: 1_000,
+    rationale: 'hands over to admin-main and holds no code of its own (current 57 B)',
+  },
+  {
+    prefix: 'admin-main-',
     maxBytes: 40_000,
-    rationale: 'admin entry chunk (current ~25 KB raw / 9 KB gzipped)',
+    rationale: 'admin start code (current ~30 KB raw)',
   },
   {
     prefix: 'react-vendor-',

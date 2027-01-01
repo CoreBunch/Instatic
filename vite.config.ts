@@ -209,6 +209,12 @@ export default defineConfig({
       // resolve through their own chunks.
       preserveEntrySignatures: 'allow-extension',
       output: {
+        // The app's start file gets a chunk of its own, which would be named
+        // after the checkout folder. `bundle-size-budgets.test.ts` needs a fixed name.
+        chunkFileNames: (chunk) =>
+          chunk.moduleIds.some((id) => id.endsWith('/src/admin/main.tsx'))
+            ? 'assets/admin-main-[hash].js'
+            : 'assets/[name]-[hash].js',
         codeSplitting: {
           includeDependenciesRecursively: false,
           groups: [{ name: vendorChunkName, debugName: 'vendor' }],
