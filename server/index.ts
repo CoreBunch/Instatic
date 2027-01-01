@@ -301,7 +301,9 @@ async function shutdown(signal: string, exitCode = 0): Promise<void> {
   console.log(`[server] ${signal} received — finishing open requests and flushing collab docs before exit`)
   // Start no more emails. The one being sent gets all the time there is, or it
   // could go out again after the restart.
-  const mailStopped = Promise.all([stopCampaigns(), stopMailQueue()])
+  const mailStopped = Promise.all([stopCampaigns(), stopMailQueue()]).catch((err: unknown) => {
+    console.error('[server] stopping email on shutdown failed:', err)
+  })
   // Save right away as well. A supervisor with little patience could end the
   // process before the open requests are done.
   await Promise.all([

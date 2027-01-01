@@ -64,8 +64,8 @@ withCaddy('a page view that reached the site is never repeated', async () => {
   // curl sends any method, which fetch does not.
   const methods = ['GET', 'POST', 'DELETE', 'NONE']
   for (const method of methods) {
-    const child = Bun.spawnSync(['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', method, url + '/crash'])
-    expect(child.stdout.toString()).toBe('502')
+    const child = Bun.spawn(['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', method, url + '/crash'])
+    expect(await new Response(child.stdout).text()).toBe('502')
   }
   await Bun.sleep(500)
   expect(visits).toBe(methods.length)

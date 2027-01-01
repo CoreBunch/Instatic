@@ -134,14 +134,18 @@ export async function uninterrupted<T>(action: () => Promise<T>) {
   }
 }
 
-export function run(command: string, args: string[], input?: Uint8Array) {
-  const child = Bun.spawnSync([command, ...args], {
+export function spawn(command: string, args: string[], input?: Uint8Array) {
+  return Bun.spawnSync([command, ...args], {
     stdin: input ?? 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
     detached,
     env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C' },
   })
+}
+
+export function run(command: string, args: string[], input?: Uint8Array) {
+  const child = spawn(command, args, input)
   if (!child.success) throw new Error(command + ' failed, exit ' + child.exitCode)
   return child.stdout.toString().trim()
 }

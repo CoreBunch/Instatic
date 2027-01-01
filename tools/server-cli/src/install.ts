@@ -26,7 +26,7 @@ import { assertPostgresProvision } from './postgresProvision'
 import { checkOperation, hostIdentity, receipt, projectFingerprint } from './installationReceipt'
 import { assertAvailableId } from './siteLabel'
 import { checkSpace } from './storage'
-import { createOnce, managedDirectory, protectedText, run, syncDirectory } from './host'
+import { createOnce, managedDirectory, protectedText, run, spawn, syncDirectory } from './host'
 
 const releases = '/opt/instatic/releases'
 const exists = (path: string) => !!lstatSync(path, { throwIfNoEntry: false })
@@ -136,7 +136,7 @@ export function stageRelease(version: string, dir: string) {
 }
 
 function identity(user: string, table: 'passwd' | 'group' = 'passwd') {
-  const query = Bun.spawnSync(['/usr/bin/getent', table, user])
+  const query = spawn('/usr/bin/getent', [table, user])
   if (query.exitCode === 2) return null
   if (!query.success) throw new Error('Unable to verify service identity')
   return query.stdout.toString().trim().split(':')

@@ -307,5 +307,6 @@ export async function stopCampaigns(): Promise<void> {
   stopping = true
   setCampaignRefill(null)
   await running
-  await feeding
+  // Whoever started it reports a failure. Here it must only have ended.
+  await feeding?.catch(() => undefined)
 }
