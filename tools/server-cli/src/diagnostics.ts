@@ -1,14 +1,15 @@
 import { backupSchedule } from './backupCommands'
 import { installedService, lifecycle } from './lifecycle'
+import { rejectedUpdate } from './update'
 import { policyCommand } from './updatePolicy'
 
 async function policy(id: string) {
   try {
     const current = await policyCommand(['update-policy', id])
     if ('mode' in current && current.mode === 'manual') return 'manual'
-    if ('enabled' in current && current.enabled) return 'security'
+    if ('enabled' in current && current.enabled && !rejectedUpdate(id)) return 'security'
   } catch {
-    // Surface changed pins, identity and unexpected timer states for root review.
+    // Surface changed pins, identity, a rejected update and unexpected timer states for root review.
   }
   return 'review'
 }

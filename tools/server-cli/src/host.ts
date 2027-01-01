@@ -116,6 +116,18 @@ export async function exclusive<T>(action: () => Promise<T>, waitForBackup = fal
   }
 }
 
+/** Keep going when somebody presses Ctrl-C or the connection closes between two steps that belong together. */
+export async function uninterrupted<T>(action: () => Promise<T>) {
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+  const ignore = () => {}
+  for (const signal of signals) process.on(signal, ignore)
+  try {
+    return await action()
+  } finally {
+    for (const signal of signals) process.off(signal, ignore)
+  }
+}
+
 export function run(command: string, args: string[], input?: Uint8Array) {
   const child = Bun.spawnSync([command, ...args], {
     stdin: input ?? 'ignore',

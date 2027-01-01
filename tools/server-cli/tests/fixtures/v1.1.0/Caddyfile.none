@@ -1,0 +1,17 @@
+{
+	admin unix//run/instatic.proxy/admin.sock {
+		origins localhost
+	}
+	auto_https disable_redirects
+	servers {
+		strict_sni_host on
+	}
+}
+
+http:// {
+	respond 421
+}
+
+https:// {
+	respond 421
+}

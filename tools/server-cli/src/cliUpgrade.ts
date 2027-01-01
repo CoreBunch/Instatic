@@ -68,6 +68,11 @@ export function installCli(version: string, dir: string, upgrade: boolean) {
     if (current === next) {
       if (run(bin, ['cli-version']) !== version) throw new Error('Unexpected installed version')
       createOnce(join(records, next), version)
+      // Release 1.1.0 replaces itself without the files below.
+      if (upgrade) {
+        requireQuietHost()
+        refreshProxy()
+      }
       installHostUnits()
       return { changed: false, version }
     }

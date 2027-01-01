@@ -19,7 +19,7 @@ import { SiteId } from './contract'
 import { createOnce, managedDirectory, protectedText, replace, run, syncDirectory } from './host'
 import { siteState, waitForSite } from './install'
 import { siteFingerprint } from './installationReceipt'
-import { installedService, requireStartable } from './lifecycle'
+import { installedService, requireStartable, stopSite } from './lifecycle'
 import { isolatedBoot } from './rehearse'
 import { visitorsHeld } from './proxy'
 import { paths, environmentValue, siteEnvironment, requireIdle } from './service'
@@ -141,7 +141,7 @@ export async function resumeRestore(id: string) {
   const forward = record.phase !== 'prepare'
   if (record.postgres && forward) await verifySwitch(id, work, protectedText(env), record.postgres, held)
   if (forward && held) {
-    if (recovery) ctl('stop', unit)
+    if (recovery) stopSite(site)
     if (site.field('ActiveState') !== 'inactive') throw new Error('Review site state before continuing')
     activate(record, work, site.uid)
     if (recovery) {
@@ -321,8 +321,7 @@ async function prepareRestore(
     try {
       createOnce(hold, unit)
       syncDirectory(configDir)
-      ctl('stop', unit)
-      if (field('ActiveState') !== 'inactive') throw new Error('Expected stopped site')
+      stopSite(site)
       const copy = await handleBackup(['backup', 'create', id], undefined, 'protect')
       if (!('exportId' in copy) || copy.version !== version || copy.database !== staged.database)
         throw new Error('Missing pre-restore export')

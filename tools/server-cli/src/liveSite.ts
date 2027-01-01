@@ -47,7 +47,9 @@ export interface LiveSite {
 /** Run as the site's own account. Write a consistent copy of its database to standard output. */
 export function copyDatabase(id: string) {
   const { dataDir } = paths(id)
-  const copy = join('/var/lib/instatic/tmp', id, 'copy-' + randomBytes(12).toString('hex') + '.db')
+  // One name, so that a copy cut off by a power loss is replaced by the next one.
+  const copy = join('/var/lib/instatic/tmp', id, 'backup-copy.db')
+  rmSync(copy, { recursive: true, force: true })
   try {
     const db = new Database(join(dataDir, 'site.db'), { readwrite: true, create: false })
     try {
@@ -76,6 +78,9 @@ function writeStandardOutput(path: string) {
   }
 }
 
+// Visitors come first on a small machine.
+const background = ['Nice=10', 'CPUWeight=20', 'IOSchedulingClass=idle', 'OOMScoreAdjust=500']
+
 // The archiver needs root to read the site and its encrypted repository. Give
 // it a root directory holding exactly those, so a link planted by the site
 // cannot lead anywhere else.
@@ -102,11 +107,7 @@ export function archivePlan(capture: Capture, jail: string, nonce: string) {
     'CapabilityBoundingSet=CAP_DAC_READ_SEARCH',
     'UMask=0077',
     'LimitCORE=0',
-    // Visitors come first on a small machine.
-    'Nice=10',
-    'CPUWeight=20',
-    'IOSchedulingClass=idle',
-    'OOMScoreAdjust=500',
+    ...background,
   ]
   return [
     '--quiet',
@@ -121,24 +122,57 @@ export function archivePlan(capture: Capture, jail: string, nonce: string) {
   ]
 }
 
+/**
+ * The copy runs as the site's account, which the site's own processes can
+ * interfere with. In a unit of its own nothing outlives it, and it cannot keep
+ * the host waiting for ever.
+ */
+export function copyPlan(id: string, nonce: string) {
+  if (!/^[a-f0-9]{24}$/.test(nonce)) throw new Error('Invalid copy ID')
+  const { user, dataDir } = paths(id)
+  const properties = [
+    'User=' + user,
+    'Group=' + user,
+    'WorkingDirectory=/',
+    'ProtectSystem=strict',
+    'ReadWritePaths=' + dataDir + ' /var/lib/instatic/tmp/' + id,
+    'ProtectHome=yes',
+    'PrivateDevices=yes',
+    'PrivateTmp=yes',
+    'PrivateNetwork=yes',
+    'PrivateIPC=yes',
+    'ProtectProc=invisible',
+    'NoNewPrivileges=yes',
+    'RestrictNamespaces=yes',
+    'RestrictAddressFamilies=AF_UNIX',
+    'CapabilityBoundingSet=',
+    'UMask=0077',
+    'LimitCORE=0',
+    ...background,
+    'RuntimeMaxSec=30min',
+    'TimeoutStopSec=15s',
+  ]
+  return [
+    '--quiet',
+    '--collect',
+    '--wait',
+    '--pipe',
+    '--service-type=exec',
+    '--unit=instatic.copy.' + nonce + '.service',
+    ...properties.map((property) => '--property=' + property),
+    cli,
+    'copy-database',
+    id,
+  ]
+}
+
 export const liveSite: LiveSite = {
   copyDatabase(id, target) {
-    const { user } = paths(id)
     const output = openSync(target, 'wx', 0o600)
     try {
       const child = Bun.spawnSync(
-        [
-          '/usr/bin/setpriv',
-          '--reuid=' + user,
-          '--regid=' + user,
-          '--clear-groups',
-          '--no-new-privs',
-          cli,
-          'copy-database',
-          id,
-        ],
+        ['/usr/bin/systemd-run', ...copyPlan(id, randomBytes(12).toString('hex'))],
         {
-          cwd: '/',
           stdin: 'ignore',
           stdout: output,
           stderr: 'ignore',

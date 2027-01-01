@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
-import { archivePlan } from '../src/liveSite'
+import { archivePlan, copyPlan } from '../src/liveSite'
 import { openRequests, proxyAccess } from '../src/proxy'
+import { copyArguments } from '../src/savedDatabase'
 
 const capture = {
   id: 'alpha',
@@ -32,6 +33,33 @@ test('the archiver sees one site and its repository, and only the repository is 
   expect(() => archivePlan(capture, '/jail', 'x y')).toThrow('Invalid capture ID')
 })
 
+test('the database is copied by the site account, in a unit that ends with everything it started', () => {
+  const args = copyPlan('alpha', nonce)
+  for (const property of [
+    'User=inst-alpha',
+    'Group=inst-alpha',
+    'ProtectSystem=strict',
+    'ReadWritePaths=/var/lib/instatic/sites/alpha /var/lib/instatic/tmp/alpha',
+    'CapabilityBoundingSet=',
+    'NoNewPrivileges=yes',
+    'PrivateNetwork=yes',
+    'RuntimeMaxSec=30min',
+  ])
+    expect(args).toContain('--property=' + property)
+  expect(args.join()).not.toContain('KillMode')
+  expect(args).toContain('--wait')
+  expect(args.slice(-3)).toEqual(['/usr/local/bin/instatic', 'copy-database', 'alpha'])
+  expect(() => copyPlan('../beta', nonce)).toThrow('Invalid site ID')
+  expect(() => copyPlan('alpha', 'x y')).toThrow('Invalid copy ID')
+})
+
+test('a kept database replaces a planted link instead of writing through it', () => {
+  const args = copyArguments('/kept/site.db', '/site/site.db')
+  expect(args).toContain('--remove-destination')
+  expect(args).toContain('--no-dereference')
+  expect(args.slice(-3)).toEqual(['--', '/kept/site.db', '/site/site.db'])
+})
+
 test('only connected visitors of one site count as open requests', () => {
   const table = `Num       RefCount Protocol Flags    Type St Inode Path
 0000000000000000: 00000002 00000000 00010000 0001 01 21501 /run/instatic-alpha/cms.sock
@@ -44,7 +72,7 @@ test('only connected visitors of one site count as open requests', () => {
 
 test('visitors are admitted by the site account only after an update lets them', () => {
   const rule = proxyAccess('alpha')
-  expect(rule).toContain('! test -e /run/instatic.hold/alpha')
+  expect(rule).toContain('! test -e /var/lib/instatic/hold/alpha')
   expect(rule).toMatch(/cms\.sock && \S+ -sfn cms\.sock \/run\/instatic-alpha\/gate\.sock'/)
   // Changing an ACL as root would follow a link planted by the site.
   expect(rule).not.toMatch(/Exec\w+=[+!-]/)

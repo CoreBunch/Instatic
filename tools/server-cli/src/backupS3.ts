@@ -124,6 +124,9 @@ export function s3Backup(options: BackupOptions, action: S3Operation, snapshotId
         verifiedInventory(remote)
       }
     }
+    // A copy cut off by a power loss leaves its lock in the bucket. This removes
+    // only locks whose process is gone.
+    restic(remote, 'unlock')
     restic(remote, 'copy', ...from, ...source.map(({ snapshot }) => snapshot.id))
     // Explicit copies read every pack. Daily runs check repository structure,
     // compare all copied trees and sample packs without downloading all history.

@@ -1,4 +1,4 @@
-import { lstatSync, renameSync, rmSync } from 'node:fs'
+import { lchownSync, lstatSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { managedDirectory, run, syncDirectory, syncPath } from './host'
 import { paths } from './service'
@@ -10,8 +10,19 @@ const names = ['site.db', 'site.db-wal', 'site.db-journal']
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false })
 const directory = (id: string) => join(parent, paths(id).unit.slice(0, -'.service'.length))
 
+// Root writes into a directory that belongs to the site. Never write through a
+// name that already exists there, or a link could lead to any file of the host.
+export const copyArguments = (source: string, target: string) => [
+  '--reflink=auto',
+  '--no-dereference',
+  '--remove-destination',
+  '--',
+  source,
+  target,
+]
+
 function copy(source: string, target: string) {
-  run('/usr/bin/cp', ['--reflink=auto', '--no-dereference', '--', source, target])
+  run('/usr/bin/cp', copyArguments(source, target))
   syncPath(target)
 }
 
@@ -35,11 +46,17 @@ export function saveDatabase(id: string, uid: number) {
   const target = directory(id)
   const part = target + '.part'
   managedDirectory(part, 0o700)
-  for (const name of names) {
-    const file = stat(join(dataDir, name))
-    if (!file) continue
-    if (!file.isFile() || file.uid !== uid || file.nlink !== 1) throw new Error('Unsafe SQLite database')
-    copy(join(dataDir, name), join(part, name))
+  try {
+    for (const name of names) {
+      const file = stat(join(dataDir, name))
+      if (!file) continue
+      if (!file.isFile() || file.uid !== uid || file.nlink !== 1) throw new Error('Unsafe SQLite database')
+      copy(join(dataDir, name), join(part, name))
+    }
+  } catch (error) {
+    // A full disk must not also stop the return to the old version.
+    rmSync(part, { recursive: true, force: true })
+    throw error
   }
   if (!stat(join(part, 'site.db'))?.size) throw new Error('Missing site database')
   syncDirectory(part)
@@ -49,8 +66,9 @@ export function saveDatabase(id: string, uid: number) {
 }
 
 /** Put the kept files back into a stopped site. Without a copy the site never ran anything newer. */
-export function putBackDatabase(id: string) {
-  const { dataDir, user } = paths(id)
+export function putBackDatabase(id: string, uid: number) {
+  const { dataDir } = paths(id)
+  const { gid } = lstatSync(dataDir)
   const source = directory(id)
   if (!stat(source)) return
   managedDirectory(source, 0o700)
@@ -58,7 +76,7 @@ export function putBackDatabase(id: string) {
   for (const name of names) {
     if (!stat(join(source, name))) continue
     copy(join(source, name), join(dataDir, name))
-    run('/usr/bin/chown', ['--no-dereference', user + ':' + user, join(dataDir, name)])
+    lchownSync(join(dataDir, name), uid, gid)
   }
   syncDirectory(dataDir)
 }

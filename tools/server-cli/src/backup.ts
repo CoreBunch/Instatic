@@ -323,6 +323,7 @@ function checkDatabase(file: string) {
 
 export function verifyBackups(options: BackupOptions) {
   checkPaths(options)
+  clearDeadLocks(options)
   restic(options, 'check', '--read-data')
 }
 
@@ -331,7 +332,8 @@ export function verifyBackups(options: BackupOptions) {
  * refuse every later one. It removes only locks whose process is gone.
  */
 export function clearDeadLocks(options: Repository) {
-  if (readdirSync(join(options.repository, 'locks')).length) restic(options, 'unlock')
+  const locks = join(options.repository, 'locks')
+  if (existsSync(locks) && readdirSync(locks).length) restic(options, 'unlock')
 }
 
 export function listBackups(options: BackupOptions) {
@@ -423,6 +425,8 @@ function captureOnce(options: BackupOptions, labels: string[]) {
   checkSpace(repository, bytes)
   const work = dirname(join(root, dumpPath(id)))
   return withWorkspace(work, () => {
+    // Before the database: a publish between the two counts as a change too.
+    const slot = publishedSlot(data)
     const database = url ? join(root, dumpPath(id)) : join(work, 'site.db')
     if (url) dumpPostgres(options, url, database)
     else {
@@ -431,7 +435,6 @@ function captureOnce(options: BackupOptions, labels: string[]) {
       checkDatabase(database)
     }
     checkSpace(repository, bytes + lstatSync(database).size)
-    const slot = publishedSlot(data)
     const { exitCode, output } = live.archive(
       {
         id,
@@ -481,22 +484,31 @@ function finishBackup(
   beforeRetention?: () => void
 ) {
   const verified = verifiedTags[database]
+  const captured = () => {
+    const result = decode(
+      restic(options, 'snapshots', '--json', '--host', host, '--tag', run),
+      Type.Array(Snapshot)
+    )
+    const snapshot = result[0]
+    if (
+      result.length !== 1 ||
+      snapshot?.hostname !== host ||
+      !snapshot.tags.includes(run) ||
+      !snapshot.tags.includes('cms:' + version)
+    )
+      throw new Error('Could not confirm backup')
+    return snapshot
+  }
   verifyBackups(options)
+  // The site was running while it was read. Only what a restore accepts may
+  // count as a backup, and push an older one out.
+  const { id } = captured()
+  if (!id.startsWith(snapshotId)) throw new Error('Could not confirm backup')
+  checkCatalog(options, id, database)
   // Tagging replaces the snapshot ID. Only a verified, complete run is eligible for retention.
-  restic(options, 'tag', '--add', verified, snapshotId)
-  const result = decode(
-    restic(options, 'snapshots', '--json', '--host', host, '--tag', run),
-    Type.Array(Snapshot)
-  )
-  const snapshot = result[0]
-  if (
-    result.length !== 1 ||
-    snapshot?.hostname !== host ||
-    !snapshot.tags.includes(verified) ||
-    !snapshot.tags.includes(run) ||
-    !snapshot.tags.includes('cms:' + version)
-  )
-    throw new Error('Could not confirm backup')
+  restic(options, 'tag', '--add', verified, id)
+  const snapshot = captured()
+  if (!snapshot.tags.includes(verified)) throw new Error('Could not confirm backup')
   beforeRetention?.()
   if (keepDays !== 'preserve')
     restic(

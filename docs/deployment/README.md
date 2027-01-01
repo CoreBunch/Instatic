@@ -57,9 +57,9 @@ assert a client IP. The CMS accepts one bare IPv4 or IPv6 address. Missing
 or invalid headers and lists leave the client IP unknown. This setting has no
 effect on origin checks. Enabling it on a TCP listener prevents startup.
 
-On `SIGTERM` the server stops accepting connections, gives open requests up to
-five seconds to finish, saves open editor documents and queued email, then
-exits. To hide a restart from visitors, let the reverse proxy retry a refused
+On `SIGTERM` the server stops accepting connections and saves open editor
+documents and queued email, while open requests get up to five seconds to
+finish. Streams of open admin tabs end at once and reconnect. Then it exits. To hide a restart from visitors, let the reverse proxy retry a refused
 connection instead of answering 502 at once (Caddy's `lb_try_duration`, with
 `keepalive off` towards the site). The [Server CLI](../../tools/server-cli/README.md)
 configures this for the sites it manages.

@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { join } from 'node:path'
+import { eagerProxyAccess } from '../src/proxy'
 import {
   caddyfile,
   impatientCaddyfile,
@@ -173,6 +175,8 @@ describe('Caddy inventory', () => {
       // A restarting site keeps its visitors waiting instead of failing them.
       expect(block).toContain('lb_try_duration 45s')
       expect(block).toContain('keepalive off')
+      // A page that crashed the site must not crash it again and again.
+      expect(block).toMatch(/cms\.sock \{[^]*lb_retry_match \{\n\t\t\tmethod NONE\n\t\t\}\n\t\}$/)
       // Caddy cannot repeat a body, so those requests wait before sending it.
       expect(block).toMatch(/@sending not method GET HEAD\n\treverse_proxy @sending \S+\/gate\.sock \{/)
       expect(block?.indexOf('/gate.sock')).toBeLessThan(block?.indexOf('/cms.sock') ?? 0)
@@ -191,8 +195,8 @@ test('an address answers with and without www, unless somebody owns the other na
   const bare = { id: 'bare', hostname: 'example.org' }
   const www = { id: 'www', hostname: 'www.example.org' }
   const leads = (config: string, from: string, to: string) =>
-    config.includes(`https://${from} {\n\ttls {\n\t\ton_demand\n\t}\n\tredir https://${to}{uri} 308\n}`) &&
-    config.includes(`http://${from} {\n\tredir https://${to}{uri} 308\n}`)
+    config.includes(`https://${from} {\n\ttls {\n\t\ton_demand\n\t}\n\tredir https://${to}{uri} 307\n}`) &&
+    config.includes(`http://${from} {\n\tredir https://${to}{uri} 307\n}`)
   expect(leads(caddyfile([bare]), 'www.example.org', 'example.org')).toBe(true)
   expect(leads(caddyfile([www]), 'example.org', 'www.example.org')).toBe(true)
 
@@ -204,14 +208,19 @@ test('an address answers with and without www, unless somebody owns the other na
   expect(moving).not.toContain('on_demand')
 })
 
-test('routes written by the first release are recognised exactly', () => {
-  const earlier = impatientCaddyfile([shop])
-  expect(earlier).not.toContain('lb_try')
-  expect(earlier).toContain('\t\theader_up -X-Real-IP\n\t}\n}\n')
-  expect(earlier).not.toContain('transport')
-  expect(earlier).not.toContain('gate')
-  expect(earlier).not.toContain('www.')
-  expect(impatientCaddyfile([])).toBe(caddyfile([]))
+// An upgrade replaces only files that match byte for byte. These fixtures are
+// what release 1.1.0 wrote, so a change to the current text cannot move them.
+test('files written by release 1.1.0 are recognised exactly', async () => {
+  const fixture = (name: string) => Bun.file(join(import.meta.dir, 'fixtures/v1.1.0', name)).text()
+  const one = { id: 'shop', hostname: 'shop.example.org' }
+  const others = [
+    { id: 'blog', hostname: 'www.example.org' },
+    { id: 'team-site', hostname: 'example.net' },
+  ]
+  expect(impatientCaddyfile([])).toBe(await fixture('Caddyfile.none'))
+  expect(impatientCaddyfile([one])).toBe(await fixture('Caddyfile.one'))
+  expect(impatientCaddyfile([one, ...others])).toBe(await fixture('Caddyfile.several'))
+  expect(eagerProxyAccess('shop')).toBe(await fixture('instatic-proxy.conf'))
 })
 
 test('DNS checks are repeatable, scoped to one pending proof and never authorize activation', async () => {

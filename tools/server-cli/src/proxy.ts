@@ -89,7 +89,7 @@ export async function reloadProxy() {
 
 export const isActive = (name: string) => ctl('show', '--property=ActiveState', '--value', name) === 'active'
 
-const holds = '/run/instatic.hold'
+const holds = '/var/lib/instatic/hold'
 
 // The gate is a second name for the socket. Requests with a body wait for it.
 const opensGate = (id: string) => ` && /usr/bin/ln -sfn cms.sock /run/instatic-${id}/gate.sock`
@@ -108,7 +108,7 @@ ExecStartPost=/usr/bin/timeout 45 /bin/sh -c 'until test -S /run/instatic-${id}/
 }
 
 /** The rule written by release 1.1.0, which shared every socket at once. */
-function eagerProxyAccess(id: string) {
+export function eagerProxyAccess(id: string) {
   return proxyAccess(id)
     .replace('timeout 45', 'timeout 35')
     .replace(` && ! test -e ${holds}/${id}`, '')
@@ -116,7 +116,11 @@ function eagerProxyAccess(id: string) {
     .replace(opensGate(id), '')
 }
 
-/** Keep the next version private until admitVisitors. A reboot forgets this, so it can never strand a site. */
+/**
+ * Keep the next version private until admitVisitors. This survives a reboot,
+ * like the journal of the update it belongs to, so a version that nobody has
+ * used yet can still be rolled back with the exact database.
+ */
 export function holdVisitors(id: string) {
   managedDirectory(holds, 0o755)
   createOnce(join(holds, id), paths(id).unit, 0o644)
@@ -125,7 +129,10 @@ export function holdVisitors(id: string) {
 export const visitorsHeld = (id: string) => present(join(holds, id))
 
 export function admitVisitors(id: string) {
-  if (visitorsHeld(id)) unlinkSync(join(holds, id))
+  if (!visitorsHeld(id)) return
+  unlinkSync(join(holds, id))
+  // Visitors write from now on. A power loss must not bring the marker back.
+  syncDirectory(holds)
 }
 
 export function openRequests(table: string, socket: string) {
@@ -377,36 +384,44 @@ export function refreshProxy() {
   const hosts = registeredHosts()
   const rules = hosts.flatMap(({ id }) => {
     const path = join(units, paths(id).unit + '.d', 'instatic-proxy.conf')
-    const text = readManaged(path, 0o644)
-    if (text === proxyAccess(id)) return []
-    if (text !== eagerProxyAccess(id)) throw new Error('Unexpected proxy access configuration')
-    return [{ path, text: proxyAccess(id) }]
+    const previous = readManaged(path, 0o644)
+    const next = proxyAccess(id)
+    if (previous === next) return []
+    if (previous !== eagerProxyAccess(id)) throw new Error('Unexpected proxy access configuration')
+    return [{ path, previous, next }]
   })
+  const next = caddyfile(hosts)
+  const previous = present(file) ? readManaged(file, 0o644) : null
+  if (previous !== null && previous !== next && previous !== impatientCaddyfile(hosts))
+    throw new Error('Proxy configuration differs from managed routes')
+  if (previous === null && hosts.length) throw new Error('Missing managed proxy configuration')
+  if (previous !== null && previous !== next) validateProxy(next)
+  // The new rules also work with the earlier routes, but not the reverse. Write
+  // them first, so that an interruption at any point leaves every site reachable.
+  const writeRules = (version: 'previous' | 'next') => {
+    for (const rule of rules) update(rule.path, rule[version], 0o644)
+    // Repeat after an interruption between writing a rule and loading it.
+    if (hosts.length) ctl('daemon-reload')
+  }
+  writeRules('next')
   // The rule opens the gate on every start. These sites are already running.
   for (const { id } of hosts) {
     const runtime = '/run/instatic-' + id
     const gate = join(runtime, 'gate.sock')
     if (present(join(runtime, 'cms.sock')) && !present(gate)) symlinkSync('cms.sock', gate)
   }
-  const next = caddyfile(hosts)
-  const previous = present(file) ? readManaged(file, 0o644) : null
-  if (previous !== null && previous !== next && previous !== impatientCaddyfile(hosts))
-    throw new Error('Proxy configuration differs from managed routes')
-  if (previous === null && hosts.length) throw new Error('Missing managed proxy configuration')
-  if (previous !== null && previous !== next) {
-    validateProxy(next)
-    update(file, next, 0o644)
-    if (isActive(unit))
-      try {
-        ctl('reload', unit)
-      } catch (cause) {
-        reload(previous)
-        throw new Error('The web server refused its new configuration. The earlier one is back.', { cause })
-      }
+  if (previous === null) return
+  if (previous !== next) update(file, next, 0o644)
+  if (!isActive(unit)) return
+  try {
+    // Also after an interruption between writing the routes and loading them.
+    ctl('reload', unit)
+  } catch (cause) {
+    if (previous === next) throw cause
+    reload(previous)
+    writeRules('previous')
+    throw new Error('The web server refused its new configuration. The earlier one is back.', { cause })
   }
-  for (const { path, text } of rules) update(path, text, 0o644)
-  // Repeat after an interruption between writing a rule and loading it.
-  if (hosts.length) ctl('daemon-reload')
 }
 
 // Move connections nobody has picked up yet to the other web server. Without it

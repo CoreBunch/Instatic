@@ -124,12 +124,18 @@ export async function verifyDomainChallenge(
 
 // A site that restarts refuses connections for a moment. Keep the visitor
 // waiting and try again until it answers. Every request opens a connection of
-// its own: Caddy may only repeat one that never reached the site, and cannot
-// tell when a kept connection closes under it.
+// its own, because Caddy cannot tell when a kept one closes under it.
 const patience = `		lb_try_duration 45s
 		lb_try_interval 100ms
 		transport http {
 			keepalive off
+		}
+`
+
+// Caddy would also repeat a page view that already reached the site, and a page
+// that crashes it would then crash it over and over. No request matches this.
+const onlyUnsent = `		lb_retry_match {
+			method NONE
 		}
 `
 
@@ -145,18 +151,21 @@ ${patience}		handle_response {
 	}
 `
 
-// The owner adds this DNS record at any time, or never. Ask for a certificate
-// when somebody arrives at the name, which only happens once it leads here.
+// The owner adds this DNS record at any time, or never, so the certificate is
+// requested on the first visit. Anybody can ask for the name before it leads
+// here. That only uses up its own hourly allowance. A limit in Caddy would be
+// shared, and so let one visitor block the certificates of every other site.
+// Browsers keep a permanent redirect for good, and the two names can swap.
 const spellingRoutes = (name: string, host: string) => `
 http://${name} {
-	redir https://${host}{uri} 308
+	redir https://${host}{uri} 307
 }
 
 https://${name} {
 	tls {
 		on_demand
 	}
-	redir https://${host}{uri} 308
+	redir https://${host}{uri} 307
 }
 `
 
@@ -167,7 +176,7 @@ export function impatientCaddyfile(sites: readonly Domain[]) {
     const other = otherSpelling(host)
     return all.replace(waitingRoom(id), '').replace(other ? spellingRoutes(other, host) : '', '')
   }, caddyfile(sites))
-  return text.replaceAll(patience, '')
+  return text.replaceAll(patience, '').replaceAll(onlyUnsent, '')
 }
 
 export function caddyfile(sites: readonly Domain[], pending?: string): string {
@@ -201,7 +210,7 @@ ${waitingRoom(id)}	reverse_proxy unix//run/instatic-${id}/cms.sock {
 		header_up X-Forwarded-For {remote_host}
 		header_up -Forwarded
 		header_up -X-Real-IP
-${patience}	}
+${patience}${onlyUnsent}	}
 }
 ${other && !owned.has(other) ? spellingRoutes(other, host) : ''}`
   })
