@@ -9,7 +9,7 @@
 
 **Build a site with an agent. Hand it to someone who’s never used one.**
 
-Instatic is an [open-source](LICENSE) visual CMS you host yourself. [**Instatic 1.1 is stable and ready for production.**](https://github.com/CoreBunch/Instatic/releases/tag/v1.1.0)
+Instatic is an [open-source](LICENSE) visual CMS you host yourself. [**Instatic 1.1 is stable and ready for production.**](https://github.com/CoreBunch/Instatic/releases/tag/v1.1.1)
 
 [![Release](https://img.shields.io/github/v/release/corebunch/instatic?color=black&labelColor=black)](https://github.com/corebunch/instatic/releases)
 [![GitHub stars](https://img.shields.io/github/stars/corebunch/instatic?style=flat&label=stars&labelColor=555&color=ffd43b)](https://github.com/corebunch/instatic/stargazers)
@@ -300,7 +300,7 @@ bun run instatic-plugin build hero
 
 Open `hero/instatic-plugin.config.ts` to see what the plugin declares. The build writes `hero/hero.plugin.zip`. Upload it under **Plugins → Upload Plugin** and review the requested permissions. For a shorter feedback loop, `bun run instatic-plugin dev hero` watches for changes and syncs them to a running development site.
 
-Keeping your plugin in its own repository? [Install the SDK from the release that matches your CMS](docs/features/plugin-system.md#adding-a-new-plugin) and start with the [template plugin](examples/plugins/template/README.md). For [v1.1.0](https://github.com/CoreBunch/Instatic/releases/tag/v1.1.0), download [`instatic-cms-plugin-sdk-1.1.0.tgz`](https://github.com/CoreBunch/Instatic/releases/download/v1.1.0/instatic-cms-plugin-sdk-1.1.0.tgz).
+Keeping your plugin in its own repository? [Install the SDK from the release that matches your CMS](docs/features/plugin-system.md#adding-a-new-plugin) and start with the [template plugin](examples/plugins/template/README.md). For [v1.1.1](https://github.com/CoreBunch/Instatic/releases/tag/v1.1.1), download [`instatic-cms-plugin-sdk-1.1.1.tgz`](https://github.com/CoreBunch/Instatic/releases/download/v1.1.1/instatic-cms-plugin-sdk-1.1.1.tgz).
 
 - **Stable** APIs can grow throughout 1.x. You can rely on existing calls continuing to work.
 - **Experimental** APIs may change in a minor release. The SDK marks them so you can make that choice deliberately.
