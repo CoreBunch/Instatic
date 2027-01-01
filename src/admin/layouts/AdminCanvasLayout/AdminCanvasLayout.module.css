@@ -23,6 +23,11 @@
   overflow: hidden;
 }
 
+/* Site editor: the canvas above, the bottom drawer (when open) below. */
+.canvasStageStacked {
+  flex-direction: column;
+}
+
 .canvasContent {
   display: flex;
   flex: 1;

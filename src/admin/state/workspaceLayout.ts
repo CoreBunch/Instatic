@@ -11,6 +11,9 @@ export const SIDEBAR_MIN_WIDTH = 300
 export const SIDEBAR_MAX_WIDTH = 520
 export const LEFT_SIDEBAR_DEFAULT_WIDTH = 320
 export const RIGHT_SIDEBAR_DEFAULT_WIDTH = 360
+export const BOTTOM_DRAWER_MIN_HEIGHT = 140
+export const BOTTOM_DRAWER_MAX_HEIGHT = 720
+export const BOTTOM_DRAWER_DEFAULT_HEIGHT = 280
 
 export interface WorkspacePanelState {
   collapsed: boolean
@@ -36,6 +39,10 @@ function finiteNumberOrCurrent(value: unknown, current: number): number {
 
 export function clampSidebarWidth(width: number): number {
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(width)))
+}
+
+export function clampBottomDrawerHeight(height: number): number {
+  return Math.max(BOTTOM_DRAWER_MIN_HEIGHT, Math.min(BOTTOM_DRAWER_MAX_HEIGHT, Math.round(height)))
 }
 
 function leftSidebarWidth(layout: StoredWorkspaceLayout, currentWidth: number): number {

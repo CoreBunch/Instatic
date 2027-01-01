@@ -57,7 +57,7 @@ describe('useEditorStore permission gate', () => {
       },
     )
 
-    render(<PluginEditorPanel panelId="acme.workflow.review" />)
+    render(<PluginEditorPanel panelId="acme.workflow.review" onClose={() => {}} />)
 
     expect(screen.getByText('breakpoint:desktop')).toBeDefined()
   })
@@ -73,7 +73,7 @@ describe('useEditorStore permission gate', () => {
       },
     )
 
-    render(<PluginEditorPanel panelId="acme.workflow.review" />)
+    render(<PluginEditorPanel panelId="acme.workflow.review" onClose={() => {}} />)
 
     // No editor state leaked; the panel body shows the boundary fallback
     // instead of the plugin subtree.
@@ -100,7 +100,7 @@ describe('useEditorStore permission gate', () => {
     const originalConsoleError = console.error
     console.error = (...args: unknown[]) => { errors.push(args.join(' ')) }
     try {
-      render(<PluginEditorPanel panelId="acme.workflow.review" />)
+      render(<PluginEditorPanel panelId="acme.workflow.review" onClose={() => {}} />)
     } finally {
       console.error = originalConsoleError
     }

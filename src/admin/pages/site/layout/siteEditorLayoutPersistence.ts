@@ -11,6 +11,7 @@ import {
 } from '@admin/state/workspaceLayoutStorage'
 import {
   LEFT_SIDEBAR_DEFAULT_WIDTH,
+  clampBottomDrawerHeight,
   clampSidebarWidth,
 } from '@admin/state/workspaceLayout'
 
@@ -30,6 +31,9 @@ export type SiteLayoutSelection = readonly [
   leftSidebarWidth: number,
   propertiesWidth: number,
   activeEditorFileId: string | null,
+  openBottomPanelIds: string[],
+  bottomDrawerHeight: number,
+  bottomPanelWeights: Record<string, number>,
 ]
 
 function boolOrCurrent(value: unknown, current: boolean): boolean {
@@ -101,6 +105,9 @@ export function selectSiteLayoutState(s: EditorStore): SiteLayoutSelection {
     s.leftSidebarWidth,
     s.propertiesPanel.width,
     s.activeEditorFileId,
+    s.openBottomPanelIds,
+    s.bottomDrawerHeight,
+    s.bottomPanelWeights,
   ] as const
 }
 
@@ -154,6 +161,9 @@ export function siteLayoutFromSelection(
     leftSidebarWidth,
     propertiesWidth,
     activeEditorFileId,
+    openBottomPanelIds,
+    bottomDrawerHeight,
+    bottomPanelWeights,
   ] = selection
 
   return {
@@ -168,6 +178,9 @@ export function siteLayoutFromSelection(
     propertiesPanelMode: propertiesMode,
     leftPanelModes,
     openLeftPanels: deriveOpenLeftPanels(selection),
+    openBottomPanels: openBottomPanelIds,
+    bottomHeight: bottomDrawerHeight,
+    bottomPanelWeights,
   }
 }
 
@@ -208,6 +221,12 @@ export function restoreStoredSiteEditorLayout(
       activeEditorFileId: layout.activeEditorFileId !== undefined
         ? layout.activeEditorFileId
         : state.activeEditorFileId,
+      // Copied: `state` is a draft, and a raw return must not carry its objects.
+      openBottomPanelIds: [...(layout.openBottomPanels ?? state.openBottomPanelIds)],
+      bottomPanelWeights: { ...(layout.bottomPanelWeights ?? state.bottomPanelWeights) },
+      bottomDrawerHeight: clampBottomDrawerHeight(
+        finiteNumberOrCurrent(layout.bottomHeight, state.bottomDrawerHeight),
+      ),
       ...leftPanelPatch,
     } satisfies Partial<EditorStore>)
   })

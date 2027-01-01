@@ -35,6 +35,25 @@
     white-space: nowrap;
 }
 
+/* With an accessory the title only takes its own width. */
+.title[data-accessory="true"] {
+    flex: 0 0 auto;
+}
+
+/* ── Title accessory: one row that scrolls sideways, never wraps ──────────── */
+.accessory {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.accessory::-webkit-scrollbar {
+    display: none;
+}
+
 /* ── Extra actions slot ───────────────────────────────────────────────────── */
 .actions {
     display: flex;
