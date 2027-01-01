@@ -24,6 +24,7 @@ import { requireCapability, requireStepUp } from '../../auth/authz'
 import { createAuditEvent } from '../../repositories/audit'
 import { getDraftPublishStatus } from '../../repositories/publish'
 import { publishDraftSite } from '../../publish/publishSite'
+import { runPublishFlush } from '../../publish/publishFlush'
 import { RuntimeScriptBuildError } from '../../publish/runtime/buildError'
 import { jsonResponse, methodNotAllowed } from '../../http'
 import type { CmsHandlerOptions } from './shared'
@@ -79,6 +80,9 @@ export async function handlePublishRoutes(
     if (user instanceof Response) return user
     if (req.method !== 'GET') return methodNotAllowed()
 
+    // An edit still inside the persist debounce is not in the rows yet, and
+    // without it an edited draft would count as published.
+    await runPublishFlush()
     return jsonResponse(await getDraftPublishStatus(db))
   }
 

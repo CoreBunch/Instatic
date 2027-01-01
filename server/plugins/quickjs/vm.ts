@@ -28,7 +28,7 @@
  *     `runtime.executePendingJobs()` after each settle and during eval polling.
  */
 
-// @ts-expect-error — Bun `type: 'file'` embed import of a .wasm asset. Under
+// Bun `type: 'file'` embed import of a .wasm asset, typed in `wasm.d.ts`. Under
 // `bun run` it resolves to the on-disk path; under `bun build --compile` the
 // WASM is embedded into the single-file binary, which is the only way a
 // compiled server can load it (compiled binaries cannot resolve loose

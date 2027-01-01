@@ -40,6 +40,9 @@ type DocNode = JSONNode & { type: 'doc' }
 
 const VIDEO_RE = /^@\[video\]\(([^)\s]+)\)\s*$/
 
+/** A longer list number reads back as plain text. */
+const MAX_LIST_NUMBER = 999_999_999
+
 const marked = new Marked({ gfm: true })
 
 // Register a block-level tokenizer for `@[video](url)`. Marked treats the
@@ -255,10 +258,10 @@ function blockNodeToMarkdown(node: JSONNode): string {
         .map((line) => (line.length > 0 ? `> ${line}` : '>'))
         .join('\n')
     case 'bulletList':
-      return listToMarkdown(node, '-')
+      return listToMarkdown(node, () => '-')
     case 'orderedList': {
       const start = numberAttr(node, 'start', 1)
-      return listToMarkdown(node, `${start}.`)
+      return listToMarkdown(node, (index) => `${Math.min(start + index, MAX_LIST_NUMBER)}.`)
     }
     case 'codeBlock': {
       const language = stringAttr(node, 'language', '')
@@ -282,12 +285,12 @@ function blockNodeToMarkdown(node: JSONNode): string {
   }
 }
 
-function listToMarkdown(node: JSONNode, marker: string): string {
+function listToMarkdown(node: JSONNode, marker: (index: number) => string): string {
   const items = node.content ?? []
   return items
-    .map((item) => {
+    .map((item, itemIndex) => {
       const inner = blockNodesToMarkdown(item.content ?? [])
-      const prefix = marker
+      const prefix = marker(itemIndex)
       const indent = ' '.repeat(prefix.length + 1)
       const lines = inner.split('\n')
       return lines.map((line, index) => (index === 0 ? `${prefix} ${line}` : line.length > 0 ? `${indent}${line}` : '')).join('\n')

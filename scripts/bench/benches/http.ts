@@ -35,15 +35,8 @@ function readEagerEndpoints(): Endpoint[] {
     return []
   }
   const html = readFileSync(DIST_INDEX_HTML, 'utf8')
-  const find = (re: RegExp): string => html.match(re)?.[0] ?? ''
-  const eager: Endpoint[] = []
-  const indexJs = find(/\/assets\/index-[A-Za-z0-9_-]+\.js/)
-  const indexCss = find(/\/assets\/index-[A-Za-z0-9_-]+\.css/)
-  const reactVendor = find(/\/assets\/react-vendor-[A-Za-z0-9_-]+\.js/)
-  if (indexJs) eager.push({ label: indexJs, path: indexJs })
-  if (indexCss) eager.push({ label: indexCss, path: indexCss })
-  if (reactVendor) eager.push({ label: reactVendor, path: reactVendor })
-  return eager
+  const paths = new Set(html.match(/\/assets\/[A-Za-z0-9_.-]+\.(?:js|css)/g))
+  return [...paths].map((path) => ({ label: path, path }))
 }
 
 async function sequential(baseUrl: string, ep: Endpoint, n: number): Promise<{ samples: number[]; lastStatus: number; bytes: number }> {

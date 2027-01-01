@@ -166,7 +166,7 @@ function vendorChunkName(moduleId: string): string | null {
 
 // https://vite.dev/config/
 function realNodeModulesDir(): string[] {
-  const nodeModules = path.resolve(__dirname, 'node_modules')
+  const nodeModules = path.resolve(import.meta.dirname, 'node_modules')
   return existsSync(nodeModules) ? [realpathSync(nodeModules)] : []
 }
 
@@ -178,14 +178,14 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      '@core': path.resolve(__dirname, 'src/core'),
-      '@modules': path.resolve(__dirname, 'src/modules'),
-      '@ui': path.resolve(__dirname, 'src/ui'),
-      '@admin': path.resolve(__dirname, 'src/admin'),
-      '@site': path.resolve(__dirname, 'src/admin/pages/site'),
-      '@content': path.resolve(__dirname, 'src/admin/pages/content'),
-      '@plugins': path.resolve(__dirname, 'src/admin/pages/plugins'),
-      '@users': path.resolve(__dirname, 'src/admin/pages/users'),
+      '@core': path.resolve(import.meta.dirname, 'src/core'),
+      '@modules': path.resolve(import.meta.dirname, 'src/modules'),
+      '@ui': path.resolve(import.meta.dirname, 'src/ui'),
+      '@admin': path.resolve(import.meta.dirname, 'src/admin'),
+      '@site': path.resolve(import.meta.dirname, 'src/admin/pages/site'),
+      '@content': path.resolve(import.meta.dirname, 'src/admin/pages/content'),
+      '@plugins': path.resolve(import.meta.dirname, 'src/admin/pages/plugins'),
+      '@users': path.resolve(import.meta.dirname, 'src/admin/pages/users'),
       // pixel-art-icons resolves through node_modules (link: dep during local
       // dev, registry version once published). No alias needed.
     },
@@ -209,9 +209,15 @@ export default defineConfig({
       // resolve through their own chunks.
       preserveEntrySignatures: 'allow-extension',
       output: {
+        // The app's start file gets a chunk of its own, which would be named
+        // after the checkout folder. `bundle-size-budgets.test.ts` needs a fixed name.
+        chunkFileNames: (chunk) =>
+          chunk.moduleIds.some((id) => id.endsWith('/src/admin/main.tsx'))
+            ? 'assets/admin-main-[hash].js'
+            : 'assets/[name]-[hash].js',
         codeSplitting: {
           includeDependenciesRecursively: false,
-          groups: [{ name: vendorChunkName }],
+          groups: [{ name: vendorChunkName, debugName: 'vendor' }],
           // Safety net: don't emit a vendor chunk so small the extra HTTP
           // request costs more than the bytes saved. If a group shrinks
           // below this floor, Rolldown folds it back into a parent chunk.
@@ -252,8 +258,8 @@ export default defineConfig({
         '**/.tmp/**',
         '**/uploads/**',
         '**/dist/**',
-        `${path.resolve(__dirname, '.worktrees')}/**`,
-        `${path.resolve(__dirname, '.claude/worktrees')}/**`,
+        `${path.resolve(import.meta.dirname, '.worktrees')}/**`,
+        `${path.resolve(import.meta.dirname, '.claude/worktrees')}/**`,
       ],
     },
     proxy: {

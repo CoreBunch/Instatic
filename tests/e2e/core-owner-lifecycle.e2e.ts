@@ -64,6 +64,12 @@ test.describe('core owner lifecycle', () => {
       })
     })
 
+    await test.step('reload and still see the draft as published (PUB-001)', async () => {
+      await page.reload()
+      await expectEditorReady(page)
+      await expect(page.getByTestId('toolbar-publish-btn')).toHaveText('Published')
+    })
+
     await test.step('edit the draft without publishing (PUB-003)', async () => {
       await selectTreeLayer(page, 'Text')
       await setPropValue(page, 'text', DRAFT_ONLY_TEXT)

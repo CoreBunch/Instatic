@@ -145,7 +145,7 @@ Playwright specs unless a focused Bun test path is included:
 | BUILDER-001, BUILDER-002, BUILDER-005, BUILDER-007, EDIT-002, SITE-005 (desktop keyboard + picker drag/drop + 390px picker), SITE-009, SITE-017, SITE-018, SITE-019 | `visual-builder.e2e.ts`, `src/__tests__/toolbar/moduleInserterModel.test.ts`, `src/__tests__/toolbar/moduleInserterFavorites.test.tsx`, `src/__tests__/toolbar/moduleInserterPreference.test.tsx`, `src/__tests__/toolbar/modulePickerDropdown.test.tsx`, `src/__tests__/editor-store/pageActionsSelection.test.ts` |
 | BUILDER-008 (rich-body formatting persistence + public render) | `content.e2e.ts` |
 | MEDIA-001, MEDIA-002, MEDIA-003, MEDIA-004 (viewer metadata + mobile viewer), MEDIA-005 (replace/delete/restore/purge + mobile lifecycle), MEDIA-006 (built-in storage panel + mobile panel), MEDIA-007 (SVG sanitizer/public media) | `media.e2e.ts` |
-| CONTENT-001, CONTENT-002, CONTENT-003, CONTENT-005, CONTENT-006, CONTENT-007 | `content.e2e.ts` |
+| CONTENT-001, CONTENT-002, CONTENT-003, CONTENT-005, CONTENT-006, CONTENT-007, CONTENT-012 | `content.e2e.ts` |
 | SPOT-001, SPOT-002, SPOT-003, SPOT-004, SPOT-005, SPOT-006, SPOT-007, SPOT-008, SPOT-009, SPOT-010, SPOT-011, SPOT-012, SPOT-013 | `command-palette.e2e.ts` |
 | ADMIN-004, USERS-002 (role lifecycle + mobile layout + API edge semantics), USERS-003 (audit feed, mobile table, and API/UI edge semantics), CAP-001 (desktop isolation + mobile limited navigation) | `users.e2e.ts`, `src/__tests__/server/roleManagementEdges.test.ts`, `src/__tests__/server/auditLogEdges.test.ts`, `src/__tests__/users/auditFormat.test.ts`, `src/__tests__/users/usersAdmin.test.tsx` |
 | CAP-002 | `capabilities.e2e.ts` |
