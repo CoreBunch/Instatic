@@ -58,10 +58,23 @@ describe('content markdown ↔ ProseMirror document', () => {
     const source = ['- one', '- two', '- three'].join('\n')
     expect(proseMirrorDocToMarkdown(markdownToProseMirrorDoc(source))).toBe(source)
 
-    const ordered = ['1. one', '1. two', '1. three'].join('\n')
+    const ordered = ['1. one', '2. two', '3. three'].join('\n')
     const orderedDoc = markdownToProseMirrorDoc(ordered)
     expect(orderedDoc.content?.[0].type).toBe('orderedList')
     expect(proseMirrorDocToMarkdown(orderedDoc)).toBe(ordered)
+  })
+
+  it('numbers ordered lists from their own start, also past nine items', () => {
+    const source = ['8. eight', '9. nine', '', '   - under nine', '10. ten', '', '    - under ten', '11. eleven'].join('\n')
+    const parsed = markdownToProseMirrorDoc(source)
+    expect(proseMirrorDocToMarkdown(parsed)).toBe(source)
+    expect(markdownToProseMirrorDoc(proseMirrorDocToMarkdown(parsed))).toEqual(parsed)
+  })
+
+  it('keeps list items apart at the longest number markdown allows', () => {
+    const parsed = markdownToProseMirrorDoc('999999999. a\n999999999. b')
+    expect(parsed.content?.[0]?.content).toHaveLength(2)
+    expect(markdownToProseMirrorDoc(proseMirrorDocToMarkdown(parsed))).toEqual(parsed)
   })
 
   it('round-trips blockquotes, code blocks and horizontal rules', () => {

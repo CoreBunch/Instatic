@@ -182,6 +182,60 @@ test.describe('content', () => {
       await expect(entryRow(page, title)).toContainText('published')
     })
 
+    test('opening a published post leaves it published in both modes (CONTENT-012)', async ({
+      page,
+    }) => {
+      await login(page)
+      const suffix = Date.now().toString(36)
+      await createPublishedPostsTemplate(page, suffix)
+
+      // Stored as an importer or an agent writes it, not as the editor would.
+      const title = `E2E Untouched ${suffix}`
+      const body = 'Steps\n\n* alpha\n* beta\n\n1. first\n2. second\n3. third'
+      const headers = { origin: new URL(page.url()).origin }
+      const created = await page.request.post('/admin/api/cms/data/tables/posts/rows', {
+        headers, data: { cells: { slug: `e2e-untouched-${suffix}`, title, body } },
+      })
+      expect(created.ok(), await created.text()).toBe(true)
+      const { row } = await created.json()
+      const published = await page.request.post(`/admin/api/cms/data/rows/${row.id}/publish`, { headers })
+      expect(published.ok(), await published.text()).toBe(true)
+
+      const publishedButton = page.getByRole('button', { name: 'Published', exact: true })
+      const bodyEditor = page.getByTestId('content-body-editor')
+
+      await test.step('open it, and open it again after a reload', async () => {
+        await page.goto('/admin/content')
+        await entryRow(page, title).click()
+        await expect(bodyEditor.locator('ol > li')).toHaveCount(3)
+        await expect(publishedButton).toBeDisabled()
+        await page.reload()
+        await entryRow(page, title).click()
+        await expect(bodyEditor.locator('ol > li')).toHaveCount(3)
+        await expect(publishedButton).toBeDisabled()
+      })
+
+      await test.step('look at it in Live mode and back', async () => {
+        await page.getByTestId('content-mode-toggle-live').click()
+        const live = page.frameLocator('iframe').getByTestId('content-live-body-editor')
+        await expect(live.locator('ol > li')).toHaveCount(3)
+        await expect(publishedButton).toBeDisabled()
+        await page.getByTestId('content-mode-toggle-write').click()
+        await expect(bodyEditor.locator('ol > li')).toHaveCount(3)
+        await expect(publishedButton).toBeDisabled()
+      })
+
+      await test.step('a real edit makes it a draft, and keeps the numbers', async () => {
+        await bodyEditor.getByText('third').click()
+        await page.keyboard.press('End')
+        await page.keyboard.type(' step')
+        await expect(page.getByRole('button', { name: 'Publish post' })).toBeEnabled()
+        await saveSelectedDraft(page, title)
+        const saved = await page.request.get(`/admin/api/cms/data/rows/${row.id}`)
+        expect((await saved.json()).row.cells.body).toContain('1. first\n2. second\n3. third step')
+      })
+    })
+
     test('schedules a post and shows the scheduled state immediately (DATA-004)', async ({
       page,
     }) => {

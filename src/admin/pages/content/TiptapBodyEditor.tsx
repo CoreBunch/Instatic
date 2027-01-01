@@ -18,19 +18,18 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
   type Ref,
 } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import type { Editor } from '@tiptap/core'
 import { Placeholder } from '@tiptap/extensions'
-import {
-  markdownToProseMirrorDoc,
-  proseMirrorDocToMarkdown,
-} from '@core/markdown/markdownDocument'
+import { markdownToProseMirrorDoc } from '@core/markdown/markdownDocument'
 import type { MediaAttributes } from './nodes/MediaNode'
 import { bodyDocumentExtensions } from './bodyDocumentExtensions'
 import { MediaUploadPlaceholder } from './nodes/MediaUploadPlaceholder'
 import { useEditorMediaDrop } from './hooks/useEditorMediaDrop'
+import { BodyMarkdownSync } from './utils/bodyMarkdownSync'
 import {
   SlashCommand,
   type SlashCommandItem,
@@ -122,6 +121,8 @@ export function TiptapBodyEditor({
   const mediaEditorRef = useRef<Editor | null>(null)
   const mediaDrop = useEditorMediaDrop(mediaEditorRef)
 
+  const [markdownSync] = useState(() => new BodyMarkdownSync(markdown))
+
   // The doc is parsed once at mount and fed to useEditor with an empty
   // deps array so the editor instance survives every parent re-render.
   // Subsequent inbound markdown changes (e.g. switching to a different
@@ -202,26 +203,16 @@ export function TiptapBodyEditor({
         : {}),
     },
     onUpdate({ editor }) {
-      onChange(proseMirrorDocToMarkdown(editor.getJSON()))
+      const changed = markdownSync.takeChange(editor)
+      if (changed !== null) onChange(changed)
     },
   })
 
   // Sync inbound markdown changes (e.g. user switched to a different
-  // entry). Tiptap won't re-mount on `markdown` changes alone — we have
-  // to call `setContent` ourselves. Guard against the no-op case so we
-  // don't blow away the caret on every keystroke.
-  const lastSyncedMarkdownRef = useRef(markdown)
+  // entry). Tiptap won't re-mount on `markdown` changes alone.
   useEffect(() => {
-    if (!editor) return
-    if (markdown === lastSyncedMarkdownRef.current) return
-    const currentSerialized = proseMirrorDocToMarkdown(editor.getJSON())
-    if (currentSerialized === markdown) {
-      lastSyncedMarkdownRef.current = markdown
-      return
-    }
-    lastSyncedMarkdownRef.current = markdown
-    editor.commands.setContent(markdownToProseMirrorDoc(markdown), { emitUpdate: false })
-  }, [editor, markdown])
+    if (editor) markdownSync.show(editor, markdown)
+  }, [editor, markdown, markdownSync])
 
   // Sync read-only flag.
   useEffect(() => {
