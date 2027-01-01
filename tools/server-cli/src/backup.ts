@@ -139,7 +139,8 @@ export function restic(options: Repository, command: string, ...args: string[]) 
             : {}),
         },
         stdio: ['ignore', 'pipe', 'pipe'],
-        maxBuffer: 64 * 1024 ** 2,
+        // One line of about 450 bytes for every file of the site.
+        maxBuffer: 512 * 1024 ** 2,
       }
     )
   } catch (error) {

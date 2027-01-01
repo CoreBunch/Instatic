@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { goBack, switchOver, type SwitchableSite } from '../src/switchover'
+import { goBack, switchOver, VersionRejected, type SwitchableSite } from '../src/switchover'
 
 const from = '1.1.0'
 const to = '1.2.0'
@@ -9,6 +9,7 @@ class PowerLoss extends Error {}
 function host(works: boolean) {
   const disk = {
     journal: 'switch' as 'switch' | 'return' | null,
+    rejected: false,
     hold: false,
     visitorHold: false,
     pin: from,
@@ -94,7 +95,7 @@ function host(works: boolean) {
       }),
     firstStart: async (version) =>
       step(() => {
-        if (running !== version) throw new Error('crashed')
+        if (running !== version) throw new VersionRejected()
       }),
     healthy: async (version) =>
       step(() => {
@@ -104,7 +105,7 @@ function host(works: boolean) {
       step(() => {
         if (!connected) throw new Error('unreachable')
       }),
-    decideReturn: () => step(() => void (disk.journal = 'return')),
+    decideReturn: (rejected) => step(() => void Object.assign(disk, { journal: 'return', rejected })),
     finish: () =>
       step(() => {
         disk.journal = null
@@ -163,6 +164,8 @@ for (const works of [true, false])
         // The version that runs is the one its database was written for.
         expect(disk.database.schema, label).toBe(disk.pin)
         if (!works) expect(disk.pin, label).toBe(from)
+        // A problem of the host says nothing about the version.
+        if (works) expect(disk.rejected, label).toBe(false)
         // Nobody writes to a version that can still be rolled back.
         const firstNew = disk.database.writes.indexOf(to)
         if (disk.pin === from) expect(firstNew, label).toBe(-1)
@@ -175,6 +178,7 @@ test('a broken version returns the last write made before the switch', async () 
   await expect(switchOver(world.site, from, to)).rejects.toThrow('The site is back on 1.1.0')
   const { disk } = world
   expect(disk.pin).toBe(from)
+  expect(disk.rejected).toBe(true)
   expect(disk.database.schema).toBe(from)
   expect(disk.database.writes.filter((write) => write === from).length).toBeGreaterThan(3)
   expect(disk.database.writes).not.toContain(to)

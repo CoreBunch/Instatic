@@ -1,3 +1,6 @@
+/** The new version itself failed, rather than a step on the host. */
+export class VersionRejected extends Error {}
+
 /**
  * The steps of an update that its visitors could notice, apart from what each
  * one does to the host. The order decides whether a failure or a power loss at
@@ -23,13 +26,13 @@ export interface SwitchableSite {
   saveDatabase(): void
   /** Without a saved copy the site never ran anything newer, and keeps its files. */
   putBackDatabase(): void
-  /** Wait for the new version, and fail as soon as it crashes. */
+  /** Wait for the new version. Throws VersionRejected as soon as it crashes. */
   firstStart(version: string): Promise<void>
   /** Wait for a version that has worked before. */
   healthy(version: string): Promise<void>
   admitted(): Promise<void>
   /** From here on, an interruption continues with goBack. */
-  decideReturn(): void
+  decideReturn(rejected: boolean): void
   finish(): void
 }
 
@@ -69,9 +72,11 @@ export async function switchOver(site: SwitchableSite, from: string, to: string)
       site.start()
       await site.firstStart(to)
     } catch (cause) {
-      site.decideReturn()
+      const rejected = cause instanceof VersionRejected
+      site.decideReturn(rejected)
       await goBack(site, from, to)
-      throw new Error('Version ' + to + ' did not start properly. The site is back on ' + from + '.', { cause })
+      const reason = rejected ? 'Version ' + to + ' did not start properly' : 'The update was interrupted'
+      throw new Error(reason + '. The site is back on ' + from + '.', { cause })
     }
     site.admitVisitors()
   }

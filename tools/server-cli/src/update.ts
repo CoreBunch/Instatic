@@ -26,7 +26,7 @@ import {
 import { installedService, requireStartable, stopSite } from './lifecycle'
 import { rehearse } from './rehearse'
 import { paths, requireIdle } from './service'
-import { goBack, switchOver, type SwitchableSite } from './switchover'
+import { goBack, switchOver, VersionRejected, type SwitchableSite } from './switchover'
 
 export const StableVersion = Type.String({
   pattern: '^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$',
@@ -37,7 +37,7 @@ const base = { id: SiteId, from: StableVersion, to: StableVersion }
 const closed = { additionalProperties: false }
 const Journal = Type.Union([
   Type.Object({ ...base, phase: Type.Literal('prepare') }, closed),
-  Type.Object({ ...base, phase: Type.Literal('return') }, closed),
+  Type.Object({ ...base, phase: Type.Literal('return'), rejected: Type.Boolean() }, closed),
   Type.Object(
     {
       ...base,
@@ -170,8 +170,14 @@ async function firstStart(record: ReturnType<typeof installedService>, version: 
       // fails a process that has already ended.
       const ended = field('SubState') === 'start-post' && field('MainPID') === '0'
       const crashed = ended || field('NRestarts') !== '0' || field('ActiveState') === 'failed'
-      if (crashed || Date.now() > deadline)
-        throw new Error('The new version is not healthy. Check ' + site.unit + ' in the system journal.', { cause })
+      if (crashed || Date.now() > deadline) {
+        // A host that shuts down stops the site as well.
+        if (ctl('show', '--property=SystemState', '--value') === 'stopping') throw cause
+        throw new VersionRejected(
+          'The new version is not healthy. Check ' + site.unit + ' in the system journal.',
+          { cause }
+        )
+      }
       await Bun.sleep(100)
     }
   }
@@ -194,7 +200,7 @@ function finish(change: Change) {
     if (exists(rejected)) unlinkSync(rejected)
   }
   // The nightly check must not try the same version on the live site again.
-  if (change.phase === 'return') replace(rejected, JSON.stringify(change), 0o600)
+  if (change.phase === 'return' && change.rejected) replace(rejected, JSON.stringify(change), 0o600)
   unlinkSync(journal)
   syncDirectory(configDir)
   discardSavedDatabase(id)
@@ -233,8 +239,8 @@ function switchable(change: Change): SwitchableSite {
     firstStart: (version) => firstStart(record, version),
     healthy: async (version) => requireHealthy(await waitForSite(id), version),
     admitted: () => admitted(record),
-    decideReturn() {
-      change = checkUpdate({ id, from: change.from, to: change.to, phase: 'return' }, id)
+    decideReturn(rejected) {
+      change = checkUpdate({ id, from: change.from, to: change.to, phase: 'return', rejected }, id)
       replace(journal, JSON.stringify(change), 0o600)
       syncDirectory(configDir)
     },

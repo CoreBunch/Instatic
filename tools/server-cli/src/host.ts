@@ -116,14 +116,20 @@ export async function exclusive<T>(action: () => Promise<T>, waitForBackup = fal
   }
 }
 
+let detached = false
+
 /** Keep going when somebody presses Ctrl-C or the connection closes between two steps that belong together. */
 export async function uninterrupted<T>(action: () => Promise<T>) {
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
   const ignore = () => {}
   for (const signal of signals) process.on(signal, ignore)
+  // A terminal signals every process in the foreground, so the commands that
+  // these steps run need a group of their own.
+  detached = true
   try {
     return await action()
   } finally {
+    detached = false
     for (const signal of signals) process.off(signal, ignore)
   }
 }
@@ -133,6 +139,7 @@ export function run(command: string, args: string[], input?: Uint8Array) {
     stdin: input ?? 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
+    detached,
     env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C' },
   })
   if (!child.success) throw new Error(command + ' failed, exit ' + child.exitCode)

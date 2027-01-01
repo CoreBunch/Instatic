@@ -22,6 +22,7 @@ import { siteFingerprint } from './installationReceipt'
 import { installedService, requireStartable, stopSite } from './lifecycle'
 import { isolatedBoot } from './rehearse'
 import { visitorsHeld } from './proxy'
+import { discardSavedDatabase } from './savedDatabase'
 import { paths, environmentValue, siteEnvironment, requireIdle } from './service'
 
 import { pendingUpdate, StableVersion, switchRelease } from './update'
@@ -174,6 +175,7 @@ export async function resumeRestore(id: string) {
     const update = join(configDir, 'update.json')
     if (exists(update)) unlinkSync(update)
     syncDirectory(configDir)
+    discardSavedDatabase(id)
   }
   unlinkSync(journal)
   syncDirectory(configDir)

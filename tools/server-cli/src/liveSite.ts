@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto'
 import {
   chmodSync,
   closeSync,
-  fsyncSync,
+  constants,
+  copyFileSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -14,6 +15,7 @@ import {
 } from 'node:fs'
 import { Database } from 'bun:sqlite'
 import { dirname, join } from 'node:path'
+import { syncPath } from './host'
 import { paths } from './service'
 
 // Everything here reads a site that keeps serving visitors. Its own processes
@@ -105,6 +107,9 @@ export function archivePlan(capture: Capture, jail: string, nonce: string) {
     'RestrictNamespaces=yes',
     'RestrictAddressFamilies=AF_UNIX',
     'CapabilityBoundingSet=CAP_DAC_READ_SEARCH',
+    // That capability could otherwise open files outside this root by handle.
+    'SystemCallArchitectures=native',
+    'SystemCallFilter=~open_by_handle_at ptrace process_vm_readv process_vm_writev pidfd_getfd',
     'UMask=0077',
     'LimitCORE=0',
     ...background,
@@ -168,7 +173,10 @@ export function copyPlan(id: string, nonce: string) {
 
 export const liveSite: LiveSite = {
   copyDatabase(id, target) {
-    const output = openSync(target, 'wx', 0o600)
+    // The site could keep this file open after its copy has ended, and change
+    // it once it is checked. Only a file it has never held goes any further.
+    const received = target + '.part'
+    const output = openSync(received, 'wx', 0o600)
     try {
       const child = Bun.spawnSync(
         ['/usr/bin/systemd-run', ...copyPlan(id, randomBytes(12).toString('hex'))],
@@ -180,9 +188,11 @@ export const liveSite: LiveSite = {
         }
       )
       if (!child.success) throw new Error('Could not copy the site database. Check available space.')
-      fsyncSync(output)
+      copyFileSync(received, target, constants.COPYFILE_EXCL)
+      syncPath(target)
     } finally {
       closeSync(output)
+      rmSync(received)
     }
   },
   archive(capture, workspace) {

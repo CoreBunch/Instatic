@@ -2,7 +2,7 @@
 # Run a published 1.1.0 site through this release on a real, disposable host,
 # with visitors on it all the time. It changes the whole machine: CI only.
 #   sudo update.sh RELEASES SOURCE_OF_1.1.0 BUN
-set -euo pipefail
+set -Eeuo pipefail
 [[ ${CI:-} = true && $EUID = 0 ]] || { echo 'Run as root on a disposable CI machine.'; exit 1; }
 releases=$1 source=$2 bun=$3
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,11 +30,14 @@ settled() {
   [[ $(systemctl is-active instatic-shop) = active ]] || fail 'site not active'
   [[ $(curl -sk -o /dev/null -w '%{http_code}' --resolve $site:443:127.0.0.1 https://$site/health) = 200 ]] || fail 'site not reachable'
 }
+exports() { ls /var/backups/instatic-exports/shop 2>/dev/null || true; }
 # Write to the live site after its backup, but before the switch.
+# A terminal that closes signals the tool and every command it runs.
+hang_up() { for _ in 1 2 3 4 5; do kill -HUP -- -$1 2>/dev/null || true; sleep 0.1; done; }
 late() {
   local before after
-  before=$(ls /var/backups/instatic-exports/shop | wc -l)
-  (while after=$(ls /var/backups/instatic-exports/shop | wc -l); ((after <= before)); do sleep 0.1; done
+  before=$(exports | wc -l)
+  (while after=$(exports | wc -l); ((after <= before)); do sleep 0.1; done
    database "INSERT INTO visitor VALUES('$1')") & writer=$!
 }
 kept() { [[ $(database "SELECT count(*) FROM visitor WHERE name='$1'") = 1 ]] || fail "lost the write '$1'"; }
@@ -82,9 +85,9 @@ instatic restart shop
 visitors
 instatic restart shop
 # A closed terminal must not leave the visitors outside.
-instatic restart shop & restart=$!
-sleep 0.5
-kill -INT $restart; kill -HUP $restart
+setsid instatic restart shop & restart=$!
+sleep 0.7
+hang_up $restart
 wait $restart
 settle 'two restarts'
 settled
@@ -92,7 +95,10 @@ settled
 say 'Update to this release'
 visitors
 late first
-instatic update shop 1.1.90 "$releases/1.1.90"
+setsid instatic update shop 1.1.90 "$releases/1.1.90" & tool=$!
+until [[ -e $config/update-hold ]] || ! kill -0 $tool; do sleep 0.02; done
+hang_up $tool
+wait $tool
 wait $writer
 settle 'update'
 version 1.1.90
@@ -100,7 +106,7 @@ kept first
 settled
 
 say 'A version that breaks on the live site returns by itself'
-exports=$(ls /var/backups/instatic-exports/shop)
+unused=$(exports)
 visitors
 late second
 if instatic update shop 1.1.91 "$releases/1.1.91" 2> "$work/error"; then fail 'expected a failed update'; fi
@@ -111,7 +117,7 @@ version 1.1.90
 kept second
 settled
 grep -q 1.1.91 $config/rejected-update.json
-[[ $(ls /var/backups/instatic-exports/shop) = "$exports" ]] || fail 'left an unused export'
+[[ $(exports) = "$unused" ]] || fail 'left an unused export'
 
 say 'The tool dies and the machine loses /run while the new version is still private'
 late third
@@ -136,6 +142,7 @@ wait $tool || true
 rm /var/lib/instatic/hold/shop
 confirm=$(instatic update-recover-check shop | sed -E 's/.*"confirm":"([0-9a-f]+)".*/\1/')
 instatic update-recover shop --replace "$confirm"
+[[ ! -e /var/lib/instatic/updates/instatic-shop ]] || fail 'left a copy of the database'
 version 1.1.90
 kept third
 settled

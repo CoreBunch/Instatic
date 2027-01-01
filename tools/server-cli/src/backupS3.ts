@@ -109,6 +109,14 @@ export function s3Backup(options: BackupOptions, action: S3Operation, snapshotId
       passwordFile: key,
       s3: { credentialsFile, region: settings.region },
     }
+    if (!writing) {
+      try {
+        restic(remote, 'unlock')
+      } catch {
+        // Credentials that can only read may not remove a lock. Reading still
+        // works unless one is in the way, and the next command reports that.
+      }
+    }
     if (action === 's3-list') return verifiedInventory(remote).map(({ snapshot }) => snapshot)
     if (action === 's3-stage') {
       if (!snapshotId || !staging) throw new Error('Expected a restore point and staging area')
