@@ -8,7 +8,7 @@ From 1.0.0 on, Instatic follows semantic versioning: an upgrade within a major v
 
 ### Features
 
-- **[Updates without downtime](tools/server-cli/README.md#backups-and-updates-while-visitors-are-on-the-site).** SQLite sites on the Instatic Server CLI stay online during updates, and the previous version comes back if the new one does not start. Coming from 1.1.0, run `instatic upgrade-cli` twice before you update your sites.
+- **[Updates without downtime](tools/server-cli/README.md#backups-and-updates-while-visitors-are-on-the-site).** SQLite sites on the Instatic Server CLI stay online during updates, and the previous version comes back if the new one does not start.
 - **Ubuntu 26.04 LTS.** The Instatic Server CLI now also runs on Ubuntu 26.04 LTS.
 - **Addresses with and without `www`.** On a server managed by the CLI, visitors who type the other spelling of your domain are sent to the right one once its DNS points to the server.
 
