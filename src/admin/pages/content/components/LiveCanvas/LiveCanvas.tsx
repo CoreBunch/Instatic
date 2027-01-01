@@ -49,13 +49,11 @@ import { Editor, Extension } from '@tiptap/core'
 import { Placeholder } from '@tiptap/extensions'
 import { SkeletonBlock } from '@ui/components/Skeleton'
 import type { DataTable, DataRow } from '@core/data/schemas'
-import {
-  markdownToProseMirrorDoc,
-  proseMirrorDocToMarkdown,
-} from '@core/markdown/markdownDocument'
+import { markdownToProseMirrorDoc } from '@core/markdown/markdownDocument'
 import type { MediaAttributes } from '@content/nodes/MediaNode'
 import { bodyDocumentExtensions } from '@content/bodyDocumentExtensions'
 import type { TiptapBodyEditorHandle } from '@content/TiptapBodyEditor'
+import { BodyMarkdownSync } from '@content/utils/bodyMarkdownSync'
 import { previewCmsDataRow } from '@core/persistence/cmsData'
 import { BodyBubbleMenu } from '../BodyBubbleMenu/BodyBubbleMenu'
 import { BodyFloatingMenu } from '../BodyFloatingMenu/BodyFloatingMenu'
@@ -271,20 +269,10 @@ export function LiveCanvas({
   const [editor, setEditor] = useState<Editor | null>(null)
   const onBodyChangeRef = useRef(onBodyChange)
   const bodyRef = useRef(body)
-  // Latest markdown the editor has actually been synced to. The body
-  // round-tripping protocol is:
-  //   1. Editor fires onUpdate → we call `onBodyChange(serialised)`.
-  //   2. Parent updates its `body` prop → React re-renders us.
-  //   3. The body-sync effect sees the new `body` and, if it doesn't
-  //      match `lastSyncedMarkdownRef.current`, decides whether to
-  //      call `setContent`. Without this ref a fast Enter -> next
-  //      keystroke sequence can race: the second transaction has
-  //      already advanced the doc by the time the first body update
-  //      reaches the effect, the comparator sees a difference and
-  //      `setContent` resets the doc — which manifests in the UI as
-  //      "Enter doesn't insert a paragraph". The same guard pattern
-  //      is used by `TiptapBodyEditor` in Write mode.
-  const lastSyncedMarkdownRef = useRef(body)
+  // Tells the editor's own edits, which come back through the `body` prop,
+  // from a body that changed elsewhere. Resetting the document on the former
+  // would undo a fast keystroke. Replaced with every editor instance below.
+  const markdownSyncRef = useRef<BodyMarkdownSync | null>(null)
   // Keep latched refs in sync without mutating them during render. The
   // body ref lets the fetch closure (and the iframe-load handler) read
   // the *current* body without taking a dependency on it — that's how
@@ -442,6 +430,8 @@ export function LiveCanvas({
     // Tiptap will render the live document there from the body markdown.
     target.innerHTML = ''
 
+    const markdownSync = new BodyMarkdownSync(bodyRef.current)
+    markdownSyncRef.current = markdownSync
     const nextEditor = new Editor({
       element: target,
       editable: !readOnly,
@@ -469,19 +459,10 @@ export function LiveCanvas({
         },
       },
       onUpdate({ editor }) {
-        const next = proseMirrorDocToMarkdown(editor.getJSON())
-        // Record what we just emitted so the body-sync effect knows to
-        // skip the matching parent re-render. Without this, the round
-        // trip would call `setContent` on every keystroke and clobber
-        // the cursor.
-        lastSyncedMarkdownRef.current = next
-        onBodyChangeRef.current(next)
+        const changed = markdownSync.takeChange(editor)
+        if (changed !== null) onBodyChangeRef.current(changed)
       },
     })
-    // Initialise the sync guard with whatever the editor was seeded
-    // with so the first body-prop update (e.g. parent re-render after
-    // mount) doesn't see a phantom mismatch.
-    lastSyncedMarkdownRef.current = bodyRef.current
 
     // ---------------------------------------------------------------
     // Iframe focus + key bridge
@@ -564,20 +545,10 @@ export function LiveCanvas({
 
   // Sync external body changes (e.g. setContent from imperative handle,
   // or a manual edit through the parent's settings panel) into the
-  // iframe editor. The dual-guard pattern matches `TiptapBodyEditor`:
-  // step 1 short-circuits self-round-trips by recognising the markdown
-  // we ourselves emitted; step 2 catches genuine external updates that
-  // happen to serialise identically to the editor's current state.
+  // iframe editor.
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
-    if (body === lastSyncedMarkdownRef.current) return
-    const currentSerialized = proseMirrorDocToMarkdown(editor.getJSON())
-    if (currentSerialized === body) {
-      lastSyncedMarkdownRef.current = body
-      return
-    }
-    lastSyncedMarkdownRef.current = body
-    editor.commands.setContent(markdownToProseMirrorDoc(body), { emitUpdate: false })
+    markdownSyncRef.current?.show(editor, body)
   }, [body, editor])
 
   // Imperative handle for parity with the Write canvas. Lets the host

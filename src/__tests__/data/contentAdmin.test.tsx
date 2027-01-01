@@ -1941,11 +1941,11 @@ describe('ContentPage', () => {
   // ProseMirror surface — keystroke handling is ProseMirror's job, covered
   // upstream. Round-trip markdown coverage lives in `markdown.test.ts`.
 
-  it('uses Tiptap for the body editor and serialises to markdown on update', () => {
+  it('uses Tiptap for the body editor', () => {
     const src = readFileSync(join(process.cwd(), 'src/admin/pages/content/TiptapBodyEditor.tsx'), 'utf8')
 
     expect(src).toContain('useEditor')
-    expect(src).toContain('proseMirrorDocToMarkdown')
+    // What an update reports is covered by `bodyEditorChanges.test.tsx`.
     expect(src).toContain('markdownToProseMirrorDoc')
     // The bubble menu and slash menu are the inline-mark and block-insert
     // affordances; both must be wired up for the editor's interaction
