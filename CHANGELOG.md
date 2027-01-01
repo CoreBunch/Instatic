@@ -4,6 +4,30 @@ All notable changes to Instatic will be documented here.
 
 From 1.0.0 on, Instatic follows semantic versioning: an upgrade within a major version keeps your content and settings, and plugins built on the stable SDK, working. Releases before 1.0.0 could include breaking changes in any version.
 
+## 1.1.1 - 2027-01-01
+
+### Features
+
+- **[Updates without downtime](tools/server-cli/README.md#backups-and-updates-while-visitors-are-on-the-site).** SQLite sites on the Instatic Server CLI stay online during updates, and the previous version comes back if the new one does not start.
+- **Ubuntu 26.04 LTS.** The Instatic Server CLI now also runs on Ubuntu 26.04 LTS.
+- **Addresses with and without `www`.** On a server managed by the CLI, visitors who type the other spelling of your domain are sent to the right one once its DNS points to the server.
+
+### Bug fixes
+
+- **Interrupted server work.** An update, restore or domain change cut off by a restart of the server now finishes by itself when the server starts again.
+- **System updates.** Automatic Ubuntu updates could take every site on a server offline for a few seconds.
+- **Server restarts.** Stopping or restarting Instatic could cut off requests that were still running. They now get up to five seconds to finish.
+- **Publish button.** After a reload, the Site editor could offer to publish again although nothing had changed.
+- **Published posts.** Opening a published post in the Content editor could mark it as having unsaved changes.
+- **Numbered lists.** Saving a post could store every item of a numbered list with the same number.
+- **Tables in posts.** Lists, images and other blocks in a table cell were lost when the post was saved, and a `|` in a cell could remove the last cell of its row.
+- **Images in posts.** An image in a list item or next to formatted text could turn into its description after saving.
+- **Text that looks like formatting.** A line starting with `- `, `1. ` or `## ` could turn into a list or heading after saving, and a link right after an exclamation mark could turn into a broken image.
+
+### Other changes
+
+- **Updated packages.** The text editor, image processing and HTML sanitizer use their current versions. Text typed after a pasted link no longer becomes part of that link.
+
 ## 1.1.0 - 2026-12-29
 
 ### Features
