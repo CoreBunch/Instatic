@@ -553,7 +553,17 @@ function tableToMarkdown(node: JSONNode): string {
 
 function cellToInline(cell: JSONNode): string {
   const paragraphs = (cell.content ?? []).filter((c) => c.type === 'paragraph')
-  return paragraphs.map((p) => inlineToMarkdown(p.content ?? [])).join(' ')
+  return escapeCellPipes(paragraphs.map((p) => inlineToMarkdown(p.content ?? [])).join(' '))
+}
+
+/**
+ * A bare `|` ends the cell, also inside code. The parser takes one backslash
+ * off each escaped pipe before it reads the cell, so `\\|` stays a backslash
+ * and a pipe. Code that already holds `\|` cannot be written in a table with
+ * its backslash: it is left alone, which keeps the cells and loses only that.
+ */
+function escapeCellPipes(cell: string): string {
+  return cell.replace(/(\\*)\|/g, (pipe, slashes: string) => (slashes.length % 2 === 0 ? `${slashes}\\|` : pipe))
 }
 
 // ---------------------------------------------------------------------------

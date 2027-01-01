@@ -76,7 +76,7 @@ Raw HTML is editable source text. Serialization preserves complete HTML blocks a
 | Block quote | `> ` |
 | Code block | triple-backtick fence with optional language |
 | Horizontal rule | `---` |
-| Tables | GFM pipe-table syntax. The editor writes every separator cell as `---`, so a column alignment written by hand (`:---:`) is lost the first time the entry is saved from the editor |
+| Tables | GFM pipe-table syntax. A `\|` in a cell is saved as `\\|`, also inside code. The editor writes every separator cell as `---`, so a column alignment written by hand (`:---:`) is lost the first time the entry is saved from the editor |
 | Media | `![alt](src)` for images, `@[video](src)` for videos (a video is stored and shown in the editor but is not published, see below) |
 | Raw HTML | HTML blocks and inline tags retain their source syntax through edits |
 | Data tokens | `{source.field}` — plain inline text in the editor; resolved by the publisher at render time |
