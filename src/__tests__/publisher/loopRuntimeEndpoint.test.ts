@@ -90,7 +90,8 @@ describe('loop runtime endpoint', () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
       const buttons = wrapper.querySelectorAll('button')
       expect(buttons).toHaveLength(1)
-      buttons[0].click()
+      // Not `click()`: on Linux under Bun, jsdom 30.1 refuses its own window as the `view` of that event.
+      buttons[0].dispatchEvent(new window.Event('click', { bubbles: true }))
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(requested?.searchParams.get('pagePath')).toBe('/news?topic=design')
       expect(requested?.searchParams.get('page')).toBe('2')
