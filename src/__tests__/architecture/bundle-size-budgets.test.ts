@@ -100,8 +100,8 @@ const BUDGETS: ChunkBudget[] = [
   },
   {
     prefix: 'state-vendor-',
-    maxBytes: 46_000,
-    rationale: 'dompurify + mutative + zustand-mutative (current ~42 KB raw / 15 KB gzipped)',
+    maxBytes: 58_000,
+    rationale: 'dompurify + mutative + zustand-mutative (current ~53 KB raw / 19 KB gzipped; dompurify 3.5 alone is 9 KB larger than 3.4)',
   },
   {
     prefix: 'pixel-art-icons-',

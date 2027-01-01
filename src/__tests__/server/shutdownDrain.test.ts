@@ -66,6 +66,7 @@ const mcp = await fetch(new URL('/_instatic/mcp', server.url), {
     },
   }),
 })
+const listen = await mcp.text()
 const page = fetch(new URL('/page', server.url)).then((res) => res.text())
 await Bun.sleep(50)
 const pending = server.pendingRequests
@@ -76,7 +77,7 @@ await events.text()
 await bridge.text()
 const late = await new Response(createEditorBridgeStream('user', 'site', new AbortController().signal)).text()
 console.log(JSON.stringify({
-  pending, drained, mcp: mcp.headers.get('content-type'), page: await page, late, registered: hasEditorBridge('user', 'site'), left: server.pendingRequests,
+  pending, drained, listen, page: await page, late, registered: hasEditorBridge('user', 'site'), left: server.pendingRequests,
 }))
 process.exit(0)
 `
@@ -84,7 +85,10 @@ process.exit(0)
 test('a shutdown ends endless streams at once and lets a loading page finish', async () => {
   const child = Bun.spawn([process.execPath, '-e', script], { cwd: root, stdout: 'pipe', stderr: 'inherit' })
   const result = JSON.parse(await new Response(child.stdout).text())
-  expect(result).toMatchObject({ pending: 4, mcp: 'text/event-stream', page: 'page', registered: false, left: 0 })
+  // An MCP client has nothing to wait for, as the tool list never changes, so its stream ends at once.
+  // If one ever stays open, `drainRequests` has to end it too.
+  expect(result.listen).toContain('"resultType":"complete"')
+  expect(result).toMatchObject({ pending: 3, page: 'page', registered: false, left: 0 })
   expect(result.drained).toBeGreaterThan(200)
   expect(result.drained).toBeLessThan(3000)
 }, 20_000)
