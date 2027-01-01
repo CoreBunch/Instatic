@@ -622,7 +622,7 @@ The sidebar shell expands/collapses by animating `--*-panel-width`. The panel sl
 
 `src/admin/pages/site/toolbar/`:
 
-- `PublishButton`, `PublishActionGroup` — publish current site / page
+- `PublishButton`, `PublishActionGroup` — publish current site / page. When the site opens, the button asks the server once whether the draft equals the published version, and only after the first collab sync (`whenCollabWritable`): that sync replaces `site` without an edit, and any later change of `site` returns the button from Published to Publish. The status endpoint flushes the collab relay first, so an edit made just before a reload counts. The status compares the draft only, so the menu offers "Publish again" in the Published state, for plugin changes and Instatic updates that reach baked pages with the next publish
 - `SettingsButton` — opens the Settings modal (see below)
 - `ZoomControls` — canvas zoom
 - `ModulePickerDropdown` — opens the module inserter modal

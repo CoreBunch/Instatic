@@ -2,6 +2,7 @@ import { VersionHistoryDialog } from '@admin/shared/VersionHistoryDialog'
 import { Suspense, useEffect, useRef, useState } from 'react'
 import type { SiteDocument } from '@core/page-tree'
 import { selectActivePage, useEditorStore } from '@site/store/store'
+import { whenCollabWritable } from '@site/store/slices/site/collabWriteGate'
 import { getCmsPublishStatus, publishCmsDraft } from '@core/persistence'
 import { requestLoopSourcesRefresh } from '@site/canvas/loopSourceEvents'
 import { reportPublishWarnings } from '@site/toolbar/reportPublishWarnings'
@@ -60,6 +61,14 @@ export function PublishButton({
    * draft moved on since publish" signal that returns the button to idle.
    */
   const publishedSiteRef = useRef<SiteDocument | null>(null)
+  /** Whether the server already answered for the site that is open now. */
+  const statusAskedRef = useRef(false)
+  // Block publish until the client is synced: local edits live only in this
+  // client's Y docs until they reach the server, and the server-side publish
+  // flush can only bake what it has received. Offline/connecting/error → the
+  // status chip states the reason inline (never available-then-blocked). An
+  // absent saveStatus (collab info unavailable) doesn't gate.
+  const notSynced = saveStatus ? saveStatus.state !== 'synced' : false
   const syncError = saveStatus?.state === 'error' ? saveStatus.message ?? 'Sync failed' : null
   const diagnosticsSummary = summarizeRuntimeDiagnostics(runtimeDiagnostics)
   const runtimeErrorCount = diagnosticsSummary.errors
@@ -83,17 +92,32 @@ export function PublishButton({
     }
   }, [])
 
+  // Ask once per opened site whether the draft is what visitors already see.
   useEffect(() => {
-    if (!enabled || !siteId || branchGate.onBranch) return
+    if (!enabled || !siteId || branchGate.onBranch) {
+      statusAskedRef.current = false
+      return
+    }
+    if (notSynced || statusAskedRef.current) return
     let cancelled = false
 
     async function loadPublishStatus() {
+      // The first sync replaces `site` without an edit, so an answer held
+      // against an earlier reference would be dropped as soon as it ends.
+      while (!await whenCollabWritable()) {
+        if (cancelled) return
+      }
+      if (cancelled) return
+      const askedAbout = useEditorStore.getState().site
       try {
         const status = await getCmsPublishStatus()
         if (cancelled) return
+        statusAskedRef.current = true
+        // An edit made while waiting is not part of the answer.
+        if (useEditorStore.getState().site !== askedAbout) return
         if (status.draftMatchesPublished) {
-          publishedSiteRef.current = useEditorStore.getState().site
-          setState('published')
+          publishedSiteRef.current = askedAbout
+          setState((current) => (current === 'idle' ? 'published' : current))
         }
       } catch (err) {
         console.warn('[toolbar] Failed to load publish status:', err)
@@ -102,7 +126,7 @@ export function PublishButton({
 
     void loadPublishStatus()
     return () => { cancelled = true }
-  }, [enabled, siteId, branchGate.onBranch])
+  }, [enabled, siteId, branchGate.onBranch, notSynced])
 
   useEffect(() => {
     if (state !== 'published' || site === publishedSiteRef.current) return
@@ -151,8 +175,13 @@ export function PublishButton({
       // blast-radius site action (one click replaces every public page),
       // which is why the server gates it behind a fresh step-up window
       // in addition to the `pages.publish` capability check.
-      const result = await runStepUp(() => publishCmsDraft())
-      publishedSiteRef.current = useEditorStore.getState().site
+      let sent: SiteDocument | null = null
+      const result = await runStepUp(() => {
+        // An edit made while the server publishes is not in this publish.
+        sent = useEditorStore.getState().site
+        return publishCmsDraft()
+      })
+      publishedSiteRef.current = sent
       setState('published')
       void reportPublishWarnings(result)
     } catch (err) {
@@ -176,12 +205,6 @@ export function PublishButton({
   }
 
   const isPublishing = state === 'publishing'
-  // Block publish until the client is synced: local edits live only in this
-  // client's Y docs until they reach the server, and the server-side publish
-  // flush can only bake what it has received. Offline/connecting/error → the
-  // status chip states the reason inline (never available-then-blocked). An
-  // absent saveStatus (collab info unavailable) doesn't gate.
-  const notSynced = saveStatus ? saveStatus.state !== 'synced' : false
   const disabled = (
     !site ||
     !enabled ||
@@ -235,6 +258,16 @@ export function PublishButton({
     CloudUploadSolidIcon
 
   const menuItems: PublishActionMenuItem[] = [
+    // The main button is off while the draft is published. A plugin change or
+    // an Instatic update still reaches the baked pages only with a publish.
+    ...(state === 'published' ? [{
+      id: 'publish-again',
+      label: 'Publish again',
+      icon: CloudUploadSolidIcon,
+      disabled,
+      onSelect: () => void handlePublish(),
+      testId: 'toolbar-publish-again-action',
+    }] : []),
     {
       // Per-page scheduling. The Site editor's primary Publish button
       // still publishes ALL draft pages at once (existing behaviour);
