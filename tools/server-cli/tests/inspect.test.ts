@@ -38,6 +38,7 @@ test('read-only probes handle compatible, occupied and unrecognized hosts', () =
     inspectRequest(request, 'host', () => ({ ...host, ...patch }))
   expect(status({})).toMatchObject({ ok: true, blockers: [], warnings: [], host })
   expect(status({ os: 'ubuntu', release: '24.04', arch: 'x64' })).toMatchObject({ blockers: [] })
+  expect(status({ os: 'ubuntu', release: '26.04', arch: 'arm64' })).toMatchObject({ blockers: [] })
   const occupied = status({ occupiedPorts: [443] })
   expect(occupied.ok && occupied.warnings.length).toBe(1)
   const bad = status({ os: 'unknown', arch: 'ia32', systemd: false, availableBytes: null, sites: null })

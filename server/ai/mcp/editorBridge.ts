@@ -22,6 +22,7 @@
 import { MAIN_BRANCH_ID } from '@core/branches'
 import type { AiBrowserBridge, AiStreamEvent } from '../runtime/types'
 import { createBridge, encodeStreamEvent } from '../runtime'
+import { shutdownSignal } from '../../shutdown'
 
 interface EditorBridgeEntry {
   bridgeId: string
@@ -161,6 +162,7 @@ export function createEditorBridgeStream(
         if (heartbeat) clearInterval(heartbeat)
         if (lease) clearTimeout(lease)
         signal.removeEventListener('abort', cleanup)
+        shutdownSignal.removeEventListener('abort', cleanup)
         destroyBridge()
 
         // Only evict if we're still the current bridge for this scope. Keep
@@ -255,8 +257,12 @@ export function createEditorBridgeStream(
       heartbeat = setInterval(() => enqueue(encoder.encode('\n')), 25_000)
       armLease()
 
-      if (signal.aborted) cleanup()
-      else signal.addEventListener('abort', cleanup, { once: true })
+      if (signal.aborted || shutdownSignal.aborted) {
+        cleanup()
+      } else {
+        signal.addEventListener('abort', cleanup, { once: true })
+        shutdownSignal.addEventListener('abort', cleanup, { once: true })
+      }
     },
     cancel() {
       // Bun cancels the response body when the browser tab/context closes, but

@@ -53,17 +53,16 @@ export function checkResponse(raw: unknown): Response {
   return raw
 }
 
+const supported = ['ubuntu 24.04', 'ubuntu 26.04', 'debian 13']
+
 export function inspectRequest(raw: unknown, scope: 'host' | 'site', probe: () => Inspection): Response {
   if (scope !== 'host') return { apiVersion: 1, ok: false, error: 'denied' }
   if (!Value.Check(RequestSchema, raw)) return { apiVersion: 1, ok: false, error: 'unsupported' }
   const host = probe()
   const blockers: string[] = []
   const warnings: string[] = []
-  if (
-    !((host.os === 'ubuntu' && host.release === '24.04') || (host.os === 'debian' && host.release === '13'))
-  ) {
-    blockers.push('Use Ubuntu 24.04 LTS or Debian 13.')
-  }
+  if (!supported.includes(host.os + ' ' + host.release))
+    blockers.push('Use Ubuntu 24.04 LTS, Ubuntu 26.04 LTS or Debian 13.')
   if (!['x64', 'arm64'].includes(host.arch)) blockers.push('Use Linux x64 or ARM64.')
   if (!host.systemd) blockers.push('Boot the machine with systemd before installing.')
   if (!host.privileged) warnings.push('Installation needs administrator rights.')

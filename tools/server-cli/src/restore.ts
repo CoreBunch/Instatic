@@ -19,8 +19,10 @@ import { SiteId } from './contract'
 import { createOnce, managedDirectory, protectedText, replace, run, syncDirectory } from './host'
 import { siteState, waitForSite } from './install'
 import { siteFingerprint } from './installationReceipt'
-import { installedService, requireStartable } from './lifecycle'
+import { installedService, requireStartable, stopSite } from './lifecycle'
 import { isolatedBoot } from './rehearse'
+import { visitorsHeld } from './proxy'
+import { discardSavedDatabase } from './savedDatabase'
 import { paths, environmentValue, siteEnvironment, requireIdle } from './service'
 
 import { pendingUpdate, StableVersion, switchRelease } from './update'
@@ -140,7 +142,7 @@ export async function resumeRestore(id: string) {
   const forward = record.phase !== 'prepare'
   if (record.postgres && forward) await verifySwitch(id, work, protectedText(env), record.postgres, held)
   if (forward && held) {
-    if (recovery) ctl('stop', unit)
+    if (recovery) stopSite(site)
     if (site.field('ActiveState') !== 'inactive') throw new Error('Review site state before continuing')
     activate(record, work, site.uid)
     if (recovery) {
@@ -173,6 +175,7 @@ export async function resumeRestore(id: string) {
     const update = join(configDir, 'update.json')
     if (exists(update)) unlinkSync(update)
     syncDirectory(configDir)
+    discardSavedDatabase(id)
   }
   unlinkSync(journal)
   syncDirectory(configDir)
@@ -199,7 +202,7 @@ export async function restore(id: string, exportId: string, approval?: string, d
 
 export async function recoverUpdate(id: string, approval?: string, databaseFile?: string) {
   const change = pendingUpdate(id)
-  if (change.phase !== 'switch' || exists(join(paths(id).configDir, 'update-hold')))
+  if (change.phase !== 'switch' || exists(join(paths(id).configDir, 'update-hold')) || visitorsHeld(id))
     throw new Error('Finish the interrupted release switch with update-resume first')
   const archive = protectedText(join('/opt/instatic/releases', change.from, '.archive'))
   return prepareRestore(id, change.exportId, approval, databaseFile, {
@@ -224,8 +227,6 @@ async function prepareRestore(
   if (recovery ? site.version !== recovery.from : field('ActiveState') !== 'active')
     throw new Error('Unexpected site or release')
   if (!recovery) requireStartable(site)
-  if (exists('/run/instatic.admin/backup-' + id + '.restart'))
-    throw new Error('Finish the interrupted backup first')
   const old = protectedText(env)
   const previous = siteFingerprint(old)
   const target = confirmation(id, version, previous, exportId)
@@ -322,8 +323,7 @@ async function prepareRestore(
     try {
       createOnce(hold, unit)
       syncDirectory(configDir)
-      ctl('stop', unit)
-      if (field('ActiveState') !== 'inactive') throw new Error('Expected stopped site')
+      stopSite(site)
       const copy = await handleBackup(['backup', 'create', id], undefined, 'protect')
       if (!('exportId' in copy) || copy.version !== version || copy.database !== staged.database)
         throw new Error('Missing pre-restore export')

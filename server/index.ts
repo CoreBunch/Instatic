@@ -11,6 +11,7 @@ import { DEV_ORIGIN_ALLOWLIST, configurePublicOrigins, configureTrustedProxyCidr
 import { applySecurityHeaders } from './securityHeaders'
 import { startConversationPurgeTick } from './ai/boot'
 import { unsupportedBunWarning } from './bunVersion'
+import { drainRequests } from './shutdown'
 import { MANAGER_RESTART_EXIT_CODE, MANAGER_TOKEN_MIN_LENGTH } from './manager/config'
 import { applyPendingRestore } from './manager/pending'
 import { isSameOrInside } from './manager/fsUtil'
@@ -297,19 +298,29 @@ let shuttingDown = false
 async function shutdown(signal: string, exitCode = 0): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
-  console.log(`[server] ${signal} received — flushing collab docs before exit`)
+  console.log(`[server] ${signal} received — finishing open requests and flushing collab docs before exit`)
+  // Start no more emails. The one being sent gets all the time there is, or it
+  // could go out again after the restart.
+  const mailStopped = Promise.all([stopCampaigns(), stopMailQueue()]).catch((err: unknown) => {
+    console.error('[server] stopping email on shutdown failed:', err)
+  })
+  // Save right away as well. A supervisor with little patience could end the
+  // process before the open requests are done.
+  await Promise.all([
+    drainRequests([server, ...(privateSite ? [privateSite] : [])]),
+    collabRelay.flushAll().catch((err: unknown) => {
+      console.error('[server] early collab flush on shutdown failed:', err)
+    }),
+    flushBackgroundMail(),
+  ])
   try {
     await collabRelay.destroy() // final-persists every live doc, detaches sources
   } catch (err) {
     console.error('[server] collab flush on shutdown failed:', err)
   }
-  // Emails a request handed over a moment ago reach the queue first; then
-  // the one being sent finishes. The rest waits in the queue.
+  // Emails a request handed over a moment ago wait in the queue for the restart.
   await flushBackgroundMail()
-  await stopCampaigns()
-  await stopMailQueue()
-  privateSite?.stop()
-  server.stop()
+  await mailStopped
   process.exit(exitCode)
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))

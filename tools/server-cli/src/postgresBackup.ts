@@ -1,13 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { chmodSync, lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import { paths } from './service'
 import type { BackupOptions } from './backup'
 
-export const dumpParent = '/var/lib/instatic/backup-work'
+export const workParent = '/var/lib/instatic/backup-work'
 export function dumpPath(id: string) {
   paths(id)
-  return join(dumpParent, id, 'database.dump')
+  return join(workParent, id, 'database.dump')
 }
 
 // Translate only a single native connection. Never pass user-supplied libpq
@@ -158,52 +158,36 @@ export function restorePostgresDump(options: BackupOptions, url: string, dump: s
   })
 }
 
-// The service is stopped through the restic capture. Keep the root-only dump
-// outside the service account's data tree and the passfile in volatile storage.
-export function withPostgresDump(options: BackupOptions, url: string, capture: (path: string) => string) {
-  const { root = '/', id } = options
-  const relative = dumpPath(id).slice(1)
-  const file = join(root, relative)
-  const work = dirname(file)
-  const runtime = join(root, 'run/instatic.admin')
-  privateDirectory(dirname(work))
-  privateDirectory(runtime)
-  if (lstatSync(work, { throwIfNoEntry: false }))
-    throw new Error('Existing PostgreSQL work directory. Check for an interrupted backup.')
-  mkdirSync(work, { mode: 0o700 })
-  try {
-    withCredentials(runtime, url, (auth) => {
-      const external = postgres(
-        options,
-        'psql',
-        [
-          '-X',
-          '--no-password',
-          '--no-align',
-          '--tuples-only',
-          '--quiet',
-          '--set=ON_ERROR_STOP=1',
-          '--command',
-          `SELECT EXISTS (SELECT 1 FROM public.media_assets
+/** Write one consistent dump while the site keeps running. The caller owns the private work directory. */
+export function dumpPostgres(options: BackupOptions, url: string, file: string) {
+  withCredentials(join(options.root ?? '/', 'run/instatic.admin'), url, (auth) => {
+    const external = postgres(
+      options,
+      'psql',
+      [
+        '-X',
+        '--no-password',
+        '--no-align',
+        '--tuples-only',
+        '--quiet',
+        '--set=ON_ERROR_STOP=1',
+        '--command',
+        `SELECT EXISTS (SELECT 1 FROM public.media_assets
           WHERE storage_adapter_id <> '' OR externally_hosted OR EXISTS (
             SELECT 1 FROM pg_catalog.jsonb_array_elements(variants_json) AS variant
             WHERE variant->>'storageAdapterId' <> ''
           ))`,
-        ],
-        auth
-      )
-      if (external.trim() !== 'f') throw new Error('External media requires a separate recovery workflow')
-      postgres(
-        options,
-        'pg_dump',
-        ['--no-password', '--format=custom', '--no-owner', '--no-privileges', '--file', file],
-        auth
-      )
-    })
-    chmodSync(file, 0o600)
-    checkDump(options, file)
-    return capture(relative)
-  } finally {
-    rmSync(work, { recursive: true, force: true })
-  }
+      ],
+      auth
+    )
+    if (external.trim() !== 'f') throw new Error('External media requires a separate recovery workflow')
+    postgres(
+      options,
+      'pg_dump',
+      ['--no-password', '--format=custom', '--no-owner', '--no-privileges', '--file', file],
+      auth
+    )
+  })
+  chmodSync(file, 0o600)
+  checkDump(options, file)
 }

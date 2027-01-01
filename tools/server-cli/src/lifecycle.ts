@@ -1,12 +1,12 @@
-import { lstatSync, readlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
-import { managedDirectory, protectedText, run } from './host'
+import { managedDirectory, protectedText, run, uninterrupted } from './host'
 import { environmentValue, paths, serviceUnit } from './service'
 import { checkData, installEnvironment, siteIdentity, waitForSite, validateRelease } from './install'
 import { releaseName } from './release'
-import { proxyAccess } from './proxy'
+import { eagerProxyAccess, pauseVisitors, proxyAccess } from './proxy'
 
 const Entry = Type.Object({
   __REALTIME_TIMESTAMP: Type.String({ pattern: '^[0-9]{1,17}$' }),
@@ -61,10 +61,11 @@ export function installedService(id: string, switching?: { from: string; to: str
     throw new Error('Check loaded systemd service before continuing')
   const dropIn = file + '.d/instatic-proxy.conf'
   const proxy = !!environmentValue(env, 'PUBLIC_ORIGIN')
-  if (
-    field('DropInPaths') !== (proxy ? dropIn : '') ||
-    (proxy && protectedText(dropIn, 0o644) !== proxyAccess(id))
-  )
+  const rule = proxy && existsSync(dropIn) ? protectedText(dropIn, 0o644) : null
+  // Release 1.1.0 replaces the tool without touching the sites.
+  if (rule === eagerProxyAccess(id))
+    throw new Error('Run the same instatic upgrade-cli command once more to finish the tool upgrade')
+  if (field('DropInPaths') !== (proxy ? dropIn : '') || (proxy && rule !== proxyAccess(id)))
     throw new Error('Unexpected site service overrides')
   const uid = siteIdentity(id)
   if (!uid) throw new Error('Missing service account')
@@ -82,6 +83,13 @@ export function requireStartable(record: ReturnType<typeof installedService>) {
   validateRelease(target, version, process.arch)
 }
 
+/** A version that kept crashing is "failed", which is stopped as well. */
+export function stopSite({ site, field }: ReturnType<typeof installedService>) {
+  ctl('stop', site.unit)
+  if (field('ActiveState') === 'failed') ctl('reset-failed', site.unit)
+  if (field('ActiveState') !== 'inactive') throw new Error('Site did not stop cleanly')
+}
+
 export async function lifecycle(args: string[]) {
   const [action, id] = args
   if (!id || args.length !== 2 || !action || !['start', 'stop', 'restart', 'logs'].includes(action))
@@ -89,7 +97,6 @@ export async function lifecycle(args: string[]) {
   const record = installedService(id)
   const {
     site: { unit },
-    field,
     version,
   } = record
   if (action === 'logs') {
@@ -104,11 +111,8 @@ export async function lifecycle(args: string[]) {
     ])
     return { id, version, events: journalSummary(id, raw) }
   }
-  if (lstatSync('/run/instatic.admin/backup-' + id + '.restart', { throwIfNoEntry: false }))
-    throw new Error('Resume the interrupted backup before changing service state')
   if (action === 'stop') {
-    ctl('stop', unit)
-    if (field('ActiveState') !== 'inactive') throw new Error('Site did not stop cleanly')
+    stopSite(record)
     return { id, version, active: false }
   }
   requireStartable(record)
@@ -116,7 +120,16 @@ export async function lifecycle(args: string[]) {
   // otherwise stop a healthy site and then hit its crash-loop burst limit.
   // Reset only this administrator-selected unit after all preflight checks.
   ctl('reset-failed', unit)
-  ctl(action, unit)
+  // Only the restart lets the paused visitors in again.
+  if (action === 'restart')
+    await uninterrupted(async () => {
+      try {
+        await pauseVisitors(id)
+      } finally {
+        ctl('restart', unit)
+      }
+    })
+  else ctl('start', unit)
   const result = await waitForSite(id)
   if (result.version !== version) throw new Error('Unexpected running release')
   return { id, ...result, active: true }

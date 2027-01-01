@@ -1,8 +1,12 @@
 import { describe, expect, test } from 'bun:test'
+import { join } from 'node:path'
+import { eagerProxyAccess } from '../src/proxy'
 import {
   caddyfile,
+  impatientCaddyfile,
   createDomainChallenge,
   domainName,
+  otherSpelling,
   domainTxtVisible,
   proxyAdmin,
   verifyDomainChallenge,
@@ -103,7 +107,7 @@ describe('domain planning', () => {
       { ...challenge, hostname: blog.hostname },
       { ...challenge, value: 'public' },
       { ...challenge, expiresAt: Date.now() - 1 },
-      { ...challenge, expiresAt: Date.now() + 3_600_000 },
+      { ...challenge, expiresAt: Date.now() + 7_200_000 },
     ])
       await expect(verifyDomainChallenge(invalid, lookup)).rejects.toThrow()
     await expect(verifyDomainChallenge(challenge, lookup, 0)).rejects.toThrow('Invalid DNS timeout')
@@ -133,7 +137,7 @@ describe('Caddy inventory', () => {
   test('a pending certificate exposes no content and never steals an existing domain', () => {
     const pending = caddyfile([shop], blog.hostname)
     expect(pending).toContain('https://blog.example.org {\n\trespond 503\n}')
-    expect(pending.match(/reverse_proxy /g)).toHaveLength(1)
+    expect(pending.match(/reverse_proxy unix\S+cms\.sock /g)).toHaveLength(1)
     expect(pending).toContain('unix//run/instatic-my-shop/cms.sock')
     expect(() => caddyfile([shop], shop.hostname)).toThrow('Duplicate')
     expect(() => caddyfile([], 'invalid host')).toThrow('Invalid hostname')
@@ -153,7 +157,7 @@ describe('Caddy inventory', () => {
     expect(config).toContain('auto_https disable_redirects')
     expect(config).toContain('http:// {\n\trespond 421\n}')
     expect(config).toContain('https:// {\n\trespond 421\n}')
-    expect(config.match(/reverse_proxy /g)).toHaveLength(2)
+    expect(config.match(/reverse_proxy unix\S+cms\.sock /g)).toHaveLength(2)
     for (const { id, hostname } of [blog, shop]) {
       const host = hostname.toLowerCase()
       expect(config).toContain('redir https://' + host + '{uri} 308')
@@ -168,10 +172,55 @@ describe('Caddy inventory', () => {
       expect(block).toContain('not path /admin/api/cms/setup/status')
       expect(block).toContain('respond @private 404')
       expect(block).not.toContain('site-socket')
+      // A restarting site keeps its visitors waiting instead of failing them.
+      expect(block).toContain('lb_try_duration 45s')
+      expect(block).toContain('keepalive off')
+      // A page that crashed the site must not crash it again and again.
+      expect(block).toMatch(/cms\.sock \{[^]*lb_retry_match \{\n\t\t\tmethod GET\n\t\t\tnot method GET\n\t\t\}\n\t\}$/)
+      // Caddy cannot repeat a body, so those requests wait before sending it.
+      expect(block).toMatch(/@sending not method GET HEAD\n\treverse_proxy @sending \S+\/gate\.sock \{/)
+      expect(block?.indexOf('/gate.sock')).toBeLessThan(block?.indexOf('/cms.sock') ?? 0)
     }
     expect(caddyfile([blog])).not.toContain('shop')
     expect(caddyfile([])).not.toContain('reverse_proxy')
   })
+})
+
+test('an address answers with and without www, unless somebody owns the other name', () => {
+  expect(otherSpelling('example.org')).toBe('www.example.org')
+  expect(otherSpelling('www.example.org')).toBe('example.org')
+  expect(otherSpelling('www.org')).toBeNull()
+  expect(otherSpelling(('x'.repeat(59) + '.').repeat(4) + 'org')).toBeNull()
+
+  const bare = { id: 'bare', hostname: 'example.org' }
+  const www = { id: 'www', hostname: 'www.example.org' }
+  const leads = (config: string, from: string, to: string) =>
+    config.includes(`https://${from} {\n\ttls {\n\t\ton_demand\n\t}\n\tredir https://${to}{uri} 307\n}`) &&
+    config.includes(`http://${from} {\n\tredir https://${to}{uri} 307\n}`)
+  expect(leads(caddyfile([bare]), 'www.example.org', 'example.org')).toBe(true)
+  expect(leads(caddyfile([www]), 'example.org', 'www.example.org')).toBe(true)
+
+  // Two sites may own one spelling each. Neither is redirected then.
+  expect(caddyfile([bare, www])).not.toContain('on_demand')
+  // A site moving to its other spelling gets a certificate for it first.
+  const moving = caddyfile([bare], www.hostname)
+  expect(moving).toContain('https://www.example.org {\n\trespond 503\n}')
+  expect(moving).not.toContain('on_demand')
+})
+
+// An upgrade replaces only files that match byte for byte. These fixtures are
+// what release 1.1.0 wrote, so a change to the current text cannot move them.
+test('files written by release 1.1.0 are recognised exactly', async () => {
+  const fixture = (name: string) => Bun.file(join(import.meta.dir, 'fixtures/v1.1.0', name)).text()
+  const one = { id: 'shop', hostname: 'shop.example.org' }
+  const others = [
+    { id: 'blog', hostname: 'www.example.org' },
+    { id: 'team-site', hostname: 'example.net' },
+  ]
+  expect(impatientCaddyfile([])).toBe(await fixture('Caddyfile.none'))
+  expect(impatientCaddyfile([one])).toBe(await fixture('Caddyfile.one'))
+  expect(impatientCaddyfile([one, ...others])).toBe(await fixture('Caddyfile.several'))
+  expect(eagerProxyAccess('shop')).toBe(await fixture('instatic-proxy.conf'))
 })
 
 test('DNS checks are repeatable, scoped to one pending proof and never authorize activation', async () => {

@@ -1,0 +1,74 @@
+{
+	admin unix//run/instatic.proxy/admin.sock {
+		origins localhost
+	}
+	auto_https disable_redirects
+	servers {
+		strict_sni_host on
+	}
+}
+
+http:// {
+	respond 421
+}
+
+https:// {
+	respond 421
+}
+
+http://example.net {
+	redir https://example.net{uri} 308
+}
+
+https://example.net {
+	@private {
+		path /_instatic/manager /_instatic/manager/* /_instatic/shutdown /_instatic/shutdown/* /admin/api/cms/setup /admin/api/cms/setup/*
+		not path /admin/api/cms/setup/status
+	}
+	respond @private 404
+	encode zstd gzip
+	reverse_proxy unix//run/instatic-team-site/cms.sock {
+		header_up Host example.net
+		header_up X-Forwarded-For {remote_host}
+		header_up -Forwarded
+		header_up -X-Real-IP
+	}
+}
+
+http://shop.example.org {
+	redir https://shop.example.org{uri} 308
+}
+
+https://shop.example.org {
+	@private {
+		path /_instatic/manager /_instatic/manager/* /_instatic/shutdown /_instatic/shutdown/* /admin/api/cms/setup /admin/api/cms/setup/*
+		not path /admin/api/cms/setup/status
+	}
+	respond @private 404
+	encode zstd gzip
+	reverse_proxy unix//run/instatic-shop/cms.sock {
+		header_up Host shop.example.org
+		header_up X-Forwarded-For {remote_host}
+		header_up -Forwarded
+		header_up -X-Real-IP
+	}
+}
+
+http://www.example.org {
+	redir https://www.example.org{uri} 308
+}
+
+https://www.example.org {
+	@private {
+		path /_instatic/manager /_instatic/manager/* /_instatic/shutdown /_instatic/shutdown/* /admin/api/cms/setup /admin/api/cms/setup/*
+		not path /admin/api/cms/setup/status
+	}
+	respond @private 404
+	encode zstd gzip
+	reverse_proxy unix//run/instatic-blog/cms.sock {
+		header_up Host www.example.org
+		header_up X-Forwarded-For {remote_host}
+		header_up -Forwarded
+		header_up -X-Real-IP
+	}
+}

@@ -5,6 +5,7 @@ import {
   chmodSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readlinkSync,
   renameSync,
   rmSync,
@@ -96,6 +97,10 @@ export function rehearsalPlan(nonce: string, version: string, systemd: number) {
     'TasksMax=256',
     'MemoryMax=1G',
     'CPUQuota=100%',
+    // The live site keeps serving visitors beside this copy.
+    'Nice=10',
+    'CPUWeight=20',
+    'OOMScoreAdjust=500',
     'RuntimeMaxSec=120s',
     'TimeoutStopSec=15s',
   ]
@@ -234,6 +239,17 @@ export async function rehearse(id: string, snapshotId: string, requestedVersion?
   }
 }
 
+/** A rehearsal cut off by a power loss leaves its whole copy of a site behind. */
+function discardInterrupted(parent: string) {
+  for (const name of readdirSync(parent)) {
+    if (!/^instatic\.check\.[a-f0-9]{24}$/.test(name)) continue
+    const unit = name + '.service'
+    if (run('/usr/bin/systemctl', ['show', '--property=LoadState', '--value', unit]) !== 'not-found')
+      run('/usr/bin/systemctl', ['stop', unit])
+    rmSync(join(parent, name), { recursive: true, force: true })
+  }
+}
+
 /** Call only on a validated private staging tree, never live data. */
 export async function isolatedBoot(id: string, version: string, directory: string) {
   const { configDir, dataDir } = paths(id)
@@ -251,6 +267,7 @@ export async function isolatedBoot(id: string, version: string, directory: strin
   const systemd = /^systemd (\d+)/.exec(run('/usr/bin/systemctl', ['--version']))
   const plan = rehearsalPlan(randomBytes(12).toString('hex'), version, Number(systemd?.[1]))
   managedDirectory(dirname(plan.root))
+  discardInterrupted(dirname(plan.root))
   if (exists(plan.runtime)) throw new Error('Unexpected rehearsal runtime')
   mkdirSync(plan.root, { mode: 0o700 })
   try {

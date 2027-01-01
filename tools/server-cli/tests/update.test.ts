@@ -34,3 +34,9 @@ test('a forward switch requires a complete site-specific protected decision', ()
     expect(() => checkUpdate(change, 'one')).toThrow()
   expect(serviceUnit('one', 'sqlite')).toContain('ConditionPathExists=!/etc/instatic/sites/one/update-hold\n')
 })
+
+test('a return only names both versions and cannot carry a switch decision', () => {
+  const back = { ...base, phase: 'return' as const, rejected: true }
+  expect(checkUpdate(back, 'one')).toEqual(back)
+  expect(() => checkUpdate({ ...back, exportId: hash }, 'one')).toThrow()
+})

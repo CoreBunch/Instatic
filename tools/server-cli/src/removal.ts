@@ -67,8 +67,6 @@ export async function removal(args: string[], device?: string) {
     if (!Value.Check(Challenge, challenge) || challenge.id !== id)
       throw new Error('Review pending domain verification')
   }
-  if (exists('/run/instatic.admin/backup-' + id + '.restart'))
-    throw new Error('Complete the interrupted backup first')
   const policy = await policyCommand(['update-policy', id])
   if (!('mode' in policy) || policy.mode !== 'manual')
     throw new Error('Set the update policy to manual first')
@@ -119,6 +117,7 @@ export async function removal(args: string[], device?: string) {
     // export exists. An interrupted preparation can also be started normally.
     try {
       if (state === 'active') ctl('stop', unit)
+      if (field('ActiveState') !== 'inactive') throw new Error('Expected a stopped service')
       const copy = await handleBackup(['backup', 'create', id], undefined, 'protect')
       if (
         !('exportId' in copy) ||

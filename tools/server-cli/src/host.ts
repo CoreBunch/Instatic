@@ -116,13 +116,36 @@ export async function exclusive<T>(action: () => Promise<T>, waitForBackup = fal
   }
 }
 
-export function run(command: string, args: string[], input?: Uint8Array) {
-  const child = Bun.spawnSync([command, ...args], {
+let detached = false
+
+/** Keep going when somebody presses Ctrl-C or the connection closes between two steps that belong together. */
+export async function uninterrupted<T>(action: () => Promise<T>) {
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+  const ignore = () => {}
+  for (const signal of signals) process.on(signal, ignore)
+  // A terminal signals every process in the foreground, so the commands that
+  // these steps run need a group of their own.
+  detached = true
+  try {
+    return await action()
+  } finally {
+    detached = false
+    for (const signal of signals) process.off(signal, ignore)
+  }
+}
+
+export function spawn(command: string, args: string[], input?: Uint8Array) {
+  return Bun.spawnSync([command, ...args], {
     stdin: input ?? 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
+    detached,
     env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C' },
   })
+}
+
+export function run(command: string, args: string[], input?: Uint8Array) {
+  const child = spawn(command, args, input)
   if (!child.success) throw new Error(command + ' failed, exit ' + child.exitCode)
   return child.stdout.toString().trim()
 }

@@ -6,7 +6,8 @@ import { SiteId } from './contract'
 // A dot cannot occur in a site ID. Only the proxy and root may enter this directory.
 export const proxyAdmin = 'unix//run/instatic.proxy/admin.sock'
 const txtPrefix = '_instatic.'
-const challengeLifetime = 15 * 60 * 1000
+// Some providers need more than a few minutes to publish a new record.
+const challengeLifetime = 60 * 60 * 1000
 export const DomainHostname = Type.String({ minLength: 1, maxLength: 253 - txtPrefix.length })
 const Domain = Type.Object(
   { id: SiteId, hostname: DomainHostname },
@@ -48,6 +49,15 @@ export function createDomainChallenge(id: string, hostname: string): Static<type
     name: txtPrefix + host,
     value: 'instatic-verification=' + id + ':' + randomBytes(32).toString('base64url'),
     expiresAt: Date.now() + challengeLifetime,
+  }
+}
+
+/** People type an address with and without www. The other spelling leads to the chosen one. */
+export function otherSpelling(hostname: string) {
+  try {
+    return domainName(hostname.startsWith('www.') ? hostname.slice(4) : 'www.' + hostname)
+  } catch {
+    return null
   }
 }
 
@@ -112,15 +122,77 @@ export async function verifyDomainChallenge(
   }
 }
 
+// A site that restarts refuses connections for a moment. Keep the visitor
+// waiting and try again until it answers. Every request opens a connection of
+// its own, because Caddy cannot tell when a kept one closes under it.
+const patience = `		lb_try_duration 45s
+		lb_try_interval 100ms
+		transport http {
+			keepalive off
+		}
+`
+
+// Caddy would also repeat a page view that already reached the site, and a page
+// that crashes it would then crash it over and over. No request can match this:
+// a client chooses its method freely, but not two at once.
+const onlyUnsent = `		lb_retry_match {
+			method GET
+			not method GET
+		}
+`
+
+// Caddy loses the body of a request it has to repeat. Anything that can carry
+// one first waits here, without its body, until the site opens its gate.
+const waitingRoom = (id: string) => `	@sending not method GET HEAD
+	reverse_proxy @sending unix//run/instatic-${id}/gate.sock {
+		method GET
+		rewrite /health
+${patience}		handle_response {
+			vars admitted yes
+		}
+	}
+`
+
+// The owner adds this DNS record at any time, or never, so the certificate is
+// requested on the first visit. Anybody can ask for the name before it leads
+// here. That only uses up its own hourly allowance. A limit in Caddy would be
+// shared, and so let one visitor block the certificates of every other site.
+// Browsers keep a permanent redirect for good, and the two names can swap.
+const spellingRoutes = (name: string, host: string) => `
+http://${name} {
+	redir https://${host}{uri} 307
+}
+
+https://${name} {
+	tls {
+		on_demand
+	}
+	redir https://${host}{uri} 307
+}
+`
+
+/** The routes written by release 1.1.0, which failed a visit during a restart and knew one spelling. */
+export function impatientCaddyfile(sites: readonly Domain[]) {
+  const text = sites.reduce((all, { id, hostname }) => {
+    const host = domainName(hostname)
+    const other = otherSpelling(host)
+    return all.replace(waitingRoom(id), '').replace(other ? spellingRoutes(other, host) : '', '')
+  }, caddyfile(sites))
+  return text.replaceAll(patience, '').replaceAll(onlyUnsent, '')
+}
+
 export function caddyfile(sites: readonly Domain[], pending?: string): string {
   if (!Value.Check(Type.Array(Domain), sites)) throw new Error('Invalid domain inventory')
   const ids = new Set<string>()
   const hosts = new Set<string>()
+  // A name that somebody proved to own always wins over a spelling.
+  const owned = new Set([...sites.map(({ hostname }) => hostname), ...(pending ? [pending] : [])].map(domainName))
   const blocks = sites.map(({ id, hostname }) => {
     const host = domainName(hostname)
     if (ids.has(id) || hosts.has(host)) throw new Error('Duplicate site or hostname')
     ids.add(id)
     hosts.add(host)
+    const other = otherSpelling(host)
     // Sign-in reads setup/status. Owner creation and all Manager operations
     // are available exclusively through the private CMS socket.
     return `
@@ -135,14 +207,14 @@ https://${host} {
 	}
 	respond @private 404
 	encode zstd gzip
-	reverse_proxy unix//run/instatic-${id}/cms.sock {
+${waitingRoom(id)}	reverse_proxy unix//run/instatic-${id}/cms.sock {
 		header_up Host ${host}
 		header_up X-Forwarded-For {remote_host}
 		header_up -Forwarded
 		header_up -X-Real-IP
-	}
+${patience}${onlyUnsent}	}
 }
-`
+${other && !owned.has(other) ? spellingRoutes(other, host) : ''}`
   })
   if (pending) {
     const name = domainName(pending)
@@ -169,4 +241,13 @@ https:// {
 }
 ` + blocks.sort().join('')
   )
+}
+
+/** For the second web server: no control socket, and none of the UDP traffic of HTTP/3. */
+export function standbyCaddyfile(config: string) {
+  const text = config
+    .replace(`admin ${proxyAdmin} {\n\t\torigins localhost\n\t}`, 'admin off')
+    .replace('servers {', 'servers {\n\t\tprotocols h1 h2')
+  if (!text.includes('admin off') || !text.includes('protocols h1 h2')) throw new Error('Unexpected web server options')
+  return text
 }

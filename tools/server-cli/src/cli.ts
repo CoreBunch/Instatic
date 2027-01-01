@@ -1,3 +1,4 @@
+import { copyDatabase } from './liveSite'
 import { installCli } from './cliUpgrade'
 import { inspectRequest, type Response } from './contract'
 import { inspectHost } from './inspect'
@@ -14,6 +15,8 @@ import { claimSite, ownerInput } from './claim'
 import { handleBackup } from './backupCommands'
 import { domainCommand } from './domainCommands'
 import { reloadProxy, resumeDomain } from './proxy'
+import { recover } from './startupRecovery'
+import { renew } from './systemUpdates'
 import { postgresGuard } from './postgresIdentity'
 import { deviceCommand, pairing } from './deviceCommands'
 import { lifecycle } from './lifecycle'
@@ -46,6 +49,7 @@ These commands do not change the host.
   instatic update SITE VERSION RELEASE_DIR [--postgres-file PATH]
   instatic release-cleanup VERSION RELEASE_DIR [--remove ARCHIVE_SHA256]
   instatic update-resume SITE
+  instatic recover
   instatic update-recover-check SITE [--postgres-file PATH]
   instatic update-recover SITE --replace CONFIRMATION [--postgres-file PATH]
   instatic update-policy SITE [manual|security HTTPS_ORIGIN]
@@ -99,6 +103,8 @@ async function siteAction() {
   if ((command === 'install-cli' || command === 'upgrade-cli') && id && version && args.length === 3)
     return exclusive(async () => installCli(id, version, command === 'upgrade-cli'))
   if (command === 'proxy-reload' && args.length === 1) return reloadProxy()
+  if (command === 'recover' && args.length === 1) return exclusive(recover, true)
+  if (command === 'renew' && args.length === 1) return exclusive(renew, true)
   if (command === 'rebind' && args.length === 1) {
     const raw = await boundedInput()
     return exclusive(() => rebind(raw))
@@ -120,6 +126,7 @@ async function siteAction() {
   )
     return exclusive(async () => cleanupRelease(id, version, db))
   if (command === 'postgres-guard' && args.length === 2) return postgresGuard(id)
+  if (command === 'copy-database' && args.length === 2) return copyDatabase(id)
   if (command === 'sites' && ['remove-check', 'remove', 'reactivate'].includes(id))
     return exclusive(() => removal(args))
   if (command === 'sites') return exclusive(() => inventory(args))
@@ -198,7 +205,10 @@ if (args.length === 1 && args[0] === 'cli-version') {
     'upgrade-cli',
     'sites',
     'proxy-reload',
+    'recover',
+    'renew',
     'postgres-guard',
+    'copy-database',
     'administer',
     'rebind',
     'download',

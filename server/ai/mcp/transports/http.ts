@@ -17,17 +17,23 @@ import {
   createMcpHandler,
   originValidationResponse,
 } from '@modelcontextprotocol/server'
+import { Type } from '@sinclair/typebox'
+import { Value } from '@sinclair/typebox/value'
 import type { DbClient } from '../../../db/client'
 import { originAllowed } from '../../../auth/security'
 import {
   RequestBodyTooLargeError,
   readTextBodyWithLimit,
 } from '../../../http'
+import { shutdownSignal } from '../../../shutdown'
 import { resolveMcpAuth, unauthorizedResponse } from '../auth'
 import { buildMcpServer } from '../server'
 import { MCP_ENDPOINT_PATH } from '../paths'
 
 const DEFAULT_MCP_REQUEST_MAX_BYTES = 68 * 1024 * 1024
+
+/** The one call that the SDK answers with a stream that stays open until the client leaves. */
+const ListenCall = Type.Object({ method: Type.Literal('subscriptions/listen') })
 
 interface McpHttpOptions {
   uploadsDir?: string
@@ -108,6 +114,12 @@ export async function handleMcpHttp(
       signal: req.signal,
     })
     return handler.fetch(replay)
+  }
+
+  if (Value.Check(ListenCall, parsedBody)) {
+    const signal = AbortSignal.any([req.signal, shutdownSignal])
+    const call = new Request(req.url, { method: req.method, headers: req.headers, signal })
+    return handler.fetch(call, { parsedBody })
   }
 
   // Passing the parsed body avoids a second SDK read/copy of a potentially

@@ -114,6 +114,13 @@ export function exportSnapshot(options: BackupOptions, snapshotId: string) {
   }
 }
 
+/** Remove an export that its own operation created and no longer needs. */
+export function discardExport(options: BackupOptions, exportId: string) {
+  const { exports, keys } = locations(options, exportId)
+  rmSync(join(exports, exportId), { recursive: true, force: true })
+  rmSync(join(keys, exportId), { force: true })
+}
+
 export function verifiedExport(options: BackupOptions, exportId: string) {
   const { exports, keys } = locations(options, exportId)
   const repository = join(exports, exportId)

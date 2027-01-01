@@ -8,7 +8,7 @@ import { managedDirectory, protectedText } from './host'
 import { checkSpace } from './storage'
 import { boundedBytes } from './privateInput'
 import { releaseName, verifyReleaseSignature } from './release'
-import { checkUpdate, StableVersion, update, type UpdateDatabase } from './update'
+import { checkUpdate, rejectedUpdate, StableVersion, update, type UpdateDatabase } from './update'
 
 const Advisory = Type.Object(
   {
@@ -86,6 +86,10 @@ export async function applySecurityUpdate(
   const entry = advisory(data, signature, key, current)
   if (!entry) return { id, version: current, updated: false }
   const version = entry.version
+  if (rejectedUpdate(id) === version)
+    throw new Error(
+      'Version ' + version + ' did not start on this site. Run instatic update yourself, or wait for the next release.'
+    )
   const list = 'instatic-server-' + version + '-checksums.txt'
   const arch = releaseName(version, process.arch) + '.tar.gz'
   const sum = await download(base + list, 65536)

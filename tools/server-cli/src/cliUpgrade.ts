@@ -3,6 +3,9 @@ import { chmodSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSy
 import { dirname, join } from 'node:path'
 import { requireNoTransfer } from './backup'
 import { createOnce, managedDirectory, protectedText, run, syncPath } from './host'
+import { refreshProxy } from './proxy'
+import { installRecovery } from './startupRecovery'
+import { installRenewal } from './systemUpdates'
 import { verifiedCli } from './release'
 import { removalRecord } from './removal'
 import { paths, requireIdle } from './service'
@@ -44,6 +47,11 @@ export function replaceExecutable(path: string, bytes: Buffer, validate: (candid
   }
 }
 
+function installHostUnits() {
+  installRecovery()
+  installRenewal()
+}
+
 // Called under exclusive(). Never run the previous executable to determine
 // its version or take the installed version from an untrusted release folder.
 export function installCli(version: string, dir: string, upgrade: boolean) {
@@ -60,6 +68,12 @@ export function installCli(version: string, dir: string, upgrade: boolean) {
     if (current === next) {
       if (run(bin, ['cli-version']) !== version) throw new Error('Unexpected installed version')
       createOnce(join(records, next), version)
+      // Release 1.1.0 replaces itself without the files below.
+      if (upgrade) {
+        requireQuietHost()
+        refreshProxy()
+      }
+      installHostUnits()
       return { changed: false, version }
     }
     if (!upgrade) throw new Error('Use instatic upgrade-cli VERSION DIRECTORY first')
@@ -72,6 +86,9 @@ export function installCli(version: string, dir: string, upgrade: boolean) {
     if (run(candidate, ['cli-version']) !== version) throw new Error('CLI version differs from the signed release')
     run(candidate, ['doctor', '--json'])
     createOnce(join(records, next), version)
+    // The tool on disk still accepts being upgraded if this stops half way.
+    if (upgrade) refreshProxy()
   })
+  installHostUnits()
   return { changed: true, previous, version }
 }

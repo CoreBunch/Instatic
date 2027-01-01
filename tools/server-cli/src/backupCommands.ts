@@ -1,9 +1,10 @@
 import { Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
-import { lstatSync, readdirSync, unlinkSync } from 'node:fs'
+import { lstatSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   captureBackup,
+  clearDeadLocks,
   initRepository,
   listBackups,
   localBackup,
@@ -14,8 +15,7 @@ import {
 import { s3Backup, s3Dir } from './backupS3'
 import { SiteId } from './contract'
 import { createOnce, managedDirectory, protectedText, replace, run } from './host'
-import { dumpParent } from './postgresBackup'
-import { waitForSite } from './install'
+import { workParent } from './postgresBackup'
 import { environmentValue, paths, serviceUnit } from './service'
 import { postgresIdentity } from './postgresIdentity'
 import { exportSnapshot, importSnapshot } from './backupExport'
@@ -31,11 +31,10 @@ const local = {
   createOnce,
   managedDirectory,
   protectedText,
-  waitForSite,
   captureBackup,
+  clearDeadLocks,
   initRepository,
   s3Backup,
-  clearIntent: (path: string) => unlinkSync(path),
   listBackups,
   stageRestore,
   verifyBackups,
@@ -255,7 +254,10 @@ const argumentsSchema = Type.Union([
   ]),
 ])
 
-/** Call under exclusive(). The CLI selects site identities only, never arbitrary paths or binaries. */
+/**
+ * Call under exclusive(). The CLI selects site identities only, never arbitrary paths or binaries.
+ * A running site keeps serving visitors. To save its last word, stop it first.
+ */
 export async function handleBackup(args: string[], host = local, mode: 'normal' | 'protect' = 'normal') {
   if (!Value.Check(argumentsSchema, args)) {
     throw new Error(
@@ -283,6 +285,7 @@ export async function handleBackup(args: string[], host = local, mode: 'normal' 
       throw new Error('Set up local backups with instatic backup init ' + id)
     host.managedDirectory(options.repository, 0o700)
     host.managedDirectory(dirname(options.passwordFile), 0o700)
+    host.clearDeadLocks(options)
   }
   // Recovery must also work on a fresh machine with no installed site.
   if (action === 'list') return host.listBackups(options)
@@ -311,24 +314,8 @@ export async function handleBackup(args: string[], host = local, mode: 'normal' 
   ) {
     throw new Error('Expected an installed Instatic site unit')
   }
-  // Record a stop only for a running site. A retry in the same boot can
-  // recover after SIGKILL without starting an intentionally inactive site.
-  const intent = '/run/instatic.admin/backup-' + id + '.restart'
-  if (protect && host.exists(intent)) throw new Error('Finish the interrupted backup first')
-  async function restart() {
-    host.systemctl('start', site.unit)
-    await host.waitForSite(id)
-    host.clearIntent(intent)
-  }
-  if (action !== 'schedule' && host.exists(intent)) {
-    if (host.protectedText(intent) !== site.unit) throw new Error('Unexpected backup restart state')
-    await restart()
-  }
-  if (postgres) {
-    host.checkPostgresTools()
-    host.managedDirectory(dumpParent, 0o700)
-    if (host.exists(join(dumpParent, id))) throw new Error('Check for an interrupted PostgreSQL backup')
-  }
+  host.managedDirectory(workParent, 0o700)
+  if (postgres) host.checkPostgresTools()
   // A managed per-site drop-in is the opt-in. The base timer remains offline
   // for local SQLite sites and schedules retain their existing retention.
   const scheduled = join(units, 'instatic-backup@' + id + '.service')
@@ -369,7 +356,6 @@ export async function handleBackup(args: string[], host = local, mode: 'normal' 
     host.managedDirectory(dirname(options.passwordFile), 0o700)
     host.initRepository(options)
   }
-  // Check credentials and repository availability before interrupting traffic.
   const snapshots = host
     .listBackups(options)
     .filter((snapshot) => snapshot.database === (postgres ? 'postgres' : 'sqlite'))
@@ -382,22 +368,7 @@ export async function handleBackup(args: string[], host = local, mode: 'normal' 
     return { ...enable(), snapshot, recoveryPasswordFile: options.passwordFile }
   }
 
-  const state = () => host.systemctl('show', '--property=ActiveState', '--value', site.unit)
-  const previous = state()
-  if (protect && previous !== 'inactive') throw new Error('Stop the site before protecting its data')
-  let capture
-  if (previous === 'inactive') capture = host.captureBackup(options, protect ? 'preserve' : days)
-  else if (previous === 'active') {
-    host.createOnce(intent, site.unit)
-    try {
-      host.systemctl('stop', site.unit)
-      if (state() !== 'inactive') throw new Error('Site did not stop cleanly')
-      capture = host.captureBackup(options, days)
-    } finally {
-      await restart()
-    }
-  } else throw new Error('Site must be active or inactive before backup')
-  const snapshot = capture.finish(copyToS3)
+  const snapshot = host.captureBackup(options, protect ? 'preserve' : days).finish(copyToS3)
   if (protect) return host.exportSnapshot(options, snapshot.id)
   if (enable) return { ...enable(), snapshot, recoveryPasswordFile: options.passwordFile }
   return snapshot

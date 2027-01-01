@@ -109,6 +109,14 @@ export function s3Backup(options: BackupOptions, action: S3Operation, snapshotId
       passwordFile: key,
       s3: { credentialsFile, region: settings.region },
     }
+    if (!writing) {
+      try {
+        restic(remote, 'unlock')
+      } catch {
+        // Credentials that can only read may not remove a lock. Reading still
+        // works unless one is in the way, and the next command reports that.
+      }
+    }
     if (action === 's3-list') return verifiedInventory(remote).map(({ snapshot }) => snapshot)
     if (action === 's3-stage') {
       if (!snapshotId || !staging) throw new Error('Expected a restore point and staging area')
@@ -124,6 +132,9 @@ export function s3Backup(options: BackupOptions, action: S3Operation, snapshotId
         verifiedInventory(remote)
       }
     }
+    // A copy cut off by a power loss leaves its lock in the bucket. This removes
+    // only locks whose process is gone.
+    restic(remote, 'unlock')
     restic(remote, 'copy', ...from, ...source.map(({ snapshot }) => snapshot.id))
     // Explicit copies read every pack. Daily runs check repository structure,
     // compare all copied trees and sample packs without downloading all history.

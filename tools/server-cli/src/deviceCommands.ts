@@ -22,6 +22,7 @@ import { deviceInput, openTunnel, relay } from './tunnel'
 import { check, Info } from './firstCopyProtocol'
 import { editTarget } from './editTarget'
 import { diagnostics } from './diagnostics'
+import { hostCapacity } from './inspect'
 
 const records = '/etc/instatic/devices'
 const cli = '/usr/local/bin/instatic'
@@ -283,6 +284,7 @@ export async function deviceCommand(args: string[]) {
         return {
           version: info.version, needsSetup: info.needsSetup,
           databaseBytes: info.database.sizeBytes, uploadsBytes: info.uploads.sizeBytes,
+          capacity: hostCapacity(),
           privateSite: !!grant.tunnel && !info.needsSetup && privateSiteAvailable(grant.site),
         }
       }

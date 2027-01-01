@@ -19,11 +19,13 @@
  *     the broadcaster and stop the heartbeat. Bun reports a disconnected
  *     response consumer through `ReadableStream.cancel()` without necessarily
  *     aborting the server Request.
- *   - The stream never ends voluntarily — clients reconnect via the
+ *   - The stream ends when the server shuts down (`shutdownSignal`), so a
+ *     restart does not wait for it. Otherwise it never ends voluntarily — clients reconnect via the
  *     standard EventSource auto-reconnect on transport errors.
  */
 import { subscribePluginEvents } from '../../../plugins/eventBroadcaster'
 import { methodNotAllowed } from '../../../http'
+import { shutdownSignal } from '../../../shutdown'
 
 const STREAM_LEASE_MS = 120_000
 
@@ -45,6 +47,7 @@ export function handlePluginEventsStream(req: Request): Response {
         if (heartbeat) clearInterval(heartbeat)
         if (lease) clearTimeout(lease)
         req.signal.removeEventListener('abort', cleanup)
+        shutdownSignal.removeEventListener('abort', cleanup)
         unsubscribe()
         try { controller.close() } catch { /* already closed or cancelled */ }
       }
@@ -74,8 +77,12 @@ export function handlePluginEventsStream(req: Request): Response {
       // downstream disconnect. EventSource reconnects automatically.
       lease = setTimeout(cleanup, STREAM_LEASE_MS)
 
-      if (req.signal.aborted) cleanup()
-      else req.signal.addEventListener('abort', cleanup, { once: true })
+      if (req.signal.aborted || shutdownSignal.aborted) {
+        cleanup()
+      } else {
+        req.signal.addEventListener('abort', cleanup, { once: true })
+        shutdownSignal.addEventListener('abort', cleanup, { once: true })
+      }
 
       // Initial ping so the client sees a successful connection immediately,
       // even before the first real event arrives.
