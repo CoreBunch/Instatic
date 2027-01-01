@@ -4,6 +4,7 @@ import { AppLoadingScreen } from './AppLoadingScreen'
 import type { AdminWorkspace } from './workspace'
 import { AdminPreAuthForm, type PreAuthPhase } from './preauth/AdminPreAuthForm'
 import { useAdminBoot } from './preauth/useAdminBoot'
+import { useAdminDocumentIdentity } from './preauth/useAdminDocumentIdentity'
 import { prewarmedLazy } from './lib/prewarmedLazy'
 import { useEditorAppearancePreferences } from '@site/preferences/editorPreferences'
 
@@ -65,6 +66,7 @@ interface AdminEntryProps {
 export default function AdminEntry({ section = 'dashboard' }: AdminEntryProps) {
   useEditorAppearancePreferences()
   const boot = useAdminBoot()
+  useAdminDocumentIdentity(boot.publicSite)
   const [override, setOverride] = useState<PreAuthOverride | null>(null)
 
   if (boot.status === 'loading') return <AppLoadingScreen />
