@@ -169,10 +169,10 @@ const BUDGETS: ChunkBudget[] = [
 
   {
     prefix: 'MediaNodeToolbar-',
-    maxBytes: 530_000,
+    maxBytes: 560_000,
     rationale:
-      'lazy Tiptap/ProseMirror editor support chunk. Current ~492 KB raw / ' +
-      '~154 KB gzipped; loaded only when the content body editor/live editor mounts.',
+      'lazy Tiptap/ProseMirror editor support chunk. Current ~530 KB raw / ' +
+      '~165 KB gzipped since Tiptap 3.35; loaded only when the content body editor/live editor mounts.',
   },
 
   // Admin shell — the lightweight layout for non-canvas admin pages.
