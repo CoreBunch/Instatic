@@ -43,7 +43,7 @@
  * `assertPathWithin` in `server/util/pathWithin.ts`.
  */
 
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import {
   mkdir,
   readFile,
@@ -177,6 +177,41 @@ function resolveArtefactPath(slotDir: string, urlPath: string): string {
   return resolved
 }
 
+// ---------------------------------------------------------------------------
+// Portable stylesheet links
+// ---------------------------------------------------------------------------
+
+/** A stylesheet link to a CSS bundle, root-absolute as the publisher emits it. */
+const ROOT_STYLESHEET_LINK = /(<link rel="stylesheet" href=")\/(?=_instatic\/css\/)/g
+
+/** The same link as `toPortableStylesheetLinks` writes it to disk. */
+const PORTABLE_STYLESHEET_LINK = /(<link rel="stylesheet" href=")(?:\.\.\/)*(?=_instatic\/css\/)/g
+
+/**
+ * Point a page's CSS bundle links at the slot's own `_instatic/css/`,
+ * relative to the page's file (`posts/hello.html` → `../_instatic/css/…`).
+ * A copy of the slot then still finds its styles from a subfolder of another
+ * site.
+ *
+ * `404.html` keeps its root-absolute links: static hosts answer every missed
+ * address with that one file, at any depth, so no relative link fits them all.
+ */
+function toPortableStylesheetLinks(slotDir: string, filePath: string, html: string): string {
+  if (filePath === resolveArtefactPath(slotDir, NOT_FOUND_ARTEFACT_URL_PATH)) return html
+  const toSlotRoot = relative(dirname(filePath), slotDir).split(sep).join('/')
+  const prefix = toSlotRoot === '' ? '' : `${toSlotRoot}/`
+  return html.replace(ROOT_STYLESHEET_LINK, `$1${prefix}`)
+}
+
+/**
+ * Undo `toPortableStylesheetLinks` for a page the server is about to send.
+ * One file answers both `/about` and `/about/`, and a browser resolves a
+ * relative link differently for each.
+ */
+function toRootStylesheetLinks(html: string): string {
+  return html.replace(PORTABLE_STYLESHEET_LINK, '$1/')
+}
+
 /** Type guard for Node.js system errors with an `errno` code. */
 function isNodeError(err: unknown): err is NodeJS.ErrnoException {
   return err instanceof Error && 'code' in err
@@ -263,6 +298,8 @@ export async function prepareInactiveSlot(
  *
  * Writes to `<final>.tmp`, then `rename(2)`s into place so no reader ever
  * sees a partial write. Creates the necessary subdirectory tree as needed.
+ * The file on disk links its CSS bundles relatively; `readArtefact` returns
+ * the HTML as it was passed in here.
  *
  * @param slotDir  Absolute path to the target slot directory.
  * @param urlPath  The public route URL path (e.g. `/about` or `/posts/foo`).
@@ -277,7 +314,7 @@ export async function writeArtefact(
   const tmpPath = `${finalPath}.tmp`
 
   await mkdir(dirname(finalPath), { recursive: true })
-  await writeFile(tmpPath, html, 'utf-8')
+  await writeFile(tmpPath, toPortableStylesheetLinks(slotDir, finalPath, html), 'utf-8')
   await rename(tmpPath, finalPath)
 }
 
@@ -411,7 +448,7 @@ export async function readArtefact(uploadsDir: string, urlPath: string): Promise
   }
 
   const buffer = await readFromActiveSlot(uploadsDir, diskRelPath)
-  return buffer === null ? null : buffer.toString('utf-8')
+  return buffer === null ? null : toRootStylesheetLinks(buffer.toString('utf-8'))
 }
 
 /**

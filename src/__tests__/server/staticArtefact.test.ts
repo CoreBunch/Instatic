@@ -92,6 +92,62 @@ describe('url-to-disk mapping', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Portable stylesheet links
+// ---------------------------------------------------------------------------
+
+describe('stylesheet links', () => {
+  const page = (href: string) => `<html><head><link rel="stylesheet" href="${href}"></head></html>`
+  const ROOT_HREF = '/_instatic/css/style-3c327afa746e.css'
+
+  it.each([
+    ['/', 'index.html', '_instatic/css/style-3c327afa746e.css'],
+    ['/about', 'about.html', '_instatic/css/style-3c327afa746e.css'],
+    ['/posts/hello', 'posts/hello.html', '../_instatic/css/style-3c327afa746e.css'],
+    ['/a/b/c', 'a/b/c.html', '../../_instatic/css/style-3c327afa746e.css'],
+    ['/posts/caf%C3%A9', 'posts/café.html', '../_instatic/css/style-3c327afa746e.css'],
+  ])('%s links its CSS relative to %s on disk and root-absolute when served', async (urlPath, file, href) => {
+    const { slot, slotDir } = await prepareInactiveSlot(uploadsDir)
+    await writeArtefact(slotDir, urlPath, page(ROOT_HREF))
+    await swapSlot(uploadsDir, slot)
+
+    expect(await readFile(join(slotDir, file), 'utf-8')).toBe(page(href))
+    expect(await readArtefact(uploadsDir, urlPath)).toBe(page(ROOT_HREF))
+  })
+
+  it('serves the same root-absolute links at /posts/hello/', async () => {
+    const { slot, slotDir } = await prepareInactiveSlot(uploadsDir)
+    await writeArtefact(slotDir, '/posts/hello', page(ROOT_HREF))
+    await swapSlot(uploadsDir, slot)
+
+    expect(await readArtefact(uploadsDir, '/posts/hello/')).toBe(page(ROOT_HREF))
+  })
+
+  it('writes relative links when a page is updated in place', async () => {
+    await updateArtefactInPlace(uploadsDir, '/posts/hello', page(ROOT_HREF))
+
+    const onDisk = await readFile(join(uploadsDir, 'published', 'a', 'posts', 'hello.html'), 'utf-8')
+    expect(onDisk).toBe(page('../_instatic/css/style-3c327afa746e.css'))
+  })
+
+  it('keeps root-absolute links in 404.html, which static hosts serve at any depth', async () => {
+    const { slotDir } = await prepareInactiveSlot(uploadsDir)
+    await writeArtefact(slotDir, '/404', page(ROOT_HREF))
+
+    expect(await readFile(join(slotDir, '404.html'), 'utf-8')).toBe(page(ROOT_HREF))
+  })
+
+  it.each([
+    '/uploads/plugins/acme.gallery/1.0.0/gallery.css',
+    'https://cdn.example.com/_instatic/css/theme.css',
+  ])('leaves the stylesheet link %s alone', async (href) => {
+    const { slotDir } = await prepareInactiveSlot(uploadsDir)
+    await writeArtefact(slotDir, '/posts/hello', page(href))
+
+    expect(await readFile(join(slotDir, 'posts', 'hello.html'), 'utf-8')).toBe(page(href))
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Atomic write + readback
 // ---------------------------------------------------------------------------
 

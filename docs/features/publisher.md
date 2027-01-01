@@ -370,7 +370,13 @@ into the publish slot:
   runtime hydrates each fragment from `/_instatic/hole/`). Either way the HTML is on
   disk. A page that fails to render (e.g. a VC ref cycle) is skipped and falls
   through to the live renderer.
-- **CSS bundles** — `/_instatic/css/<bundle>-<hash>.css`, for every page.
+- **CSS bundles** — `/_instatic/css/<bundle>-<hash>.css`, for every page. On
+  disk a page links them relative to its own file (`_instatic/css/…`, or
+  `../_instatic/css/…` for `posts/hello.html`), so a copy of the slot still finds
+  its styles from a subfolder of another site. `readArtefact` restores the
+  root-absolute links for visitors, because `/about` and `/about/` share one
+  file. `404.html` keeps root-absolute links: static hosts serve it for missed
+  addresses at any depth. Page links, media and scripts stay root-absolute.
 - **Runtime JS** — `/_instatic/assets/<versionId>/…`, for every page.
 
 The visitor router serves all of these straight off disk (`readArtefact` /
