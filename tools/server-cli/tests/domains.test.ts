@@ -176,7 +176,7 @@ describe('Caddy inventory', () => {
       expect(block).toContain('lb_try_duration 45s')
       expect(block).toContain('keepalive off')
       // A page that crashed the site must not crash it again and again.
-      expect(block).toMatch(/cms\.sock \{[^]*lb_retry_match \{\n\t\t\tmethod NONE\n\t\t\}\n\t\}$/)
+      expect(block).toMatch(/cms\.sock \{[^]*lb_retry_match \{\n\t\t\tmethod GET\n\t\t\tnot method GET\n\t\t\}\n\t\}$/)
       // Caddy cannot repeat a body, so those requests wait before sending it.
       expect(block).toMatch(/@sending not method GET HEAD\n\treverse_proxy @sending \S+\/gate\.sock \{/)
       expect(block?.indexOf('/gate.sock')).toBeLessThan(block?.indexOf('/cms.sock') ?? 0)

@@ -133,9 +133,11 @@ const patience = `		lb_try_duration 45s
 `
 
 // Caddy would also repeat a page view that already reached the site, and a page
-// that crashes it would then crash it over and over. No request matches this.
+// that crashes it would then crash it over and over. No request can match this:
+// a client chooses its method freely, but not two at once.
 const onlyUnsent = `		lb_retry_match {
-			method NONE
+			method GET
+			not method GET
 		}
 `
 

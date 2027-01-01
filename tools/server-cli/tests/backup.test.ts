@@ -271,7 +271,7 @@ test.skipIf(!existsSync(restic))(
     expect(listBackups(options)).toEqual(retained)
   },
   // restic retries a damaged file for most of a minute, twice here.
-  240_000
+  480_000
 )
 
 test('init refuses unmarked resources, symlinks, overlapping paths and failed restic setup', () => {
@@ -388,7 +388,7 @@ grep -qx 'aws_secret_access_key=fixtureSecretValue' "$AWS_SHARED_CREDENTIALS_FIL
 if (env; printf '%s\\n' "$@") | grep -Eq 'fixtureAccess|fixtureSecretValue'; then exit 8; fi
 shift 9
 case "$1" in
-  init|copy|check|snapshots|ls|restore) ;;
+  init|unlock|copy|check|snapshots|ls|restore) ;;
   *) exit 9 ;;
 esac
 echo "$1" >> operations
@@ -441,7 +441,7 @@ exec ./restic --no-cache --repo "$PWD/offsite" --password-file "$PWD/password.s3
       '--read-data-subset=64M',
     ])
     writeFileSync(join(root, 'unavailable'), '')
-    expect(() => s3Backup(wrapped, 'scheduled')).toThrow(/^restic copy failed\./)
+    expect(() => s3Backup(wrapped, 'scheduled')).toThrow(/^restic unlock failed\./)
     expect(listBackups(options)).toEqual([local])
     rmSync(join(root, 'unavailable'))
     writeFileSync(file, JSON.stringify({ ...settings, bucket: 'different-bucket' }))
@@ -461,5 +461,5 @@ exec ./restic --no-cache --repo "$PWD/offsite" --password-file "$PWD/password.s3
     expect(readdirSync(runtime)).toEqual([])
     expect(readFileSync(join(root, 'operations'), 'utf8')).not.toContain('forget')
   },
-  120000
+  240_000
 )

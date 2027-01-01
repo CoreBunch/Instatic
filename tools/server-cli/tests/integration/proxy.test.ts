@@ -58,10 +58,17 @@ withCaddy('a page view that reached the site is never repeated', async () => {
     },
   })
   cleanup.push(() => site.stop(true))
-  const response = await fetch(url + '/crashes-the-site')
-  expect(response.status).toBe(502)
+  // The other methods pass the gate first, which this site keeps open.
+  const gate = Bun.serve({ unix: join(dir, 'gate.sock'), fetch: () => new Response('ok') })
+  cleanup.push(() => gate.stop(true))
+  // curl sends any method, which fetch does not.
+  const methods = ['GET', 'POST', 'DELETE', 'NONE']
+  for (const method of methods) {
+    const child = Bun.spawnSync(['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', method, url + '/crash'])
+    expect(child.stdout.toString()).toBe('502')
+  }
   await Bun.sleep(500)
-  expect(visits).toBe(1)
+  expect(visits).toBe(methods.length)
 })
 
 withCaddy('visitors of a restarting site wait, and keep what they send', async () => {

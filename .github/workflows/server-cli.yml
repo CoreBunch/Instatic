@@ -43,6 +43,25 @@ jobs:
           bun scripts/build-cli-artifacts.ts
           bun scripts/smoke-cli-artifact.ts "$(bun -p 'require("./package.json").version')"
 
+  packages:
+    name: Routes and backups with the packaged tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Install the web server and the backup tool
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq caddy restic
+          sudo systemctl disable --now caddy
+      - name: Test
+        working-directory: tools/server-cli
+        run: bun test tests/integration/proxy.test.ts tests/backup.test.ts tests/backupExport.test.ts
+
   host:
     name: Update a hosted 1.1.0 site
     # The published release 1.1.0 on a real machine with systemd and Caddy,
@@ -60,9 +79,6 @@ jobs:
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq caddy restic acl sqlite3
           sudo systemctl disable --now caddy
-      - name: Test routes and backups with the packaged tools
-        working-directory: tools/server-cli
-        run: bun test tests/integration/proxy.test.ts tests/backup.test.ts tests/backupExport.test.ts
       - run: bun run build
       - name: Build releases to update between
         run: |
